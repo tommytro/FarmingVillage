@@ -1,15 +1,21 @@
 /**
- * Keyboard input handler for isometric player movement & quick camera/debug keys.
+ * Keyboard & mouse input handler for isometric player movement, combat/tool actions, and camera zoom.
  */
 
 export class InputManager {
   private readonly down = new Set<string>();
   private readonly pressedListeners = new Map<string, Array<() => void>>();
+  private readonly actionListeners = new Map<string, Array<() => void>>();
 
-  constructor() {
+  constructor(canvas?: HTMLCanvasElement) {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
+
+    if (canvas) {
+      canvas.addEventListener('mousedown', this.onMouseDown);
+      canvas.addEventListener('contextmenu', this.onContextMenu);
+    }
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
@@ -28,6 +34,9 @@ export class InputManager {
       if (callbacks) {
         for (const cb of callbacks) cb();
       }
+      if (code === 'Space') this.emitAction('attack');
+      if (code === 'KeyE' || code === 'KeyF') this.emitAction('tool');
+      if (code === 'KeyQ') this.emitAction('dodge');
     }
     this.down.add(code);
   };
@@ -36,9 +45,27 @@ export class InputManager {
     this.down.delete(e.code);
   };
 
+  private onMouseDown = (e: MouseEvent): void => {
+    if (e.button === 0) {
+      this.emitAction('attack');
+    } else if (e.button === 2) {
+      this.emitAction('dodge');
+    }
+  };
+
+  private onContextMenu = (e: MouseEvent): void => {
+    e.preventDefault();
+  };
+
   private onBlur = (): void => {
     this.down.clear();
   };
+
+  private emitAction(name: string): void {
+    const cbs = this.actionListeners.get(name);
+    if (!cbs) return;
+    for (const cb of cbs) cb();
+  }
 
   onPress(code: string, cb: () => void): void {
     const list = this.pressedListeners.get(code) ?? [];
@@ -46,13 +73,16 @@ export class InputManager {
     this.pressedListeners.set(code, list);
   }
 
+  onAction(name: 'attack' | 'tool' | 'dodge', cb: () => void): void {
+    const list = this.actionListeners.get(name) ?? [];
+    list.push(cb);
+    this.actionListeners.set(name, list);
+  }
+
   isDown(code: string): boolean {
     return this.down.has(code);
   }
 
-  /**
-   * Returns normalized screen-space directional intent (sx in [-1,1], sy in [-1,1]).
-   */
   getScreenMoveAxis(): { x: number; y: number } {
     let x = 0;
     let y = 0;

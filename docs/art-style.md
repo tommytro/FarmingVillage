@@ -1,6 +1,6 @@
 # Art Bible & Pixel Specification (FarmingVillage)
 
-> **Status**: **v1.0 Locked** — Ready for Gameplay Design & Engine Scaffolding
+> **Status**: **v1.1 Locked** — Concept-Matched `640×360` Resolution & `48×24` Isometric Grid
 > **Visual References**:
 > - Primary Color & Style Anchor: `docs/concept-art/palettes/palette_h2_clear_highland.jpg`
 > - Geometry & Detail Anchor: `docs/concept-art/e-expanded-natural-hamlet.jpg`
@@ -12,21 +12,23 @@ This document is the authoritative source of truth for resolution, grid geometry
 
 ---
 
-## 1. Resolution & Integer Scaling Rules
+## 1. Resolution, Full-Viewport Adaptation & Integer Scaling Rules
 
-- **Native Logical Viewport (Default Gameplay)**: **`480 × 270` px** (exact 16:9)
-  - Scales cleanly by exact integers with **zero shimmer or uneven pixel columns**:
-    - `1920 × 1080` (1080p) = **4× exact**
-    - `1440 × 810` = **3× exact**
-    - `960 × 540` = **2× exact**
-    - `3840 × 2160` (4K) = **8× exact**
-- **Supported Integer Zoom Tiers**:
-  - **Close-Up / Interior**: `320 × 180` (6× on 1080p)
-  - **Standard Gameplay (Default)**: `480 × 270` (4× on 1080p)
-  - **City Overview (Late-Game)**: `960 × 540` (2× on 1080p)
+- **Full-Viewport Adaptive Rendering (Zero Letterboxing — 4:3, 16:9, 21:9, 32:9+)**:
+  - The game canvas MUST **always fill 100% of the player's screen/window** regardless of aspect ratio (`4:3`, `16:10`, `16:9`, `21:9` ultrawide, `32:9` super-ultrawide) — never black letterbox bars and never stretched pixels.
+  - **Exact Integer Pixel Scale (`S`)**: Derived from the window height and the active zoom tier's target vertical logical height (`targetH`), then logical viewport dimensions expand to match the full screen:
+    - `viewW = Math.ceil(window.innerWidth / S)`
+    - `viewH = Math.ceil(window.innerHeight / S)`
+  - Every art pixel stays a razor-sharp exact `S × S` square; wider monitors simply reveal more panoramic world to the left and right while vertical art density stays consistent.
+- **Pixel Density & Integer Zoom Tiers** *(anchored to ~2× of our `1344×756` concept art)*:
+  - **Close-Up (Default Gameplay)**: Target height **`~270 px`** (`480 × 270` at 16:9 — 4× on 1080p, 8× on 4K; expands horizontally on ultrawide, e.g. `960 × 270` at 32:9)
+  - **Standard / Medium View**: Target height **`~360 px`** (`640 × 360` at 16:9 — 2× on 720p, 3× on 1080p, 4× on 1440p, 6× on 4K)
+  - **City Overview (Late-Game)**: Target height **`~540 px`** (`960 × 540` at 16:9 — 2× on 1080p, 4× on 4K)
+- **Zero-Pop-In Seamless World Edges**:
+  - Players must **never** see world tiles/chunks popping in at screen edges while moving—even on `32:9` ultrawide displays. Chunk streaming radius is computed dynamically from the actual `(viewW, viewH)` with an off-screen prefetch buffer, and true world boundaries are framed naturally with impassable scenic terrain (dense forest, mountains, deep water) extending beyond camera reach.
 - **Zero-Mixel Rule**:
-  - Every world sprite, tile, building, prop, and weather/VFX particle MUST be authored at **1× logical pixel scale**.
-  - Never scale sprites by fractional values, never freely rotate pixel sprites in PixiJS, and always snap draw coordinates to integers (`Math.round()`).
+  - Every world sprite, tile, building, prop, and weather/VFX particle MUST be authored/processed at **1× logical pixel scale**.
+  - Never scale sprites by fractional values, never freely rotate pixel sprites in PixiJS, and always snap draw coordinates cleanly to integer physical pixels.
   - Always use `scaleMode: 'nearest'` in PixiJS and `image-rendering: pixelated` on `<canvas>`.
 
 ---
@@ -34,12 +36,12 @@ This document is the authoritative source of truth for resolution, grid geometry
 ## 2. 2:1 Isometric Grid & Elevation Geometry
 
 - **Projection**: Classic **2:1 pixel-art isometric diamond** (slope = 2 horizontal px per 1 vertical px).
-- **Base Ground Tile**: **`32 × 16` px** (`TILE_W = 32`, `TILE_H = 16`, half-tile `16 × 8`).
+- **Base Ground Tile**: **`48 × 24` px** (`TILE_W = 48`, `TILE_H = 24`, half-tile `24 × 12`).
 - **Vertical Elevation Steps (Z-Axis)**:
-  - **Half-Step** *(curbs, stair treads, low borders)*: **`8 px`** vertical.
-  - **Full Elevation Step** *(stone retaining walls, terraces, cliffs)*: **`16 px`** vertical.
-  - **1-Story Exterior Wall Height**: **`24–28 px`** (doorways ~`14 × 20` px).
-  - **2-Story Exterior Wall Height**: **`48–56 px`** + pitched roof.
+  - **Half-Step** *(curbs, stair treads, low borders)*: **`12 px`** vertical.
+  - **Full Elevation Step** *(stone retaining walls, terraces, cliffs)*: **`24 px`** vertical.
+  - **1-Story Exterior Wall Height**: **`40–46 px`** (doorways ~`24 × 36` px).
+  - **2-Story Exterior Wall Height**: **`76–88 px`** + pitched roof.
 
 ---
 
@@ -47,16 +49,17 @@ This document is the authoritative source of truth for resolution, grid geometry
 
 | Asset Category | Grid Footprint | Visual Pixel Bounds (W × H) | Pivot / Anchor | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| **Ground Tile** | `1 × 1` | `32 × 16` (+ `8–16 px` cliff skirt) | Center `(16, 8)` | Low-contrast, no dark outlines; season-swappable |
-| **Player & Villager NPCs** | `~0.5 × 0.5` collision | **`14–16 × 24–26` px** in **`32 × 32` cell** | Bottom-center `(16, 29)` | ~2.5 heads tall, 1×2px dark dot eyes, 1px `#1E2024` outline |
-| **Small Creatures / Farm Animals** | `0.5 × 0.5` to `1 × 1` | `12–24 × 12–20` px (in `32 × 32` cell) | Bottom-center | Chickens ~10×10px, dogs/sheep ~18×16px, cows ~26×20px |
-| **Enemies / Bosses** | `1 × 1` to `2 × 2` | `32 × 32` up to `64 × 64` cell | Bottom-center | Distinct silhouettes & combat readability accents |
-| **Small Props** *(barrel, crate, pot, crop)* | `1 × 1` (or sub-tile) | `10–20 × 12–22` px | Bottom-center | Barrel ~12×16px, crate ~14×16px, lantern post ~12×32px |
-| **Medium Props** *(well, cart, stall, anvil)* | `1 × 1` to `2 × 2` | `28–48 × 28–44` px | Footprint bottom-center | Well ~28×30px; workbench/awning ~44×36px |
-| **Starter Cottage (1-Story)** | `3 × 3` or `4 × 3` | `~104–136 × 88–112` px | Footprint bottom-center | Compact exterior; interior handled via scene transition |
-| **Town / City Building (2-Story)** | `4 × 4` to `5 × 4` | `~144–176 × 128–160` px | Footprint bottom-center | Inn, smithy, guild hall, market hall, manor |
-| **Cypress / Slender Tree** | `1 × 1` | `~18–24 × 46–56` px | Trunk base center | Vertical accent without blocking streets |
-| **Olive Oak / Broadleaf Tree** | `1 × 1` trunk (`2 × 2` canopy) | `~56–68 × 68–80` px | Trunk base center | Alpha-fades smoothly when player walks behind canopy |
+| **Ground Tile** | `1 × 1` | `48 × 24` (+ `12–24 px` cliff skirt) | Center `(24, 12)` | Low-contrast, no dark outlines; rounded flagstones; season-swappable |
+| **Player & Adult Villagers (M/F)** | `~0.5 × 0.5` collision | **`26–34 × 48–52` px** in **`64 × 64` cell** | Bottom-center `(32, 58)` | Matches concept art ~50px character fidelity (1×2px/2×3px dot eyes, detailed hair/tunic/gear) |
+| **Teenager / Child / Baby Villagers (M/F)** | `~0.4 × 0.4` collision | **Teen `~40–44px`**, **Child `~30–34px`**, **Baby `~16–20px`** (cradled/crib) | Bottom-center | Male & female variants across all 4 life stages as villagers grow up over time |
+| **Small Creatures / Farm Animals** | `0.5 × 0.5` to `1 × 1` | `20–42 × 20–34` px (in `48 × 48` cell) | Bottom-center | Chickens ~16×16px, dogs/sheep ~30×26px, cows ~42×34px |
+| **Enemies / Bosses** | `1 × 1` to `2 × 2` | `64 × 64` up to `96 × 96` cell | Bottom-center | Distinct silhouettes & combat readability accents |
+| **Small Props** *(barrel, crate, pot, crop)* | `1 × 1` (or sub-tile) | `22–34 × 24–32` px | Bottom-center | Barrel ~22×30px, crate ~28×30px, pots ~32×30px |
+| **Medium Props** *(well, cart, lantern, stall)* | `1 × 1` to `2 × 2` | `29–64 × 46–64` px | Footprint bottom-center | Well ~47×58px, handcart ~57×46px, lantern post ~29×60px |
+| **Starter Cottage (1-Story)** | `3 × 3` or `4 × 3` | `~180–205 × 160–186` px | Footprint bottom-center | Compact exterior; interior handled via scene transition |
+| **Town / City Building (2-Story)** | `4 × 4` to `5 × 4` | `~220–270 × 200–250` px | Footprint bottom-center | Inn, smithy, guild hall, market hall, manor |
+| **Cypress / Slender Tree** | `1 × 1` | `~28–34 × 92–100` px | Trunk base center | Vertical accent without blocking streets |
+| **Olive Oak / Broadleaf Tree** | `1 × 1` trunk (`2 × 2` canopy) | `~100–116 × 120–132` px | Trunk base center | Alpha-fades smoothly when player walks behind canopy |
 
 ---
 
@@ -117,16 +120,25 @@ Sampled and unified from `palette_h2_clear_highland.jpg`. **Color Character**: c
 
 ## 7. Customizable Character Paper-Doll Sprite Spec *(Confirmed)*
 
-- **Canvas Size**: `32 × 32` px per frame, anchor at `(16, 29)`.
+- **Base Standing Canvas**: **`64 × 64` px** (`~26–34 × 48–52` px character, feet anchor `(32, 58)`).
+- **Runtime Animation Cell**: **`80 × 80` px** (`+8 px` margin on every side, feet anchor `(40, 66)`) so wide sword-slash arcs, overhead axe/tool swings, and forward sprint leans never clip.
 - **Directions**: **4 isometric diagonals** (**SE, SW, NE, NW**) — authored as **SE** (front-right) + **NE** (back-right) and mirrored horizontally for SW/NW.
-- **Modular Composited Layers** *(architected into the engine from Day 1; populated incrementally starting with a clean core starter set)*:
+- **Real-PNG Fidelity + Zero-Separation Animation Rule (`src/art/playerSprites.ts`)**: NEVER replace real concept-matched PNG character art with code-drawn `ellipse`/`capsule` shapes (which breaks art-style cohesion), and NEVER animate by shifting disjoint cut-up rectangles apart (which opens gaps at neck/shoulders/hips). Animate real processed `64×64` PNG turnarounds (`hero_se.png`, `hero_ne.png`, and future real-PNG villager turnarounds) using **continuous inverse-mapped pixel warping** (head rigid, torso smoothly sheared, thighs anchored 0px at hip seam while boots stride smoothly—verified to 1 connected silhouette with zero gaps), and graduate to full authored multi-frame PNG sprite sheets (AI-generated + pixel-processed or Aseprite hand-polished) as animations expand.
   1. `shadow` (grounded oval contact shadow)
   2. `body_base` (skin tone ramp via palette LUT)
   3. `legs_boots` (pants / skirt / boots)
   4. `torso_outfit` (tunic / apron / armor / cloak)
   5. `hair_headgear` (hairstyles with palette-swapped hair colors, hoods, hats, helms)
   6. `held_item` (sword, axe, hoe, hammer, bow, shield, watering can)
-- **Animation Frame Targets**: `idle` (2–4f), `walk` (4–6f), `action/attack` (3–4f), `hurt/dodge` (2–3f).
+- **Villager Lifecycle Sprite Variants *(Confirmed)***:
+  - **Male & Female** character types required across **4 life stages**: **Baby**, **Child**, **Teenager**, and **Adult** (proportionally scaled to the `~50px` adult hero standard; Elder stage TBD).
+- **Implemented Animation States (6 States × 4 Diagonals)**:
+  - `idle`: 4-frame breathing cycle + periodic natural eye blink on SE/SW
+  - `walk`: 6-frame stride (contact / down / passing + opposite arm swing & pack bounce)
+  - `run`: 6-frame sprint with forward lean, wider stride, and footstep dust puffs
+  - `attack`: 4-frame planted melee sword slash (no forward lunge) with sweeping pixel slash-arc VFX and strike sparks
+  - `tool`: 4-frame overhead axe/tool swing with ground impact particles
+  - `dodge`: 4-frame crouched forward dash with speed streaks, dust burst, and translucent dash afterimages
 
 ---
 
@@ -135,3 +147,15 @@ Sampled and unified from `palette_h2_clear_highland.jpg`. **Color Character**: c
 - **Charming Custom Pixel-Art RPG UI** rendered in the HTML/CSS overlay:
   - Crisp pixel-art 9-slice panels inspired by our Highland palette (weathered slate/timber borders, warm ivory/parchment accents, subtle beveled pixel corners, custom pixel icons, and legible pixel typography).
   - Designed to feel handcrafted, unique, and cohesive with the world—specific visual styling, borders, and layout feel will be mocked up and tuned directly with the user once we begin building UI screens.
+
+---
+
+## 9. Agent-Owned Hybrid Art Pipeline & Anti-Drift Guardrails *(Locked — Hard Rules)*
+
+All production art is produced end-to-end by the AI agent using a **Hybrid Pipeline** (**reference-locked AI base sheets → hard `Clear-Sky Highland 40` palette quantization → pixel-level script/grid cleanup** for silhouettes, faces, tile seams, and animation frames). To prevent future visual drift away from `docs/concept-art/palettes/palette_h2_clear_highland.jpg`, the following **5 guardrails are mandatory**:
+
+1. **Zero Code-Drawn World Art**: Never draw world objects (buildings, props, fences, crops, ponds, soil beds, characters, or enemies) with Canvas/PixiJS geometric primitives (`rect`/`ellipse`). Every visible world element MUST come from the unified sprite/tileset pipeline. *(Code is strictly for layout, lighting/day-night grading, VFX particles, and UI.)*
+2. **Mandatory Palette Quantization (`Clear-Sky Highland 40`)**: Every processed sprite and terrain texture MUST pass through a hard palette-quantization step snapping every pixel to our locked 40-color ramps (plus controlled seasonal LUT tables)—eliminating muddy AI gradients and guaranteeing unified stone, wood, roof, grass, and skin ramps across every asset.
+3. **Visual Reference Anchor & Batch Sheets**: Never generate an asset from text prompts alone. Always pass `docs/concept-art/palettes/palette_h2_clear_highland.jpg` (and an already-approved in-game sprite of matching scale) as visual style anchors, and generate related sets together on themed sheets (e.g., all garden crops/fences together, all villager life stages together) so line weight, contrast, and isometric angle stay identical.
+4. **Mandatory 1:1 Side-by-Side Concept Match Gate**: Before any new sprite or tileset enters the game, generate and inspect a **1:1 pixel-scale QA sheet** placing the processed asset directly beside a native-scale crop of `docs/concept-art/palettes/palette_h2_clear_highland.jpg`. Reject and rework immediately if pixel crispness, outline thickness, proportions, or palette harmony clash.
+5. **Honest Placeholders Over Off-Style Art**: If image generation hits quota or a gameplay system needs fast greyboxing before art is ready, **never** silently substitute off-style programmer art or replace real sprites with code shapes. Flag the blocker or use an explicitly marked temporary placeholder until the real asset passes the Concept Match Gate.

@@ -1,13 +1,48 @@
-import { Sprite } from 'pixi.js';
+import { Container, Graphics, Sprite } from 'pixi.js';
 import {
   buildPlayerTextures,
-  DEFAULT_HERO_STYLE,
+  PLAYER_ANCHOR_X,
+  PLAYER_ANCHOR_Y,
   type FacingDir,
+  type PlayerAnimState,
   type PlayerTextureSet,
 } from '../art/playerSprites';
+import type { RawImageAtlas } from '../art/spriteLoader';
 import type { InputManager } from '../engine/input';
 import { isoDepth, tileToScreen } from '../engine/iso';
+import { PALETTE } from '../engine/palette';
 import type { WorldMap } from './worldMap';
+
+interface PixelParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  gravity: number;
+  age: number;
+  life: number;
+  size: number;
+  color: string;
+}
+
+interface DashGhost {
+  sprite: Sprite;
+  age: number;
+  life: number;
+}
+
+const FACING_TILE_VECTORS: Record<FacingDir, { dx: number; dy: number }> = {
+  SE: { dx: 1, dy: 0 },
+  SW: { dx: 0, dy: 1 },
+  NE: { dx: 0, dy: -1 },
+  NW: { dx: -1, dy: 0 },
+};
+
+const ACTION_DURATIONS: Record<'attack' | 'tool' | 'dodge', number[]> = {
+  attack: [0.06, 0.085, 0.08, 0.065],
+  tool: [0.09, 0.065, 0.11, 0.08],
+  dodge: [0.05, 0.09, 0.08, 0.06],
+};
 
 export class Player {
   /** Position in continuous isometric tile coordinates */
@@ -16,21 +51,33 @@ export class Player {
   z = 0;
 
   facing: FacingDir = 'SE';
-  moving = false;
+  state: PlayerAnimState = 'idle';
 
   readonly sprite: Sprite;
+  readonly vfxLayer = new Container();
+
   private readonly textures: PlayerTextureSet;
+  private readonly particleGraphics = new Graphics();
+  private readonly particles: PixelParticle[] = [];
+  private readonly ghosts: DashGhost[] = [];
+
   private animTimer = 0;
   private animFrame = 0;
+  private blinkCooldown = 2.8;
+  private blinkTimer = 0;
+  private dodgeCooldown = 0;
+  private queuedAction: 'attack' | 'tool' | 'dodge' | null = null;
+  private actionDir = { dx: 1, dy: 0 };
 
-  private readonly walkSpeed = 3.4; // tiles/sec
-  private readonly sprintSpeed = 5.1; // tiles/sec
+  private readonly walkSpeed = 3.2; // tiles/sec
+  private readonly runSpeed = 5.0; // tiles/sec
+  private readonly dodgeSpeed = 8.4; // tiles/sec
 
-  constructor() {
-    this.textures = buildPlayerTextures(DEFAULT_HERO_STYLE);
+  constructor(atlas: RawImageAtlas) {
+    this.textures = buildPlayerTextures(atlas);
     this.sprite = new Sprite(this.textures.idle.SE[0]);
-    // Art Bible v1.0: 32x32 cell with feet anchor at (16, 29)
-    this.sprite.anchor.set(16 / 32, 29 / 32);
+    this.sprite.anchor.set(PLAYER_ANCHOR_X, PLAYER_ANCHOR_Y);
+    this.vfxLayer.addChild(this.particleGraphics);
     this.syncVisualPosition();
   }
 
@@ -38,74 +85,307 @@ export class Player {
     return tileToScreen(this.tx, this.ty, this.z);
   }
 
-  update(dt: number, input: InputManager, world: WorldMap): void {
-    const axis = input.getScreenMoveAxis();
-    const isMoving = axis.x !== 0 || axis.y !== 0;
-    this.moving = isMoving;
+  get stateLabel(): string {
+    switch (this.state) {
+      case 'idle':
+        return 'Idle';
+      case 'walk':
+        return 'Walk';
+      case 'run':
+        return 'Sprint';
+      case 'attack':
+        return 'Slash';
+      case 'tool':
+        return 'Tool';
+      case 'dodge':
+        return 'Dodge';
+    }
+  }
 
-    if (isMoving) {
-      // Convert screen-space directional input cleanly to 2:1 isometric tile-space motion
-      // Screen Right (+x) => +tx, -ty ; Screen Down (+y) => +tx, +ty
+  triggerAction(action: 'attack' | 'tool' | 'dodge', input: InputManager): void {
+    if (action === 'dodge' && this.dodgeCooldown > 0) return;
+
+    // Buffer action cleanly if we're near the end of an active animation
+    if (this.state === 'attack' || this.state === 'tool' || this.state === 'dodge') {
+      this.queuedAction = action;
+      return;
+    }
+
+    this.startAction(action, input);
+  }
+
+  private startAction(action: 'attack' | 'tool' | 'dodge', input: InputManager): void {
+    // Allow aiming action immediately toward held directional keys
+    const axis = input.getScreenMoveAxis();
+    if (axis.x !== 0 || axis.y !== 0) {
+      this.updateFacingFromAxis(axis.x, axis.y);
       let dtx = axis.x * 0.5 + axis.y;
       let dty = axis.y - axis.x * 0.5;
-      const len = Math.hypot(dtx, dty);
-      if (len > 0) {
-        dtx /= len;
-        dty /= len;
+      const len = Math.hypot(dtx, dty) || 1;
+      this.actionDir = { dx: dtx / len, dy: dty / len };
+    } else {
+      const f = FACING_TILE_VECTORS[this.facing];
+      this.actionDir = { dx: f.dx, dy: f.dy };
+    }
+
+    this.state = action;
+    this.animFrame = 0;
+    this.animTimer = 0;
+
+    if (action === 'dodge') {
+      this.dodgeCooldown = 0.42;
+      this.spawnDustBurst(6, 1.3);
+      this.spawnDashGhost();
+    }
+  }
+
+  private updateFacingFromAxis(ax: number, ay: number): void {
+    if (ay < -0.15) {
+      this.facing = ax < -0.15 ? 'NW' : ax > 0.15 ? 'NE' : this.facing === 'SW' || this.facing === 'NW' ? 'NW' : 'NE';
+    } else if (ay > 0.15) {
+      this.facing = ax < -0.15 ? 'SW' : ax > 0.15 ? 'SE' : this.facing === 'SW' || this.facing === 'NW' ? 'SW' : 'SE';
+    } else if (ax < 0) {
+      this.facing = this.facing === 'NE' || this.facing === 'NW' ? 'NW' : 'SW';
+    } else if (ax > 0) {
+      this.facing = this.facing === 'NE' || this.facing === 'NW' ? 'NE' : 'SE';
+    }
+  }
+
+  private moveWithSlide(stepX: number, stepY: number, world: WorldMap): void {
+    const nextTx = this.tx + stepX;
+    if (world.canMoveBetween(this.tx, this.ty, nextTx, this.ty)) {
+      this.tx = nextTx;
+    }
+    const nextTy = this.ty + stepY;
+    if (world.canMoveBetween(this.tx, this.ty, this.tx, nextTy)) {
+      this.ty = nextTy;
+    }
+    this.z = world.getElevationAt(this.tx, this.ty);
+  }
+
+  private spawnDustBurst(count: number, spread = 1.0): void {
+    const pos = this.screenPos;
+    for (let i = 0; i < count; i++) {
+      this.particles.push({
+        x: pos.x + (Math.random() - 0.5) * 10 * spread,
+        y: pos.y + (Math.random() - 0.5) * 4,
+        vx: (Math.random() - 0.5) * 26 * spread,
+        vy: -(8 + Math.random() * 14),
+        gravity: 34,
+        age: 0,
+        life: 0.28 + Math.random() * 0.18,
+        size: Math.random() > 0.5 ? 2 : 1,
+        color: Math.random() > 0.4 ? PALETTE.dirtLight : PALETTE.plasterBase,
+      });
+    }
+  }
+
+  private spawnStrikeSparks(kind: 'slash' | 'tool'): void {
+    const f = FACING_TILE_VECTORS[this.facing];
+    const impact = tileToScreen(this.tx + f.dx * 0.65, this.ty + f.dy * 0.65, this.z);
+    const count = kind === 'slash' ? 6 : 8;
+    for (let i = 0; i < count; i++) {
+      const col =
+        kind === 'slash'
+          ? i % 2 === 0
+            ? PALETTE.ivory
+            : PALETTE.waterLight
+          : i % 3 === 0
+            ? PALETTE.woodLight
+            : i % 3 === 1
+              ? PALETTE.dirtLight
+              : PALETTE.amberBase;
+      this.particles.push({
+        x: impact.x + (Math.random() - 0.5) * 10,
+        y: impact.y - (kind === 'slash' ? 14 : 4) + (Math.random() - 0.5) * 6,
+        vx: (Math.random() - 0.5) * 48,
+        vy: -(16 + Math.random() * 28),
+        gravity: 95,
+        age: 0,
+        life: 0.26 + Math.random() * 0.18,
+        size: Math.random() > 0.55 ? 2 : 1,
+        color: col,
+      });
+    }
+  }
+
+  private spawnDashGhost(): void {
+    const ghost = new Sprite(this.sprite.texture);
+    ghost.anchor.set(PLAYER_ANCHOR_X, PLAYER_ANCHOR_Y);
+    ghost.x = this.sprite.x;
+    ghost.y = this.sprite.y;
+    ghost.tint = 0x7cb8e8;
+    ghost.alpha = 0.48;
+    this.vfxLayer.addChild(ghost);
+    this.ghosts.push({ sprite: ghost, age: 0, life: 0.2 });
+  }
+
+  update(dt: number, input: InputManager, world: WorldMap): void {
+    if (this.dodgeCooldown > 0) this.dodgeCooldown = Math.max(0, this.dodgeCooldown - dt);
+
+    // 1. Handle active one-shot animations (Attack / Tool / Dodge)
+    if (this.state === 'attack' || this.state === 'tool' || this.state === 'dodge') {
+      const durations = ACTION_DURATIONS[this.state];
+      this.animTimer += dt;
+
+      // Apply forward dash velocity on Dodge only (attack stays firmly planted in place!)
+      if (this.state === 'dodge') {
+        const dashFactor = this.animFrame === 0 ? 0.5 : this.animFrame === 1 ? 1.0 : this.animFrame === 2 ? 0.75 : 0.2;
+        this.moveWithSlide(
+          this.actionDir.dx * this.dodgeSpeed * dashFactor * dt,
+          this.actionDir.dy * this.dodgeSpeed * dashFactor * dt,
+          world,
+        );
       }
 
-      const speed = input.isSprinting() ? this.sprintSpeed : this.walkSpeed;
-      const stepX = dtx * speed * dt;
-      const stepY = dty * speed * dt;
+      if (this.animTimer >= durations[this.animFrame]) {
+        this.animTimer -= durations[this.animFrame];
+        this.animFrame++;
 
-      // Update 4-diagonal facing direction from screen movement
-      if (axis.y < -0.15) {
-        this.facing = axis.x < -0.15 ? 'NW' : axis.x > 0.15 ? 'NE' : this.facing === 'SW' || this.facing === 'NW' ? 'NW' : 'NE';
-      } else if (axis.y > 0.15) {
-        this.facing = axis.x < -0.15 ? 'SW' : axis.x > 0.15 ? 'SE' : this.facing === 'SW' || this.facing === 'NW' ? 'SW' : 'SE';
-      } else if (axis.x < 0) {
-        this.facing = this.facing === 'NE' || this.facing === 'NW' ? 'NW' : 'SW';
-      } else if (axis.x > 0) {
-        this.facing = this.facing === 'NE' || this.facing === 'NW' ? 'NE' : 'SE';
+        // Trigger crisp VFX on impact frames!
+        if (this.state === 'attack' && this.animFrame === 1) {
+          this.spawnStrikeSparks('slash');
+        } else if (this.state === 'tool' && this.animFrame === 2) {
+          this.spawnStrikeSparks('tool');
+        } else if (this.state === 'dodge' && (this.animFrame === 1 || this.animFrame === 2)) {
+          this.spawnDashGhost();
+          this.spawnDustBurst(2, 0.8);
+        }
+
+        if (this.animFrame >= durations.length) {
+          // Action complete — execute buffered action if queued, otherwise return cleanly to locomotion
+          const nextQueued = this.queuedAction;
+          this.queuedAction = null;
+          this.state = 'idle';
+          this.animFrame = 0;
+          this.animTimer = 0;
+          if (nextQueued) {
+            this.startAction(nextQueued, input);
+          }
+        }
       }
 
-      // Smooth axis-separated sliding collision
-      const nextTx = this.tx + stepX;
-      if (world.canWalkTo(nextTx, this.ty, this.z)) {
-        this.tx = nextTx;
+      if (this.state === 'attack' || this.state === 'tool' || this.state === 'dodge') {
+        const frames = this.textures[this.state][this.facing];
+        this.sprite.texture = frames[Math.min(this.animFrame, frames.length - 1)];
+        this.syncVisualPosition();
+        this.updateVfx(dt);
+        return;
       }
-      const nextTy = this.ty + stepY;
-      if (world.canWalkTo(this.tx, nextTy, this.z)) {
-        this.ty = nextTy;
+    }
+
+    // 2. Locomotion states (Idle / Walk / Sprint)
+    const axis = input.getScreenMoveAxis();
+    const isMoving = axis.x !== 0 || axis.y !== 0;
+
+    if (isMoving) {
+      const sprinting = input.isSprinting();
+      const targetState: PlayerAnimState = sprinting ? 'run' : 'walk';
+      if (this.state !== targetState) {
+        this.state = targetState;
+        this.animFrame = 0;
+        this.animTimer = 0;
       }
 
-      this.z = world.getElevationAt(this.tx, this.ty);
+      let dtx = axis.x * 0.5 + axis.y;
+      let dty = axis.y - axis.x * 0.5;
+      const len = Math.hypot(dtx, dty) || 1;
+      dtx /= len;
+      dty /= len;
 
-      // Advance 4-frame walk cycle
-      this.animTimer += dt * (input.isSprinting() ? 1.35 : 1.0);
-      const frameDur = 0.14;
+      this.updateFacingFromAxis(axis.x, axis.y);
+
+      const speed = sprinting ? this.runSpeed : this.walkSpeed;
+      this.moveWithSlide(dtx * speed * dt, dty * speed * dt, world);
+
+      const frameDur = sprinting ? 0.085 : 0.115;
+      this.animTimer += dt;
       if (this.animTimer >= frameDur) {
         this.animTimer -= frameDur;
+        this.animFrame = (this.animFrame + 1) % 6;
+        // Kick up subtle footstep dust on contact frames during sprint (and light puff on walk)
+        if ((this.animFrame === 1 || this.animFrame === 4) && (sprinting || Math.random() < 0.35)) {
+          this.spawnDustBurst(sprinting ? 2 : 1, sprinting ? 0.9 : 0.5);
+        }
+      }
+
+      const frames = sprinting ? this.textures.run[this.facing] : this.textures.walk[this.facing];
+      this.sprite.texture = frames[this.animFrame];
+    } else {
+      if (this.state !== 'idle') {
+        this.state = 'idle';
+        this.animFrame = 0;
+        this.animTimer = 0;
+      }
+
+      // 4-frame organic breathing idle
+      this.animTimer += dt;
+      if (this.animTimer >= 0.34) {
+        this.animTimer -= 0.34;
         this.animFrame = (this.animFrame + 1) % 4;
       }
-      this.sprite.texture = this.textures.walk[this.facing][this.animFrame];
-    } else {
-      // Gentle 2-frame idle breathing bob
-      this.animTimer += dt;
-      if (this.animTimer >= 0.55) {
-        this.animTimer = 0;
-        this.animFrame = (this.animFrame + 1) % 2;
+
+      // Natural eye blink every ~3.2-4.8s
+      if (this.blinkTimer > 0) {
+        this.blinkTimer -= dt;
+      } else {
+        this.blinkCooldown -= dt;
+        if (this.blinkCooldown <= 0) {
+          this.blinkTimer = 0.13;
+          this.blinkCooldown = 2.8 + Math.random() * 2.2;
+        }
       }
-      this.sprite.texture = this.textures.idle[this.facing][this.animFrame % 2];
+
+      if (this.blinkTimer > 0 && (this.facing === 'SE' || this.facing === 'SW')) {
+        this.sprite.texture = this.textures.idleBlink[this.facing];
+      } else {
+        this.sprite.texture = this.textures.idle[this.facing][this.animFrame];
+      }
     }
 
     this.syncVisualPosition();
+    this.updateVfx(dt);
+  }
+
+  private updateVfx(dt: number): void {
+    // Update dash afterimages
+    for (let i = this.ghosts.length - 1; i >= 0; i--) {
+      const g = this.ghosts[i];
+      g.age += dt;
+      if (g.age >= g.life) {
+        this.vfxLayer.removeChild(g.sprite);
+        g.sprite.destroy();
+        this.ghosts.splice(i, 1);
+      } else {
+        g.sprite.alpha = (1 - g.age / g.life) * 0.45;
+      }
+    }
+
+    // Update crisp 1x pixel dust & combat spark particles
+    this.particleGraphics.clear();
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.age += dt;
+      if (p.age >= p.life) {
+        this.particles.splice(i, 1);
+        continue;
+      }
+      p.vy += p.gravity * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      const alpha = Math.max(0, 1 - p.age / p.life);
+      this.particleGraphics
+        .rect(Math.round(p.x), Math.round(p.y), p.size, p.size)
+        .fill({ color: p.color, alpha });
+    }
   }
 
   private syncVisualPosition(): void {
     const pos = tileToScreen(this.tx, this.ty, this.z);
-    this.sprite.x = Math.round(pos.x);
-    this.sprite.y = Math.round(pos.y);
+    // Keep continuous logical coordinates; PixiJS snaps cleanly to exact physical display pixels
+    // so the player glides in perfect lockstep with the smooth physical-pixel camera (zero vibration!).
+    this.sprite.x = pos.x;
+    this.sprite.y = pos.y;
     this.sprite.zIndex = isoDepth(this.tx, this.ty, this.z, 20);
   }
 }

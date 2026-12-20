@@ -1,4 +1,5 @@
 import { Container, Graphics } from 'pixi.js';
+import { screenToTile } from '../engine/iso';
 import { PALETTE } from '../engine/palette';
 
 export type TimePreset = 'dawn' | 'day' | 'dusk' | 'night';
@@ -10,6 +11,13 @@ interface WeatherParticle {
   vx: number;
   vy: number;
   len: number;
+}
+
+interface RainSplash {
+  wx: number;
+  wy: number;
+  age: number;
+  life: number;
 }
 
 interface SmokePuff {
@@ -27,10 +35,10 @@ interface LightingGrade {
 }
 
 const TIME_GRADES: Record<TimePreset, LightingGrade> = {
-  dawn: { tint: 0xd8a898, alpha: 0.22, emissive: 0.45 },
+  dawn: { tint: 0xd8a898, alpha: 0.24, emissive: 0.45 },
   day: { tint: 0xffffff, alpha: 0.0, emissive: 0.0 },
-  dusk: { tint: 0x6b4a68, alpha: 0.44, emissive: 0.88 },
-  night: { tint: 0x1e2848, alpha: 0.68, emissive: 1.0 },
+  dusk: { tint: 0x6b4a68, alpha: 0.48, emissive: 0.9 },
+  night: { tint: 0x16203e, alpha: 0.74, emissive: 1.0 },
 };
 
 const PRESET_HOURS: Record<TimePreset, number> = {
@@ -58,8 +66,8 @@ function lerpColor(c1: number, c2: number, t: number): number {
 }
 
 /**
- * Handles Day/Night color grading, emissive light strength, 1x pixel weather particles,
- * and cozy cottage chimney smoke.
+ * Handles Day/Night color grading, emissive light strength, 1x pixel weather particles
+ * clipped cleanly over the village island (with ground rain splashes), and cottage chimney smoke.
  */
 export class EnvironmentSystem {
   timeHours = 12.5; // 0..24
@@ -69,18 +77,24 @@ export class EnvironmentSystem {
 
   readonly lightingOverlay = new Graphics();
   readonly weatherLayer = new Graphics();
+  readonly rainSplashLayer = new Graphics();
   readonly smokeLayer = new Graphics();
 
   private particles: WeatherParticle[] = [];
+  private splashes: RainSplash[] = [];
   private puffs: SmokePuff[] = [];
   private smokeTimer = 0;
+  private splashTimer = 0;
+  private lastViewW = 480;
+  private lastViewH = 270;
 
-  constructor(screenRoot: Container, worldEffectsRoot: Container) {
+  constructor(lightingRoot: Container, weatherRoot: Container, worldEffectsRoot: Container) {
     this.lightingOverlay.blendMode = 'multiply';
-    screenRoot.addChild(this.lightingOverlay);
-    screenRoot.addChild(this.weatherLayer);
+    lightingRoot.addChild(this.lightingOverlay);
+    weatherRoot.addChild(this.weatherLayer);
+    worldEffectsRoot.addChild(this.rainSplashLayer);
     worldEffectsRoot.addChild(this.smokeLayer);
-    this.seedParticles(960, 540);
+    this.seedParticles(480, 270);
   }
 
   setTimePreset(preset: TimePreset): void {
@@ -90,7 +104,8 @@ export class EnvironmentSystem {
 
   setWeather(weather: WeatherKind): void {
     this.weather = weather;
-    this.seedParticles(960, 540);
+    this.splashes = [];
+    this.seedParticles(this.lastViewW, this.lastViewH);
   }
 
   getFormattedTime(): string {
@@ -101,7 +116,13 @@ export class EnvironmentSystem {
 
   private seedParticles(w: number, h: number): void {
     this.particles = [];
-    const count = this.weather === 'rain' ? 140 : this.weather === 'snow' ? 110 : 0;
+    const densityScale = Math.max(1, (w * h) / (480 * 270));
+    const count =
+      this.weather === 'rain'
+        ? Math.round(90 * Math.sqrt(densityScale))
+        : this.weather === 'snow'
+          ? Math.round(75 * Math.sqrt(densityScale))
+          : 0;
     for (let i = 0; i < count; i++) {
       this.particles.push({
         x: Math.random() * w,
@@ -115,7 +136,6 @@ export class EnvironmentSystem {
 
   private computeLightingGrade(): LightingGrade {
     const h = ((this.timeHours % 24) + 24) % 24;
-    // Keyframes: 0=night, 5=night, 7=dawn, 9.5=day, 16.5=day, 19=dusk, 21.5=night, 24=night
     const stops: Array<{ hour: number; grade: LightingGrade }> = [
       { hour: 0, grade: TIME_GRADES.night },
       { hour: 4.8, grade: TIME_GRADES.night },
@@ -146,11 +166,18 @@ export class EnvironmentSystem {
     dt: number,
     viewW: number,
     viewH: number,
+    camX: number,
+    camY: number,
     chimneyX: number,
     chimneyY: number,
   ): void {
+    if (viewW !== this.lastViewW || viewH !== this.lastViewH) {
+      this.lastViewW = viewW;
+      this.lastViewH = viewH;
+      this.seedParticles(viewW, viewH);
+    }
+
     if (this.autoCycle) {
-      // 1 full day = ~72 seconds in prototype preview mode
       this.timeHours = (this.timeHours + dt * 0.33) % 24;
     }
 
@@ -161,13 +188,13 @@ export class EnvironmentSystem {
 
     // Weather ambient shift (cool overcast/rain cloud cover without milky haze)
     if (this.weather === 'overcast' || this.weather === 'rain') {
-      const cloudWeight = this.weather === 'rain' ? 0.32 : 0.2;
-      tint = lerpColor(tint, 0x6f8096, cloudWeight);
-      alpha = Math.min(0.76, alpha + (this.weather === 'rain' ? 0.2 : 0.12));
-      emissive = Math.max(emissive, this.weather === 'rain' ? 0.35 : 0.15);
+      const cloudWeight = this.weather === 'rain' ? 0.36 : 0.22;
+      tint = lerpColor(tint, 0x62748c, cloudWeight);
+      alpha = Math.min(0.78, alpha + (this.weather === 'rain' ? 0.26 : 0.14));
+      emissive = Math.max(emissive, this.weather === 'rain' ? 0.38 : 0.16);
     } else if (this.weather === 'snow') {
       tint = lerpColor(tint, 0x8ea4bc, 0.16);
-      alpha = Math.min(0.72, alpha + 0.08);
+      alpha = Math.min(0.74, alpha + 0.08);
     }
 
     this.emissiveStrength = emissive;
@@ -178,7 +205,15 @@ export class EnvironmentSystem {
       this.lightingOverlay.rect(0, 0, viewW, viewH).fill({ color: tint, alpha });
     }
 
-    // Draw crisp 1x logical pixel weather streaks / snow flakes
+    // Helper: check if screen particle lies cleanly over the 20x20 village island diamond
+    const isOverIsland = (sx: number, sy: number): boolean => {
+      const wx = sx - viewW / 2 + camX;
+      const wy = sy - viewH / 2 + camY;
+      const t = screenToTile(wx, wy + 8, 0);
+      return t.x >= 0.0 && t.y >= 0.0 && t.x <= 20.0 && t.y <= 20.0;
+    };
+
+    // Draw crisp 1x logical pixel weather streaks / snow flakes clipped cleanly over the hamlet
     this.weatherLayer.clear();
     if (this.weather === 'rain') {
       for (const p of this.particles) {
@@ -189,13 +224,14 @@ export class EnvironmentSystem {
           p.x = Math.random() * (viewW + 40);
         }
         if (p.x < -10) p.x += viewW + 20;
+        if (!isOverIsland(p.x, p.y)) continue;
 
         const ix = Math.round(p.x);
         const iy = Math.round(p.y);
         for (let k = 0; k < p.len; k++) {
           this.weatherLayer
             .rect(ix - Math.floor(k * 0.25), iy + k, 1, 1)
-            .fill({ color: 0xb8d4e0, alpha: 0.58 });
+            .fill({ color: 0xb8d4e0, alpha: 0.62 });
         }
       }
     } else if (this.weather === 'snow') {
@@ -208,10 +244,44 @@ export class EnvironmentSystem {
         }
         if (p.x < -4) p.x += viewW + 8;
         if (p.x > viewW + 4) p.x -= viewW + 8;
+        if (!isOverIsland(p.x, p.y)) continue;
 
         this.weatherLayer
           .rect(Math.round(p.x), Math.round(p.y), 1, 1)
           .fill({ color: 0xe8f0f2, alpha: 0.88 });
+      }
+    }
+
+    // Subtle 1x pixel ground rain splashes across the village during Rain
+    this.rainSplashLayer.clear();
+    if (this.weather === 'rain') {
+      this.splashTimer += dt;
+      while (this.splashTimer >= 0.035) {
+        this.splashTimer -= 0.035;
+        const rx = 1 + Math.random() * 18;
+        const ry = 1 + Math.random() * 18;
+        const wx = (rx - ry) * 24;
+        const wy = (rx + ry) * 12;
+        this.splashes.push({ wx, wy, age: 0, life: 0.24 });
+      }
+    }
+    for (let i = this.splashes.length - 1; i >= 0; i--) {
+      const sp = this.splashes[i];
+      sp.age += dt;
+      if (sp.age >= sp.life) {
+        this.splashes.splice(i, 1);
+        continue;
+      }
+      const prog = sp.age / sp.life;
+      const sx = Math.round(sp.wx);
+      const sy = Math.round(sp.wy);
+      const a = (1 - prog) * 0.55;
+      if (prog < 0.45) {
+        this.rainSplashLayer.rect(sx, sy, 2, 1).fill({ color: 0xcbe2ec, alpha: a });
+      } else {
+        this.rainSplashLayer.rect(sx - 2, sy, 1, 1).fill({ color: 0xcbe2ec, alpha: a });
+        this.rainSplashLayer.rect(sx + 2, sy, 1, 1).fill({ color: 0xcbe2ec, alpha: a });
+        this.rainSplashLayer.rect(sx, sy - 1, 1, 1).fill({ color: 0xcbe2ec, alpha: a * 0.8 });
       }
     }
 

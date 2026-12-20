@@ -17,6 +17,7 @@ export class PrototypeHud {
   private readonly weatherButtons = new Map<WeatherKind, HTMLButtonElement>();
   private readonly zoomButtons = new Map<ZoomTier, HTMLButtonElement>();
 
+  private readonly subtitleEl: HTMLElement;
   private readonly clockEl: HTMLElement;
   private readonly posEl: HTMLElement;
 
@@ -34,9 +35,10 @@ export class PrototypeHud {
       <div class="title-crest"></div>
       <div>
         <div class="title-main">FarmingVillage</div>
-        <div class="title-sub">Highland Sandbox · 480×270 · 32×16 Iso</div>
+        <div class="title-sub">Highland Sandbox · 480×270 · 48×24 Iso</div>
       </div>
     `;
+    this.subtitleEl = titlePanel.querySelector('.title-sub') as HTMLElement;
 
     // Top-Right: Environment Controls (Season, Time, Weather, Zoom)
     const envPanel = document.createElement('div');
@@ -130,9 +132,12 @@ export class PrototypeHud {
     const controlsPanel = document.createElement('div');
     controlsPanel.className = 'pixel-panel controls-card';
     controlsPanel.innerHTML = `
-      <span><span class="keycap">WASD</span> / <span class="keycap">Arrows</span> Move</span>
-      <span><span class="keycap">Shift</span> Sprint</span>
-      <span><span class="keycap">1</span><span class="keycap">2</span><span class="keycap">3</span> Zoom</span>
+      <span><span class="keycap">WASD</span> Move</span>
+      <span><span class="keycap">Shift</span> Run</span>
+      <span><span class="keycap">Space</span>/<span class="keycap">LMB</span> Slash</span>
+      <span><span class="keycap">E</span> Tool</span>
+      <span><span class="keycap">Q</span>/<span class="keycap">RMB</span> Dodge</span>
+      <span><span class="keycap">1-3</span> Zoom</span>
     `;
 
     const statusPanel = document.createElement('div');
@@ -167,10 +172,20 @@ export class PrototypeHud {
     for (const [k, btn] of this.zoomButtons) {
       btn.classList.toggle('active', k === tier);
     }
+    const resLabel =
+      tier === 'closeup' ? '480×270' : tier === 'standard' ? '640×360' : '960×540';
+    this.subtitleEl.textContent = `Highland Sandbox · ${resLabel} · 48×24 Iso`;
   }
 
-  updateStatus(timeStr: string, tx: number, ty: number, z: number, facing: string): void {
+  updateStatus(
+    timeStr: string,
+    tx: number,
+    ty: number,
+    z: number,
+    facing: string,
+    animState: string,
+  ): void {
     this.clockEl.innerHTML = `Clock <strong>${timeStr}</strong>`;
-    this.posEl.innerHTML = `Tile <strong>${tx.toFixed(1)}, ${ty.toFixed(1)}</strong> · Elev <strong>${z.toFixed(1)}</strong> · <strong>${facing}</strong>`;
+    this.posEl.innerHTML = `Tile <strong>${tx.toFixed(1)}, ${ty.toFixed(1)}</strong> · Elev <strong>${z.toFixed(1)}</strong> · <strong>${facing}</strong> · <strong>${animState}</strong>`;
   }
 }

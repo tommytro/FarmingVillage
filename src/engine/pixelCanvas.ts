@@ -92,19 +92,22 @@ export class PixelBuffer {
   }
 
   /**
-   * Draws an exact 32x16 2:1 pixel-art isometric diamond centered horizontally at cx, starting at topY.
-   * Rows follow the classic clean 2-pixel stair-step (widths: 4, 8, 12, ... 32 ... 12, 8, 4).
+   * Draws an exact 2:1 pixel-art isometric diamond (default 48x24) centered at cx, starting at topY.
+   * Rows follow the classic clean 2-pixel stair-step slope.
    */
   isoDiamond(
     cx: number,
     topY: number,
     fillAt: (lx: number, ly: number, isEdge: boolean) => string | null,
+    tileH = 24,
   ): void {
-    for (let dy = 0; dy < 16; dy++) {
-      const half = dy < 8 ? (dy + 1) * 2 : (16 - dy) * 2;
+    const halfH = tileH / 2;
+    const halfW = tileH; // 2:1 ratio => width = 2 * tileH
+    for (let dy = 0; dy < tileH; dy++) {
+      const half = dy < halfH ? (dy + 1) * 2 : (tileH - dy) * 2;
       for (let dx = -half; dx < half; dx++) {
         const isEdge = dx === -half || dx === half - 1 || dx === -half + 1 || dx === half - 2;
-        const color = fillAt(dx + 16, dy, isEdge);
+        const color = fillAt(dx + halfW, dy, isEdge);
         if (color) {
           this.px(cx + dx, topY + dy, color);
         }

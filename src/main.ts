@@ -1,5 +1,6 @@
 import './style.css';
 import { Application, Container, TextureSource } from 'pixi.js';
+import { loadAllSpriteImages } from './art/spriteLoader';
 import { PixelCamera, ZOOM_TIERS, type ZoomTier } from './engine/camera';
 import { InputManager } from './engine/input';
 import type { Season } from './engine/palette';
@@ -18,46 +19,66 @@ async function bootstrap(): Promise<void> {
     throw new Error('Missing #canvas-stage or #hud-root container');
   }
 
-  const app = new Application();
-  await app.init({
-    width: ZOOM_TIERS.standard.width,
-    height: ZOOM_TIERS.standard.height,
-    backgroundColor: 0x243428,
-    antialias: false,
-    roundPixels: true,
-    resolution: 1,
-  });
+  const [app, atlas] = await Promise.all([
+    (async () => {
+      const a = new Application();
+      await a.init({
+        width: ZOOM_TIERS.closeup.width,
+        height: ZOOM_TIERS.closeup.height,
+        backgroundColor: 0x243428,
+        antialias: false,
+        roundPixels: true,
+        resolution: 1,
+      });
+      return a;
+    })(),
+    loadAllSpriteImages(),
+  ]);
 
   stageEl.appendChild(app.canvas);
 
-  // Scene hierarchy:
-  // worldContainer (moves with camera)
-  //   ├── groundLayer (32x16 tiles + 16px stone terraces + stairs)
-  //   ├── objectLayer (y-sorted buildings, trees, props, player)
-  //   ├── worldEffectsLayer (chimney smoke)
-  //   └── glowLayer (additive emissive window & lantern glows)
-  // screenEffectsLayer (day/night multiply ambient tint + 1x pixel weather)
+  // Scene hierarchy (strictly ordered for post-multiply additive emissive lighting!):
+  // 1. worldContainer (moves with camera)
+  //      ├── groundLayer (organic terrain, diorama skirt, retaining walls, stone stairs)
+  //      ├── decalLayer (pond water ripples)
+  //      ├── objectLayer (y-sorted real PNG buildings, trees, props, player)
+  //      ├── player.vfxLayer (crisp 1x slash sparks, dust & dash afterimages)
+  //      └── worldEffectsLayer (chimney smoke, ground rain splashes)
+  // 2. lightingLayer (screen-space day/night multiply grade)
+  // 3. worldGlowContainer (synced to camera; additive window/lantern glows & warm ground light pools!)
+  // 4. weatherLayer (screen-space 1x rain/snow clipped over village island)
   const worldContainer = new Container();
   const worldEffectsLayer = new Container();
-  const screenEffectsLayer = new Container();
+  const lightingLayer = new Container();
+  const worldGlowContainer = new Container();
+  const weatherLayer = new Container();
 
   let currentSeason: Season = 'summer'; // Core Clear-Sky Highland 40 anchor!
-  const world = new WorldMap(currentSeason);
-  const player = new Player();
+  const world = new WorldMap(atlas, currentSeason);
+  const player = new Player(atlas);
 
   world.objectLayer.addChild(player.sprite);
 
   worldContainer.addChild(world.groundLayer);
+  worldContainer.addChild(world.decalLayer);
   worldContainer.addChild(world.objectLayer);
+  worldContainer.addChild(player.vfxLayer);
   worldContainer.addChild(worldEffectsLayer);
-  worldContainer.addChild(world.glowLayer);
+  worldGlowContainer.addChild(world.glowLayer);
 
   app.stage.addChild(worldContainer);
-  app.stage.addChild(screenEffectsLayer);
+  app.stage.addChild(lightingLayer);
+  app.stage.addChild(worldGlowContainer);
+  app.stage.addChild(weatherLayer);
 
-  const camera = new PixelCamera(app, worldContainer);
-  const input = new InputManager();
-  const env = new EnvironmentSystem(screenEffectsLayer, worldEffectsLayer);
+  const camera = new PixelCamera(app, worldContainer, worldGlowContainer, lightingLayer, weatherLayer);
+  const input = new InputManager(app.canvas);
+  const env = new EnvironmentSystem(lightingLayer, weatherLayer, worldEffectsLayer);
+
+  // Wire combat, tool swing, and dodge dash actions!
+  input.onAction('attack', () => player.triggerAction('attack', input));
+  input.onAction('tool', () => player.triggerAction('tool', input));
+  input.onAction('dodge', () => player.triggerAction('dodge', input));
 
   // Snap camera immediately onto player on first frame
   const startPos = player.screenPos;
@@ -108,7 +129,7 @@ async function bootstrap(): Promise<void> {
   hud.setActiveSeason('summer');
   hud.setActiveTime('day');
   hud.setActiveWeather('clear');
-  hud.setActiveZoom('standard');
+  hud.setActiveZoom('closeup');
 
   // Keyboard shortcuts for integer zoom tiers
   input.onPress('Digit1', () => setZoom('closeup'));
@@ -131,12 +152,21 @@ async function bootstrap(): Promise<void> {
       dt,
       camera.viewportWidth,
       camera.viewportHeight,
+      camera.x,
+      camera.y,
       world.chimneyWorldPos.x,
       world.chimneyWorldPos.y,
     );
     world.update(dt, env.emissiveStrength, elapsedSec);
 
-    hud.updateStatus(env.getFormattedTime(), player.tx, player.ty, player.z, player.facing);
+    hud.updateStatus(
+      env.getFormattedTime(),
+      player.tx,
+      player.ty,
+      player.z,
+      player.facing,
+      player.stateLabel,
+    );
   });
 }
 
