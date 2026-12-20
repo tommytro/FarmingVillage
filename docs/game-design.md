@@ -8,9 +8,13 @@ Rebuild a run-down village, starting from only a couple of homes, and grow it in
 ## 2. Confirmed Decisions
 - **Engine & Tech Stack**: TypeScript + PixiJS + Vite + HTML/CSS UI overlay (see `docs/architecture.md`).
 - **Perspective & Art Style**: 2D 2:1 isometric pixel art.
-- **Art Direction Anchor**:
-  - Primary inspiration: chunky, crisp low-to-medium-resolution pixel art (~240p–270p logical viewport feel) with warm sunlit golden-olive grass, terracotta roof tiles, weathered cobblestones, deep warm purple-brown cast shadows, dark warm outlines, overgrown/weathered details (creeping vines, moss, weeds through flagstones), and cute chibi characters (~2–2.5 heads tall with simple dot eyes).
-  - Secondary inspirations: cozy farming-village props/clarity, rounded warm-toned tree canopies, and atmospheric lighting contrast.
+- **Art Direction & Pixel Spec** *(v1.0 Locked — see `docs/art-style.md` for full Art Bible)*:
+  - **Anchor Style & Palette**: `E-Expanded` geometry + **`H2 Clear-Sky Highland 40`** palette (`docs/concept-art/palettes/palette_h2_clear_highland.jpg`) — crisp natural daylight, deep anchored slate shadows (`#1E2024`), daylight ivory highlights (`#F5F2E0`), pine/meadow greens, weathered stone/plaster, and rustic brick terracotta.
+  - **Resolution & Grid**: `480 × 270` logical viewport (4× on 1080p; integer zoom tiers `320 × 180` close-up and `960 × 540` city overview), `32 × 16` px 2:1 isometric tiles, `8 px` / `16 px` elevation steps.
+  - **Dynamic World Visuals**: Full **Day/Night cycle** (with warm emissive window/lantern glow), **Weather conditions** (Clear, Overcast, Rain, Storm, Snow), and **4 Seasons** (Spring, Summer, Autumn, Winter with snow-cap overlays).
+  - **Buildings & Interiors**: **Separate interior scene transitions** (keeps exteriors compact for city growth) and **discrete visual upgrade tiers** (Ruined → Repaired → Town → Grand City).
+  - **Characters**: `14–16 × 24–26` px in `32 × 32` cells, **4 isometric diagonals** (SE/NE authored + mirrored), layered paper-doll customization architecture (populated incrementally).
+  - **UI Aesthetic**: Unique, charming custom pixel-art RPG UI (HTML/CSS 9-slice frames & icons, refined iteratively to taste).
 - **Core Progression Arc**: Small run-down village (a couple of homes) -> bustling city.
 - **Player Avatar**: Customizable player character (direct control).
 - **RPG Systems**:
@@ -20,15 +24,10 @@ Rebuild a run-down village, starting from only a couple of homes, and grow it in
   - Combat
 
 ## 3. Open Decisions (Current & Upcoming)
-- **Visual Style Lock-In**: Comparing 5 distinct isometric pixel-art directions saved in `docs/concept-art/`:
-  - `style-a-retro-chunky.jpg` (Ultra-Chunky Retro Diorama)
-  - `style-b-storybook-cozy.jpg` (Vibrant Storybook Cozy-Sim)
-  - `style-c-painterly-rpg.jpg` (Atmospheric Painterly Fantasy RPG)
-  - `style-d-clean-tactics.jpg` (Clean Sunlit Architectural Tactics)
-  - `mock-1-starter-hamlet.jpg` / `mock-2` / `mock-3` (Warm Overgrown Courtyard anchored on cow reference)
-- **Exact Tile & Sprite Pixel Dimensions**: e.g., 32×16 or 48×24 isometric tile grid, exact character sprite bounding box, native logical viewport resolution.
-- **Combat Style**: Real-time action vs. turn-based/tactical?
-- **Village-Building & Farming Loop**: How building placement, restoration, resource gathering, farming, and NPC villager routines work together.
+- **Core Gameplay Loop & Pillars**: Exact interplay between village rebuilding, farming/gathering, NPC villager roles, and RPG adventuring.
+- **Combat Style**: Real-time action vs. turn-based/tactical (and where combat happens — wilderness zones, dungeons, village defense raids)?
+- **RPG Progression**: Leveling curve, skill tree / upgrade branches, inventory & equipment slots, crafting/workstations.
+- **Village-to-City Simulation**: Building placement (free grid vs. designated plots), villager recruitment/housing/jobs, economy/currency, city tiers/milestones.
 - **Target Desktop Packaging**: Tauri vs. Electron when ready for standalone desktop builds.
 - **Official Game Title**: Currently using workspace name `FarmingVillage`.
 
@@ -38,4 +37,7 @@ Rebuild a run-down village, starting from only a couple of homes, and grow it in
 | 2026-12-19 | Vision | 2D isometric pixel-art village-to-city RPG | Customizable hero, inventory, leveling, skills, combat. |
 | 2026-12-19 | Workflow | Living docs + workspace skills | Track all decisions in `docs/` and `.agents/skills/` for multi-session continuity. |
 | 2026-12-19 | Engine | TypeScript + PixiJS + Vite + HTML/CSS UI | Code-first custom 2D isometric engine; fast iteration, live browser testing, desktop packaging later. |
-| 2026-12-19 | Art Direction | Chunky warm isometric pixel art (cow courtyard ref as primary) | Exploring concept art mockups before locking exact tile/sprite specs. |
+| 2026-12-19 | Art Direction | Chunky warm isometric pixel art (cow courtyard ref as primary) | Explored 5 distinct styles + C/E deep dive in `docs/concept-art/`. |
+| 2026-12-20 | Art Bible | Locked `E-Expanded` + `480×270` viewport + `32×16` tiles + `32×32` char cells | Full sizing, outline, lighting, and layered character rig specs in `docs/art-style.md`. |
+| 2026-12-20 | Palette | Locked **`H2 Clear-Sky Highland 40`** | Crisp daylight Highland palette (rich pine/meadow greens, slate stone, rustic brick, deep anchored slate shadows `#1E2024`). |
+| 2026-12-20 | Art Systems | Day/Night + Weather + 4 Seasons + Interior Transitions + 4-Diag Chars + Charming Pixel UI + Discrete Building Tiers | Art Bible v1.0 fully locked in `docs/art-style.md`; ready for gameplay design & engine scaffolding. |
