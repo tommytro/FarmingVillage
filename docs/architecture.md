@@ -33,7 +33,25 @@
   - Data-driven entity/item/building definitions (JSON / typed TypeScript modules).
   - Chunked static terrain/tile caching and staggered simulation ticks for large villager populations.
 
-## 3. Open Technical Decisions
-- UI framework choice for the HTML overlay (vanilla TS/DOM vs. Preact/React vs. Solid).
+## 3. Multiplayer-Ready Architecture Strategy *(Confirmed — Solo First, Network Later)*
+- **Single Authoritative Simulation (`src/sim/`)**: Keep world state, tiles, buildings, crops, NPCs, combat, time/weather, and players in pure TypeScript with **zero PixiJS / DOM dependencies**. Avoid mesh/lockstep P2P.
+  - **Solo**: Runs `WorldSim` locally in-process (zero network overhead).
+  - **Quick Co-op (2–4 players)**: One player acts as authoritative **Host** running `WorldSim`, with friends connecting via WebRTC DataChannels (or Steam P2P if packaged for desktop).
+  - **Persistent Friend-Group Server (4–16+ players)**: Import the exact same `src/sim/` into a headless **Node.js + WebSocket server** (`server/`) so friends can drop in/out anytime with zero rewrite.
+- **Intent / Command Boundary**: Player actions (`Move`, `Interact`, `PlaceBuilding`, `Attack`, `UseItem`) flow as serializable typed commands; clients predict their own movement locally while the authoritative sim resolves conflicts (loot, placement, combat) and broadcasts compact deltas.
+- **Multi-Player-Native World State**:
+  - `players: Record<PlayerId, PlayerState>` (never a single global player singleton), tracking each player's current scene/interior (`overworld` vs. `interior:<buildingId>`) and owned personal house ID.
+  - Per-scene/chunk interest filtering so independent interior visits and larger friend groups stay low-bandwidth.
+  - Finer multiplayer rules (sleep voting, pause-when-empty, chest permissions, nearby-player combat scaling) will be finalized as each corresponding gameplay system is built.
+
+## 4. Current Project Structure (Scaffolded Prototype)
+- `package.json`, `tsconfig.json`, `vite.config.ts`, `index.html` — Vite 6 + TypeScript 5 + PixiJS 8 (`npm run dev`, `npm run build`, `npm run typecheck`).
+- `src/engine/` — `palette.ts` (*Clear-Sky Highland 40* + 4-season LUTs), `iso.ts` (`32×16` 2:1 projection + `8px`/`16px` elevation + depth keys), `pixelCanvas.ts` (1× nearest-neighbor `PixelBuffer`), `input.ts` (WASD/Arrows/Shift/zoom keys), `camera.ts` (integer-snapped follow + `320×180`/`480×270`/`960×540` zoom tiers).
+- `src/art/` — `tileSprites.ts` (meadow grass, cobble, dirt, soil, animated water, 16px stone terraces, stairs), `envSprites.ts` (Tier 1 Cottage + glow/snow, Tier 0 Workshop + glow/snow, oaks, cypresses, well, lanterns, fences, crops, village props), `playerSprites.ts` (`32×32` 4-diagonal layered paper-doll hero, idle + 4-frame walk).
+- `src/world/` — `worldMap.ts` (20×20 starter Highland hamlet, collision, stairs elevation, canopy alpha-fade occlusion), `player.ts` (smooth isometric movement & sliding collision), `environment.ts` (Day/Night multiply grading, emissive lights, 1× rain/snow weather, chimney smoke).
+- `src/ui/hud.ts` & `src/style.css` — Charming Highland pixel HUD overlay (Season / Time / Weather / Zoom toggles + controls & live coordinates).
+
+## 5. Open Technical Decisions
+- UI framework choice for complex RPG menus (vanilla TS/DOM vs. Preact/React vs. Solid).
 - State management & save-file schema design.
-- Asset build pipeline (sprite sheets, JSON atlas packaging, palette-swap LUT shader/canvas baker for character customization).
+- Asset build pipeline (sprite sheets, JSON atlas packaging, palette-swap LUT shader/canvas baker for expanded character customization).

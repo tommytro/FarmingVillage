@@ -26,7 +26,8 @@ Use this skill to keep game design, art parameters, and technical choices consis
   - Rebuild a run-down village from a couple of homes into a bustling city
   - Playable, customizable character
   - Inventory, leveling system, skill upgrades, and combat
-- **Current Phase**: Art Bible v1.0 complete! Ready to define core gameplay systems (combat, building/farming loop, RPG progression) or scaffold the TypeScript + PixiJS engine.
+  - **Optional Multiplayer**: Solo-first build on a multiplayer-ready architecture (pure-TS authoritative sim decoupled from PixiJS) supporting both **2–4 player host/join co-op** and **dedicated Node.js friend-group servers**; shared town progress with **individual player houses**.
+- **Current Phase**: Live **TypeScript + PixiJS v8 + Vite** Highland Sandbox prototype scaffolded (`src/engine/`, `src/art/`, `src/world/`, `src/ui/`). Verified clean `tsc && vite build`. Ready for playtest feedback, visual polish, and core gameplay systems!
 
 ## Reference Documents
 Read these before proposing or implementing features or art:

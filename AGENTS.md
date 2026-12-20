@@ -4,6 +4,7 @@
 A **2D isometric pixel-art village-rebuilding & RPG game** (working title: *FarmingVillage*).
 - **Core Fantasy**: Rebuild a run-down village starting from a couple of homes and grow it into a bustling city.
 - **Player & RPG Systems**: Customizable player character, inventory, leveling system, skill upgrades, and combat.
+- **Multiplayer**: Optional co-op (2–4) + persistent friend-group server; shared town progress with individual player houses. Build solo gameplay first on a multiplayer-ready architecture (pure-TS authoritative simulation decoupled from PixiJS).
 - **Engine & Stack**: **TypeScript + PixiJS + Vite + HTML/CSS UI** (purpose-built 2D isometric engine; browser-first dev with optional Tauri/Electron desktop packaging later).
 - **Art Bible v1.0 (Locked)**: `E-Expanded` geometry + **`Clear-Sky Highland 40`** palette (`docs/concept-art/palettes/palette_h2_clear_highland.jpg`), `480×270` logical viewport (4× = 1080p), `32×16` 2:1 tiles, `8px`/`16px` elevation, `14–16 × 24–26` px characters in `32×32` 4-diagonal layered paper-doll cells, Day/Night + Weather + 4 Seasons, separate interior transitions, discrete building upgrade tiers, charming custom pixel-art UI.
 

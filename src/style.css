@@ -1,0 +1,209 @@
+/* FarmingVillage — Clear-Sky Highland Pixel UI & Integer Canvas Stage */
+
+:root {
+  --ink: #1e2024;
+  --slate-dark: #2c3036;
+  --slate-mid: #4a4d50;
+  --slate-light: #6e706c;
+  --parchment: #ecead8;
+  --parchment-dim: #cfcbb6;
+  --ivory: #f5f2e0;
+  --timber: #5c3c32;
+  --timber-lit: #805744;
+  --amber: #eab444;
+  --amber-deep: #bd7e26;
+  --cobalt: #4678a8;
+  --grass: #72a44c;
+  --brick: #b45e4a;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #14171a;
+  color: var(--ivory);
+  font-family: "Cascadia Mono", "Consolas", "Courier New", monospace;
+}
+
+#game-shell {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at center, #1e2328 0%, #121518 100%);
+}
+
+#canvas-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 0 3px var(--ink), 0 0 0 6px var(--slate-mid), 0 18px 48px rgba(0, 0, 0, 0.65);
+}
+
+#canvas-stage canvas {
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+/* Charming Highland Pixel HUD Overlay */
+#hud-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.hud-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.hud-row-bottom {
+  align-items: flex-end;
+}
+
+.pixel-panel {
+  pointer-events: auto;
+  background: rgba(30, 32, 36, 0.92);
+  border: 2px solid var(--ink);
+  box-shadow:
+    inset 0 0 0 2px var(--slate-mid),
+    inset 0 2px 0 2px rgba(236, 234, 216, 0.14),
+    0 4px 0 rgba(0, 0, 0, 0.45);
+  padding: 8px 11px;
+  color: var(--parchment);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.title-badge {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.title-crest {
+  width: 10px;
+  height: 10px;
+  background: var(--amber);
+  border: 2px solid var(--ink);
+  box-shadow: 0 0 0 1px var(--amber-deep);
+}
+
+.title-main {
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  color: var(--ivory);
+  text-transform: uppercase;
+}
+
+.title-sub {
+  font-size: 11px;
+  color: var(--parchment-dim);
+  margin-top: 2px;
+}
+
+.env-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 270px;
+}
+
+.control-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.control-label {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--parchment-dim);
+  min-width: 58px;
+}
+
+.btn-strip {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.pixel-btn {
+  appearance: none;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 7px;
+  color: var(--parchment);
+  background: var(--slate-dark);
+  border: 2px solid var(--ink);
+  box-shadow: inset 0 1px 0 rgba(245, 242, 224, 0.16);
+  transition: transform 0.06s ease, background-color 0.1s ease;
+}
+
+.pixel-btn:hover {
+  background: #3a4048;
+  color: var(--ivory);
+}
+
+.pixel-btn:active {
+  transform: translateY(1px);
+}
+
+.pixel-btn.active {
+  background: var(--timber-lit);
+  color: var(--ivory);
+  box-shadow: inset 0 1px 0 rgba(245, 242, 224, 0.32), 0 0 0 1px var(--amber);
+}
+
+.controls-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 11px;
+}
+
+.keycap {
+  display: inline-block;
+  padding: 1px 5px;
+  background: var(--slate-dark);
+  border: 1px solid var(--slate-light);
+  box-shadow: 0 2px 0 var(--ink);
+  color: var(--ivory);
+  font-weight: 700;
+  font-size: 10px;
+}
+
+.status-readout {
+  font-size: 11px;
+  color: var(--parchment-dim);
+  display: flex;
+  gap: 12px;
+}
+
+.status-readout strong {
+  color: var(--amber);
+}

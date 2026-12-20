@@ -22,12 +22,16 @@ Rebuild a run-down village, starting from only a couple of homes, and grow it in
   - Leveling system
   - Skill upgrades
   - Combat
+- **Multiplayer Direction** *(Architect now, implement networking after core solo loop)*:
+  - **Modes**: Solo first, with optional **2–4 player co-op** (primary multiplayer style) AND support for a **shared persistent friend-group server** (larger drop-in/drop-out friend worlds).
+  - **Shared Town, Personal Homes**: All players share town/city rebuilding progress and unlocks together, while each player owns their **own personal house** (plus personal character, inventory, levels, and skill upgrades).
 
 ## 3. Open Decisions (Current & Upcoming)
 - **Core Gameplay Loop & Pillars**: Exact interplay between village rebuilding, farming/gathering, NPC villager roles, and RPG adventuring.
 - **Combat Style**: Real-time action vs. turn-based/tactical (and where combat happens — wilderness zones, dungeons, village defense raids)?
 - **RPG Progression**: Leveling curve, skill tree / upgrade branches, inventory & equipment slots, crafting/workstations.
 - **Village-to-City Simulation**: Building placement (free grid vs. designated plots), villager recruitment/housing/jobs, economy/currency, city tiers/milestones.
+- **Multiplayer Balance Details (Decide Later)**: Sleep/night-skip rules for larger groups, chest/house privacy toggles, shared town stockpile mechanics, and nearby-player combat scaling.
 - **Target Desktop Packaging**: Tauri vs. Electron when ready for standalone desktop builds.
 - **Official Game Title**: Currently using workspace name `FarmingVillage`.
 
@@ -41,3 +45,4 @@ Rebuild a run-down village, starting from only a couple of homes, and grow it in
 | 2026-12-20 | Art Bible | Locked `E-Expanded` + `480×270` viewport + `32×16` tiles + `32×32` char cells | Full sizing, outline, lighting, and layered character rig specs in `docs/art-style.md`. |
 | 2026-12-20 | Palette | Locked **`H2 Clear-Sky Highland 40`** | Crisp daylight Highland palette (rich pine/meadow greens, slate stone, rustic brick, deep anchored slate shadows `#1E2024`). |
 | 2026-12-20 | Art Systems | Day/Night + Weather + 4 Seasons + Interior Transitions + 4-Diag Chars + Charming Pixel UI + Discrete Building Tiers | Art Bible v1.0 fully locked in `docs/art-style.md`; ready for gameplay design & engine scaffolding. |
+| 2026-12-20 | Multiplayer | Single authoritative TS sim (`src/sim/`) + two hosting modes (Host-Auth P2P for 2–4 co-op, Dedicated Node.js WS server for friend groups); shared town progress + individual player homes | Build solo gameplay first on a multiplayer-ready architecture; finer group balance rules (sleep, permissions, combat scaling) deferred until those systems are built. |
