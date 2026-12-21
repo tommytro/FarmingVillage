@@ -5,12 +5,15 @@ import { PixelCamera, type ZoomTier } from './engine/camera';
 import { InputManager } from './engine/input';
 import { tileToScreen } from './engine/iso';
 import type { Season } from './engine/palette';
+import { SaveStorage } from './engine/saveStorage';
 import { BUILDING_DEFS, BuildingManager, type BuildingDefId, type BuildingFacing } from './sim/buildings';
 import { PlayerInventory, QUICKBAR_SIZE } from './sim/inventory';
+import { SAVE_SCHEMA_VERSION, type SaveGameData, type SaveSlotId } from './sim/saveSchema';
 import { BuildingUi } from './ui/buildingUi';
 import { BuildMenuUi } from './ui/buildMenuUi';
 import { PrototypeHud } from './ui/hud';
 import { InventoryUi } from './ui/inventoryUi';
+import { SaveMenuUi } from './ui/saveMenuUi';
 import { EnvironmentSystem, type TimePreset, type WeatherKind } from './world/environment';
 import {
   InteriorScene,
@@ -77,18 +80,22 @@ async function bootstrap(): Promise<void> {
   const player = new Player(atlas);
   const inventory = new PlayerInventory();
   const buildings = new BuildingManager();
-  buildings.registerBuilding({
-    id: 'camp-tent',
-    defId: 'camp_tent',
-    tier: 0,
-    state: 'active',
-    tx: 25.4,
-    ty: 25.4,
-    facing: 'SE',
-    delivered: {},
-    workDone: 0,
-    workRequired: 0,
-  });
+  const saveStorage = new SaveStorage();
+  const registerStarterBuildings = () => {
+    buildings.registerBuilding({
+      id: 'camp-tent',
+      defId: 'camp_tent',
+      tier: 0,
+      state: 'active',
+      tx: 25.4,
+      ty: 25.4,
+      facing: 'SE',
+      delivered: {},
+      workDone: 0,
+      workRequired: 0,
+    });
+  };
+  registerStarterBuildings();
   const pickups = new PickupSystem(atlas);
 
   // Separate scene roots inside worldContainer so Overworld <-> Interior swaps cleanly!
@@ -184,6 +191,7 @@ async function bootstrap(): Promise<void> {
   };
 
   // Mount PrototypeHud BEFORE InventoryUi so hudEl.innerHTML='' never clears the Quickbar/Backpack!
+  let saveMenuUi!: SaveMenuUi;
   hud = new PrototypeHud(hudEl, {
     onSeasonChange: setSeason,
     onTimePreset: setTimePreset,
@@ -193,6 +201,7 @@ async function bootstrap(): Promise<void> {
     },
     onWeatherChange: setWeather,
     onZoomChange: setZoom,
+    onOpenSystemMenu: () => saveMenuUi.toggle(),
   });
 
   // Initialize active HUD pills
@@ -209,7 +218,8 @@ async function bootstrap(): Promise<void> {
   let lastSaplingCheck: SaplingValidation | null = null;
 
   const syncUiBlocking = () => {
-    input.uiBlocking = isTransitioning || inventoryUi.isOpen || buildingUi.isOpen || buildMenuUi.isMenuOpen;
+    input.uiBlocking =
+      isTransitioning || inventoryUi.isOpen || buildingUi.isOpen || buildMenuUi.isMenuOpen || saveMenuUi.isOpen;
     input.placementMode = placementDefId !== null && !input.uiBlocking && activeScene === 'overworld';
   };
 
@@ -240,6 +250,7 @@ async function bootstrap(): Promise<void> {
       if (open) {
         if (buildingUi.isOpen) buildingUi.close();
         if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
+        if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
         if (placementDefId) exitPlacementMode();
       }
       syncUiBlocking();
@@ -258,6 +269,7 @@ async function bootstrap(): Promise<void> {
       if (open) {
         if (inventoryUi.isOpen) inventoryUi.setOpen(false);
         if (buildingUi.isOpen) buildingUi.close();
+        if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
         if (placementDefId) exitPlacementMode();
       }
       syncUiBlocking();
@@ -275,6 +287,7 @@ async function bootstrap(): Promise<void> {
       if (open) {
         if (inventoryUi.isOpen) inventoryUi.setOpen(false);
         if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
+        if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
         if (placementDefId) exitPlacementMode();
       }
       syncUiBlocking();
@@ -303,6 +316,241 @@ async function bootstrap(): Promise<void> {
       }
     },
     onToast: (msg) => inventoryUi.showToast(msg),
+  });
+
+  let totalPlayTimeSec = 0;
+  let autoSaveTimer = 0;
+  const AUTO_SAVE_INTERVAL_SEC = 60;
+
+  const slotDisplayName = (slotId: SaveSlotId): string => {
+    switch (slotId) {
+      case 'autosave':
+        return 'Auto-Save';
+      case 'slot-1':
+        return 'World Slot 1';
+      case 'slot-2':
+        return 'World Slot 2';
+      case 'slot-3':
+        return 'World Slot 3';
+    }
+  };
+
+  const buildSaveData = (slotId: SaveSlotId): SaveGameData => ({
+    version: SAVE_SCHEMA_VERSION,
+    meta: {
+      slotId,
+      name: slotDisplayName(slotId),
+      savedAtIso: new Date().toISOString(),
+      season: currentSeason,
+      timeLabel: env.getFormattedTime(),
+      locationLabel: activeScene === 'interior' ? activeInterior.def.name : 'Forest Camp',
+      buildingCount: buildings.getAll().length,
+      playTimeSec: totalPlayTimeSec,
+      version: SAVE_SCHEMA_VERSION,
+    },
+    environment: {
+      season: currentSeason,
+      timeHours: env.timeHours,
+      autoCycle: env.autoCycle,
+      weather: env.weather,
+    },
+    world: world.serializeWorldState(buildings),
+    buildings: buildings.serialize(),
+    players: {
+      'local-player': {
+        id: 'local-player',
+        tx: player.tx,
+        ty: player.ty,
+        facing: player.facing,
+        scene: activeScene,
+        interiorBuildingId: activeScene === 'interior' ? activeDoorway?.buildingId : undefined,
+        inventory: inventory.serialize(),
+      },
+    },
+    pickups: pickups.serialize(),
+  });
+
+  const saveWorldToSlot = (slotId: SaveSlotId, toastMsg?: string): boolean => {
+    const ok = saveStorage.saveToSlot(slotId, buildSaveData(slotId));
+    if (ok) {
+      autoSaveTimer = 0;
+      if (toastMsg) inventoryUi.showToast(toastMsg);
+    } else {
+      inventoryUi.showToast('Save failed — browser storage may be full.');
+    }
+    return ok;
+  };
+
+  const applyLoadedSave = (data: SaveGameData, toastMsg?: string): void => {
+    if (placementDefId) exitPlacementMode();
+    if (inventoryUi.isOpen) inventoryUi.setOpen(false);
+    if (buildingUi.isOpen) buildingUi.close();
+    if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
+    if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
+    lastSaplingCheck = null;
+
+    currentSeason = data.environment.season;
+    totalPlayTimeSec = data.meta.playTimeSec;
+    autoSaveTimer = 0;
+
+    env.restoreState(data.environment.timeHours, data.environment.autoCycle, data.environment.weather);
+    hud?.setActiveSeason(currentSeason);
+    hud?.setActiveTime(env.getClosestTimePreset());
+    hud?.setActiveWeather(env.weather);
+
+    buildings.deserialize(data.buildings);
+    world.resetAndRestoreWorld(data.world, currentSeason, buildings);
+    pickups.restore(data.pickups);
+
+    const pState = data.players['local-player'] ?? Object.values(data.players)[0];
+    inventory.deserialize(pState.inventory);
+
+    // Restore scene cleanly (supports resuming directly inside an interior OR in the overworld!)
+    const targetDoor =
+      pState.scene === 'interior' && pState.interiorBuildingId
+        ? world.doorways.find((d) => d.buildingId === pState.interiorBuildingId)
+        : undefined;
+    const targetInterior = targetDoor ? interiors.get(targetDoor.interiorId) : undefined;
+
+    if (targetDoor && targetInterior) {
+      activeScene = 'interior';
+      activeDoorway = targetDoor;
+      activeInterior = targetInterior;
+      overworldRoot.visible = false;
+      world.glowLayer.visible = false;
+      interiorRoot.visible = true;
+      for (const scene of interiors.values()) {
+        const isCur = scene === activeInterior;
+        scene.root.visible = isCur;
+        scene.glowLayer.visible = isCur;
+      }
+      weatherLayer.visible = false;
+      app.renderer.background.color = 0x16181d;
+      player.shadowSprite.visible = false;
+      activeInterior.objectLayer.addChild(player.sprite);
+      player.teleportTo(pState.tx, pState.ty, pState.facing);
+      camera.setWorldBounds(activeInterior.cameraBounds);
+      hud?.setLocation(activeInterior.def.name);
+    } else {
+      activeScene = 'overworld';
+      activeDoorway = null;
+      interiorRoot.visible = false;
+      for (const scene of interiors.values()) {
+        scene.root.visible = false;
+        scene.glowLayer.visible = false;
+      }
+      overworldRoot.visible = true;
+      world.glowLayer.visible = true;
+      weatherLayer.visible = true;
+      app.renderer.background.color = 0x1e322c;
+      player.shadowSprite.visible = true;
+      if (!world.shadowLayer.children.includes(player.shadowSprite)) {
+        world.shadowLayer.addChild(player.shadowSprite);
+      }
+      world.objectLayer.addChild(player.sprite);
+      player.teleportTo(pState.tx, pState.ty, pState.facing);
+      camera.setWorldBounds(world.cameraBounds);
+      hud?.setLocation('Forest Camp');
+    }
+
+    const pPos = player.screenPos;
+    camera.follow(pPos.x, pPos.y - 10, 1, true);
+    inventoryUi.setInteractPrompt(null);
+    if (toastMsg) inventoryUi.showToast(toastMsg);
+  };
+
+  const resetToNewWorld = (): void => {
+    if (placementDefId) exitPlacementMode();
+    lastSaplingCheck = null;
+    saveStorage.clearMostRecentPointer();
+    totalPlayTimeSec = 0;
+    autoSaveTimer = 0;
+    currentSeason = 'summer';
+    env.restoreState(12.5, false, 'clear');
+    hud?.setActiveSeason('summer');
+    hud?.setActiveTime('day');
+    hud?.setActiveWeather('clear');
+
+    inventory.resetToStarterLoadout();
+    buildings.clearAll();
+    registerStarterBuildings();
+    pickups.clearAll();
+    world.resetAndRestoreWorld(null, 'summer', buildings);
+
+    activeScene = 'overworld';
+    activeDoorway = null;
+    interiorRoot.visible = false;
+    for (const scene of interiors.values()) {
+      scene.root.visible = false;
+      scene.glowLayer.visible = false;
+    }
+    overworldRoot.visible = true;
+    world.glowLayer.visible = true;
+    weatherLayer.visible = true;
+    app.renderer.background.color = 0x1e322c;
+    player.shadowSprite.visible = true;
+    if (!world.shadowLayer.children.includes(player.shadowSprite)) {
+      world.shadowLayer.addChild(player.shadowSprite);
+    }
+    world.objectLayer.addChild(player.sprite);
+    player.teleportTo(27.2, 28.2, 'SE');
+    camera.setWorldBounds(world.cameraBounds);
+    const pPos = player.screenPos;
+    camera.follow(pPos.x, pPos.y - 10, 1, true);
+    hud?.setLocation('Forest Camp');
+    inventoryUi.setInteractPrompt(null);
+    inventoryUi.showToast('Started a fresh Highland clearing!');
+  };
+
+  saveMenuUi = new SaveMenuUi(hudEl, {
+    getSlotSummaries: () => saveStorage.listSlotSummaries(),
+    onToggleOpen: (open) => {
+      if (open) {
+        if (inventoryUi.isOpen) inventoryUi.setOpen(false);
+        if (buildingUi.isOpen) buildingUi.close();
+        if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
+        if (placementDefId) exitPlacementMode();
+      }
+      syncUiBlocking();
+    },
+    onSaveSlot: (slotId) => {
+      saveWorldToSlot(slotId, `Saved world to ${slotDisplayName(slotId)}!`);
+    },
+    onLoadSlot: (slotId) => {
+      const loaded = saveStorage.loadFromSlot(slotId);
+      if (!loaded) {
+        inventoryUi.showToast('Could not load that save slot.');
+        return;
+      }
+      runSceneFade(() => {
+        applyLoadedSave(loaded, `Loaded ${slotDisplayName(slotId)}!`);
+      });
+    },
+    onDeleteSlot: (slotId) => {
+      saveStorage.deleteSlot(slotId);
+      inventoryUi.showToast(`Deleted ${slotDisplayName(slotId)}.`);
+    },
+    onExportSlot: (slotId) => {
+      const data = saveStorage.loadFromSlot(slotId);
+      if (!data) return;
+      saveStorage.exportSaveJson(data);
+      inventoryUi.showToast(`Exported ${slotDisplayName(slotId)} to JSON file.`);
+    },
+    onImportJsonText: (jsonText) => {
+      const parsed = saveStorage.parseImportedSaveJson(jsonText);
+      if (!parsed) {
+        inventoryUi.showToast('Invalid save JSON file — could not import.');
+        return;
+      }
+      saveMenuUi.setOpen(false);
+      runSceneFade(() => {
+        applyLoadedSave(parsed, 'Imported world save successfully!');
+        saveWorldToSlot('autosave');
+      });
+    },
+    onNewWorld: () => {
+      runSceneFade(() => resetToNewWorld());
+    },
   });
 
   const runSceneFade = (onSwap: () => void) => {
@@ -348,6 +596,7 @@ async function bootstrap(): Promise<void> {
       camera.follow(pPos.x, pPos.y - 10, 1, true);
       hud?.setLocation(activeInterior.def.name);
       inventoryUi.setInteractPrompt(null);
+      saveWorldToSlot('autosave');
     });
   };
 
@@ -380,6 +629,7 @@ async function bootstrap(): Promise<void> {
       camera.follow(pPos.x, pPos.y - 10, 1, true);
       hud?.setLocation('Forest Camp');
       inventoryUi.setInteractPrompt(null);
+      saveWorldToSlot('autosave');
     });
   };
 
@@ -445,6 +695,7 @@ async function bootstrap(): Promise<void> {
           }
           if (outcome.completed) {
             inventoryUi.showToast(`Construction Complete! ${outcome.newTierName} built!`);
+            saveWorldToSlot('autosave');
           } else {
             inventoryUi.showToast(`Building... (${outcome.workDone} / ${outcome.workRequired} hits)`);
           }
@@ -516,7 +767,7 @@ async function bootstrap(): Promise<void> {
   });
 
   input.onPress('KeyU', () => {
-    if (activeScene !== 'overworld' || isTransitioning) return;
+    if (activeScene !== 'overworld' || isTransitioning || saveMenuUi.isOpen || buildMenuUi.isMenuOpen) return;
     if (buildingUi.isOpen) {
       buildingUi.close();
       return;
@@ -603,6 +854,7 @@ async function bootstrap(): Promise<void> {
     world.placeBuildingPlanVisual(placed, buildings);
     const tName = (BUILDING_DEFS[placed.defId].tiers[1] ?? BUILDING_DEFS[placed.defId].tiers[0]).name;
     exitPlacementMode();
+    saveWorldToSlot('autosave');
     inventoryUi.showToast(`${tName} plan placed! Walk up and press E to supply materials.`);
   });
 
@@ -616,27 +868,31 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  // Minecraft-style Quickbar selection (Keys 1-9 & Scroll Wheel) + Pack (I / Tab) + Build Menu (B) + Esc
+  // Minecraft-style Quickbar selection (Keys 1-9 & Scroll Wheel) + Pack (I / Tab) + Build Menu (B) + Esc System Menu + F5/F9 Quick Save/Load
   for (let i = 0; i < QUICKBAR_SIZE; i++) {
     input.onPress(`Digit${i + 1}`, () => {
-      if (!inventoryUi.isOpen && !buildingUi.isOpen && !buildMenuUi.isMenuOpen) inventory.selectQuickbar(i);
+      if (!inventoryUi.isOpen && !buildingUi.isOpen && !buildMenuUi.isMenuOpen && !saveMenuUi.isOpen) {
+        inventory.selectQuickbar(i);
+      }
     });
   }
   input.onScroll((dir) => {
-    if (!buildingUi.isOpen && !buildMenuUi.isMenuOpen) inventory.cycleQuickbar(dir);
+    if (!buildingUi.isOpen && !buildMenuUi.isMenuOpen && !saveMenuUi.isOpen) inventory.cycleQuickbar(dir);
   });
   input.onPress('KeyI', () => {
-    if (buildingUi.isOpen) buildingUi.close();
+    if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
+    else if (buildingUi.isOpen) buildingUi.close();
     else if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
     else inventoryUi.toggle();
   });
   input.onPress('Tab', () => {
-    if (buildingUi.isOpen) buildingUi.close();
+    if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
+    else if (buildingUi.isOpen) buildingUi.close();
     else if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
     else inventoryUi.toggle();
   });
   input.onPress('KeyB', () => {
-    if (activeScene !== 'overworld' || isTransitioning) return;
+    if (activeScene !== 'overworld' || isTransitioning || saveMenuUi.isOpen) return;
     if (placementDefId) {
       exitPlacementMode();
       return;
@@ -648,6 +904,29 @@ async function bootstrap(): Promise<void> {
     else if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
     else if (buildingUi.isOpen) buildingUi.close();
     else if (inventoryUi.isOpen) inventoryUi.setOpen(false);
+    else if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
+    else if (!isTransitioning) saveMenuUi.setOpen(true);
+  });
+  input.onPress('F5', () => {
+    if (isTransitioning) return;
+    saveWorldToSlot('autosave', 'Quick Saved (Auto-Save)!');
+    if (saveMenuUi.isOpen) saveMenuUi.render();
+  });
+  input.onPress('F9', () => {
+    if (isTransitioning) return;
+    const recentSlot = saveStorage.getMostRecentSlotId();
+    if (!recentSlot) {
+      inventoryUi.showToast('No saved world found to quick-load.');
+      return;
+    }
+    const loaded = saveStorage.loadFromSlot(recentSlot);
+    if (!loaded) {
+      inventoryUi.showToast('Could not read saved world.');
+      return;
+    }
+    runSceneFade(() => {
+      applyLoadedSave(loaded, `Quick Loaded (${slotDisplayName(recentSlot)})!`);
+    });
   });
   input.onPress('F3', () => {
     const next = !world.showDebugHitboxes;
@@ -655,6 +934,15 @@ async function bootstrap(): Promise<void> {
     for (const scene of interiors.values()) scene.showDebugHitboxes = next;
     inventoryUi.showToast(next ? 'Hitbox Debug Overlay: ON (F3)' : 'Hitbox Debug Overlay: OFF');
   });
+
+  // Auto-resume the most recent saved world on page refresh (players can start fresh via Menu -> New World!)
+  const startupSlot = saveStorage.getMostRecentSlotId();
+  if (startupSlot) {
+    const startupSave = saveStorage.loadFromSlot(startupSlot);
+    if (startupSave) {
+      applyLoadedSave(startupSave, `Resumed ${slotDisplayName(startupSlot)}`);
+    }
+  }
 
   // Snap camera immediately onto player on first frame
   const startPos = player.screenPos;
@@ -676,6 +964,14 @@ async function bootstrap(): Promise<void> {
   app.ticker.add((ticker) => {
     const dt = Math.min(0.05, ticker.deltaMS / 1000);
     elapsedSec += dt;
+    totalPlayTimeSec += dt;
+    if (!isTransitioning) {
+      autoSaveTimer += dt;
+      if (autoSaveTimer >= AUTO_SAVE_INTERVAL_SEC) {
+        autoSaveTimer = 0;
+        saveWorldToSlot('autosave', 'World Auto-Saved');
+      }
+    }
 
     const activeWorld = activeScene === 'overworld' ? world : activeInterior;
     player.update(dt, input, activeWorld);
@@ -701,7 +997,8 @@ async function bootstrap(): Promise<void> {
       world.update(dt, env.emissiveStrength, elapsedSec, env.shadowState, pPos.x, pPos.y);
       world.drawPlayerDebugHitbox(pPos.x, pPos.y);
 
-      const blocked = isTransitioning || inventoryUi.isOpen || buildingUi.isOpen || buildMenuUi.isMenuOpen;
+      const blocked =
+        isTransitioning || inventoryUi.isOpen || buildingUi.isOpen || buildMenuUi.isMenuOpen || saveMenuUi.isOpen;
       if (placementDefId && !blocked) {
         const worldMouse = input.hasMouse
           ? camera.clientToWorld(input.mouseClientX, input.mouseClientY)

@@ -35,7 +35,9 @@ export class InputManager {
       code === 'ArrowRight' ||
       code === 'Space' ||
       code === 'Tab' ||
-      code === 'F3'
+      code === 'F3' ||
+      code === 'F5' ||
+      code === 'F9'
     ) {
       e.preventDefault();
     }

@@ -8,6 +8,7 @@ export interface HudCallbacks {
   onToggleAutoCycle: () => void;
   onWeatherChange: (weather: WeatherKind) => void;
   onZoomChange: (tier: ZoomTier) => void;
+  onOpenSystemMenu: () => void;
 }
 
 export class PrototypeHud {
@@ -42,6 +43,16 @@ export class PrototypeHud {
       </div>
     `;
     this.subtitleEl = titlePanel.querySelector('.title-sub') as HTMLElement;
+    const menuBtn = document.createElement('button');
+    menuBtn.type = 'button';
+    menuBtn.className = 'pixel-btn hud-menu-btn';
+    menuBtn.textContent = 'Menu [Esc]';
+    menuBtn.title = 'Save / Load World & System Menu (Esc)';
+    menuBtn.addEventListener('click', () => {
+      menuBtn.blur();
+      callbacks.onOpenSystemMenu();
+    });
+    titlePanel.appendChild(menuBtn);
 
     // Top-Right: Environment Controls (Season, Time, Weather, Zoom)
     const envPanel = document.createElement('div');
@@ -141,7 +152,8 @@ export class PrototypeHud {
       <span><span class="keycap">1-9</span> Quickbar</span>
       <span><span class="keycap">I</span>/<span class="keycap">Tab</span> Pack</span>
       <span><span class="keycap">B</span> Build</span>
-      <span><span class="keycap">Q</span> Dodge</span>
+      <span><span class="keycap">F5</span> Save</span>
+      <span><span class="keycap">Esc</span> Menu</span>
     `;
 
     const statusPanel = document.createElement('div');

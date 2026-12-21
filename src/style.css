@@ -906,6 +906,125 @@ body {
   display: none;
 }
 
+/* System & Save/Load Menu */
+.hud-menu-btn {
+  margin-left: 8px;
+  padding: 4px 8px;
+  font-size: 10.5px;
+  border-color: var(--amber-deep);
+  background: rgba(56, 44, 34, 0.92);
+}
+
+.hud-menu-btn:hover {
+  border-color: var(--amber);
+  background: var(--timber);
+}
+
+.save-menu-card {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(740px, 94vw);
+  max-height: 88vh;
+  overflow-y: auto;
+  background: rgba(30, 32, 36, 0.97);
+}
+
+.save-slot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.save-slot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  background: rgba(20, 22, 26, 0.92);
+  border: 2px solid var(--slate-mid);
+}
+
+.save-slot-row.is-autosave {
+  border-color: var(--amber-deep);
+  background: rgba(36, 30, 24, 0.92);
+}
+
+.save-slot-row.is-empty {
+  opacity: 0.84;
+}
+
+.save-slot-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.save-slot-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ivory);
+}
+
+.save-slot-ago {
+  font-size: 10.5px;
+  color: var(--amber);
+}
+
+.save-slot-row.is-empty .save-slot-ago {
+  color: var(--slate-light);
+}
+
+.save-slot-detail {
+  font-size: 11px;
+  color: var(--parchment-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.save-slot-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.save-btn-save {
+  background: #3e6b36;
+  border-color: var(--grass);
+}
+
+.save-btn-save:hover {
+  background: #4e7b3c;
+}
+
+.save-btn-load:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.save-menu-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid var(--slate-mid);
+  padding-top: 10px;
+}
+
+.save-footer-hint {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--slate-light);
+}
+
 .placement-title {
   font-size: 12px;
   font-weight: 700;

@@ -15,6 +15,7 @@ import {
   type BuildingManager,
 } from '../sim/buildings';
 import type { ItemId } from '../sim/items';
+import type { DynamicPropSaveState, PropOverrideSaveState, WorldSaveState } from '../sim/saveSchema';
 import type { ShadowLightState } from './environment';
 import type { WalkableWorld } from './interiorScene';
 import { bakeForestTerrain, classifyForestGroundAt } from './terrainBaker';
@@ -222,6 +223,7 @@ export class WorldMap implements WalkableWorld {
   private readonly atlas: RawImageAtlas;
   private envTextures!: EnvTextureSet;
   private spawnedProps: SpawnedProp[] = [];
+  private readonly basePropKinds = new Map<string, PropDef['kind']>();
   private readonly removedPropIds = new Set<string>();
   private readonly buildingProgress = new Map<string, { workDone: number; workRequired: number; isBuilding: boolean }>();
   private readonly placedPlans = new Map<string, PlacedPlanVisual>();
@@ -491,6 +493,11 @@ export class WorldMap implements WalkableWorld {
         }
       }
     }
+
+    this.basePropKinds.clear();
+    for (const p of this.props) {
+      this.basePropKinds.set(p.id, p.kind);
+    }
   }
 
   private getRawImageForKind(kind: PropDef['kind']): HTMLImageElement {
@@ -566,9 +573,9 @@ export class WorldMap implements WalkableWorld {
     sp.colRy = spec.ry;
   }
 
-  rebuildTextures(season: Season): void {
-    // Save felled/damaged tree, regrowing bush & growing sapling states BEFORE clearing spawnedProps!
-    const prevState = new Map<
+  rebuildTextures(
+    season: Season,
+    overrideStates?: Map<
       string,
       {
         kind: PropDef['kind'];
@@ -578,16 +585,33 @@ export class WorldMap implements WalkableWorld {
         growthTimer: number;
         removed: boolean;
       }
-    >();
-    for (const sp of this.spawnedProps) {
-      prevState.set(sp.def.id, {
-        kind: sp.def.kind,
-        hp: sp.hp,
-        maxHp: sp.maxHp,
-        berryRegrowTimer: sp.berryRegrowTimer,
-        growthTimer: sp.growthTimer,
-        removed: sp.removed,
-      });
+    >,
+  ): void {
+    // Save felled/damaged tree, regrowing bush & growing sapling states BEFORE clearing spawnedProps!
+    const prevState =
+      overrideStates ??
+      new Map<
+        string,
+        {
+          kind: PropDef['kind'];
+          hp: number;
+          maxHp: number;
+          berryRegrowTimer: number;
+          growthTimer: number;
+          removed: boolean;
+        }
+      >();
+    if (!overrideStates) {
+      for (const sp of this.spawnedProps) {
+        prevState.set(sp.def.id, {
+          kind: sp.def.kind,
+          hp: sp.hp,
+          maxHp: sp.maxHp,
+          berryRegrowTimer: sp.berryRegrowTimer,
+          growthTimer: sp.growthTimer,
+          removed: sp.removed,
+        });
+      }
     }
 
     this.currentSeason = season;
@@ -1129,6 +1153,9 @@ export class WorldMap implements WalkableWorld {
         const stumpSpec = SPRITE_COLLIDERS.treeStump!;
         sp.baseX = Math.round(prevColX - stumpSpec.cx + sp.sprite.texture.width * sp.def.anchorX);
         sp.baseY = Math.round(prevColY - stumpSpec.cy + sp.sprite.texture.height * sp.def.anchorY);
+        const alignedStumpTile = screenToTile(sp.baseX, sp.baseY, 0);
+        sp.def.tx = alignedStumpTile.x;
+        sp.def.ty = alignedStumpTile.y;
         sp.sprite.x = sp.baseX;
         sp.sprite.y = sp.baseY;
         sp.sprite.alpha = 1;
@@ -2434,5 +2461,192 @@ export class WorldMap implements WalkableWorld {
     this.debugHitboxLayer
       .ellipse(playerScreenX, playerScreenY, this.playerCollider.rx, this.playerCollider.ry)
       .stroke({ color: 0x62f28a, width: 1, alpha: 1 });
+  }
+
+  /** Serializes compact world deltas (removed props, mutated stumps/bushes/damage, planted saplings & blended ground) */
+  serializeWorldState(buildings: BuildingManager): WorldSaveState {
+    const buildingIds = new Set(buildings.getAll().map((b) => b.id));
+    const propOverrides: PropOverrideSaveState[] = [];
+    const dynamicProps: DynamicPropSaveState[] = [];
+
+    for (const sp of this.spawnedProps) {
+      if (sp.removed || buildingIds.has(sp.def.id)) continue;
+      if (sp.def.id.startsWith('planted-sapling-')) {
+        dynamicProps.push({
+          id: sp.def.id,
+          kind: sp.def.kind,
+          tx: sp.def.tx,
+          ty: sp.def.ty,
+          hp: sp.hp,
+          maxHp: sp.maxHp,
+          berryRegrowTimer: sp.berryRegrowTimer,
+          growthTimer: sp.growthTimer,
+        });
+        continue;
+      }
+
+      const baseKind = this.basePropKinds.get(sp.def.id);
+      const kindChanged = baseKind !== undefined && sp.def.kind !== baseKind;
+      const damaged = sp.maxHp > 0 && sp.hp < sp.maxHp;
+      if (kindChanged || damaged || sp.berryRegrowTimer > 0 || sp.growthTimer > 0) {
+        propOverrides.push({
+          id: sp.def.id,
+          kind: sp.def.kind,
+          hp: sp.hp,
+          maxHp: sp.maxHp,
+          tx: kindChanged ? sp.def.tx : undefined,
+          ty: kindChanged ? sp.def.ty : undefined,
+          berryRegrowTimer: sp.berryRegrowTimer,
+          growthTimer: sp.growthTimer,
+        });
+      }
+    }
+
+    return {
+      removedPropIds: Array.from(this.removedPropIds),
+      propOverrides,
+      dynamicProps,
+      nextSaplingId: this.nextSaplingId,
+      blendedBuildingIds: Array.from(this.blendedBuildings),
+    };
+  }
+
+  private applyPropKindMetadata(def: PropDef, kind: PropDef['kind']): void {
+    def.kind = kind;
+    if (kind === 'plantedSapling') {
+      def.anchorX = 0.5;
+      def.anchorY = 0.88;
+      def.occluder = false;
+      def.occludeBox = undefined;
+    } else if (kind === 'youngTree') {
+      def.anchorX = 0.5;
+      def.anchorY = 0.93;
+      def.occluder = false;
+      def.occludeBox = undefined;
+    } else if (kind === 'forestOak' || kind === 'forestWoodland' || kind === 'forestPine' || kind === 'cypressTree') {
+      def.anchorX = 0.48;
+      def.anchorY = 0.95;
+      def.occluder = true;
+      def.occludeBox =
+        kind === 'forestOak'
+          ? { dx: -50, dy: -120, w: 100, h: 96 }
+          : kind === 'forestWoodland'
+            ? { dx: -46, dy: -106, w: 92, h: 84 }
+            : kind === 'forestPine'
+              ? { dx: -32, dy: -116, w: 64, h: 96 }
+              : { dx: -16, dy: -88, w: 32, h: 74 };
+    } else {
+      def.anchorX = 0.5;
+      def.anchorY = 0.92;
+      def.occluder = false;
+      def.occludeBox = undefined;
+    }
+  }
+
+  /** Resets map completely and restores either a saved world state or a brand-new starting forest clearing */
+  resetAndRestoreWorld(worldState: WorldSaveState | null, season: Season, buildings: BuildingManager): void {
+    // Clear existing live visual layers before regenerating base world
+    for (const sp of this.spawnedProps) {
+      this.objectLayer.removeChild(sp.sprite);
+      if (sp.contactShadowSprite) this.shadowLayer.removeChild(sp.contactShadowSprite);
+      if (sp.castShadowSprite) this.shadowLayer.removeChild(sp.castShadowSprite);
+      if (sp.grassFringeSprite) {
+        this.objectLayer.removeChild(sp.grassFringeSprite);
+        sp.grassFringeSprite.destroy();
+      }
+      if (sp.glowSprite) this.glowLayer.removeChild(sp.glowSprite);
+    }
+    this.spawnedProps = [];
+
+    this.tiles.length = 0;
+    this.props.length = 0;
+    this.removedPropIds.clear();
+    this.placedPlans.clear();
+    this.blendedBuildings.clear();
+    this.buildingProgress.clear();
+    this.nextSaplingId = 1;
+
+    this.generateForestClearingLayout();
+
+    const overrideMap = new Map<
+      string,
+      {
+        kind: PropDef['kind'];
+        hp: number;
+        maxHp: number;
+        berryRegrowTimer: number;
+        growthTimer: number;
+        removed: boolean;
+      }
+    >();
+
+    if (worldState) {
+      for (const id of worldState.removedPropIds) {
+        this.removedPropIds.add(id);
+      }
+      this.nextSaplingId = Math.max(1, worldState.nextSaplingId);
+
+      // Apply base prop overrides (felled trees -> stumps, picked bushes, damaged cracks)
+      for (const ov of worldState.propOverrides) {
+        const def = this.props.find((p) => p.id === ov.id);
+        if (!def) continue;
+        const kind = ov.kind as PropDef['kind'];
+        if (!(kind in this.atlas) && kind !== 'cypressTree') continue;
+        this.applyPropKindMetadata(def, kind);
+        if (ov.tx !== undefined) def.tx = ov.tx;
+        if (ov.ty !== undefined) def.ty = ov.ty;
+        overrideMap.set(ov.id, {
+          kind,
+          hp: ov.hp,
+          maxHp: ov.maxHp,
+          berryRegrowTimer: ov.berryRegrowTimer,
+          growthTimer: ov.growthTimer,
+          removed: false,
+        });
+      }
+
+      // Restore dynamic player-planted saplings / young trees / mature trees
+      for (const dp of worldState.dynamicProps) {
+        const kind = dp.kind as PropDef['kind'];
+        if (!(kind in this.atlas) && kind !== 'cypressTree') continue;
+        const def: PropDef = {
+          id: dp.id,
+          kind,
+          tx: dp.tx,
+          ty: dp.ty,
+          anchorX: 0.5,
+          anchorY: 0.88,
+          depthBias: 8,
+        };
+        this.applyPropKindMetadata(def, kind);
+        this.props.push(def);
+        overrideMap.set(dp.id, {
+          kind,
+          hp: dp.hp,
+          maxHp: dp.maxHp,
+          berryRegrowTimer: dp.berryRegrowTimer,
+          growthTimer: dp.growthTimer,
+          removed: false,
+        });
+      }
+
+      // Pre-blend permanent completed building yards into tiles BEFORE baking terrain once!
+      for (const inst of buildings.getAll()) {
+        const tier = buildings.getCurrentTierDef(inst);
+        if (
+          (tier.exteriorPropKind === 'smallHouse' && inst.tier >= 1 && inst.state === 'active') ||
+          worldState.blendedBuildingIds.includes(inst.id)
+        ) {
+          this.blendPermanentBuildingGround(inst, buildings);
+        }
+      }
+    }
+
+    this.rebuildTextures(season, overrideMap);
+
+    // Synchronize all buildings (camp tent tier, staked plans, scaffolding, completed houses, doorways!)
+    for (const inst of buildings.getAll()) {
+      this.syncBuildingVisual(inst, buildings);
+    }
   }
 }

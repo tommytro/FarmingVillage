@@ -1,4 +1,5 @@
 import { getItemDef, type ItemDef, type ItemId } from './items';
+import type { InventorySaveState } from './saveSchema';
 
 /**
  * Pure TypeScript Player Inventory & Minecraft-Style Quickbar (`src/sim/`).
@@ -223,5 +224,36 @@ export class PlayerInventory {
     if (s.count <= 0) this.slots[slotIdx] = null;
     this.emit();
     return take;
+  }
+
+  resetToStarterLoadout(): void {
+    this.slots.fill(null);
+    this.slots[0] = { itemId: 'hand_axe', count: 1 };
+    this.slots[1] = { itemId: 'stone_pickaxe', count: 1 };
+    this.slots[2] = { itemId: 'rustic_sword', count: 1 };
+    this.slots[3] = { itemId: 'wooden_hammer', count: 1 };
+    this.slots[4] = { itemId: 'wild_berries', count: 4 };
+    this.selectedQuickbarIndex = 0;
+    this.unlockedBackpackRows = INITIAL_BACKPACK_ROWS;
+    this.emit();
+  }
+
+  serialize(): InventorySaveState {
+    return {
+      slots: this.slots.map((s) => (s ? { itemId: s.itemId, count: s.count } : null)),
+      selectedQuickbarIndex: this.selectedQuickbarIndex,
+      unlockedBackpackRows: this.unlockedBackpackRows,
+    };
+  }
+
+  deserialize(state: InventorySaveState): void {
+    this.slots.fill(null);
+    for (let i = 0; i < TOTAL_SLOTS && i < state.slots.length; i++) {
+      const s = state.slots[i];
+      this.slots[i] = s && s.count > 0 ? { itemId: s.itemId, count: s.count } : null;
+    }
+    this.selectedQuickbarIndex = Math.max(0, Math.min(QUICKBAR_SIZE - 1, state.selectedQuickbarIndex));
+    this.unlockedBackpackRows = Math.max(1, Math.min(MAX_BACKPACK_ROWS, state.unlockedBackpackRows));
+    this.emit();
   }
 }

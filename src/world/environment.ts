@@ -125,6 +125,21 @@ export class EnvironmentSystem {
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
   }
 
+  getClosestTimePreset(): TimePreset | 'auto' {
+    if (this.autoCycle) return 'auto';
+    const h = ((this.timeHours % 24) + 24) % 24;
+    if (h >= 5 && h < 9) return 'dawn';
+    if (h >= 9 && h < 17) return 'day';
+    if (h >= 17 && h < 21) return 'dusk';
+    return 'night';
+  }
+
+  restoreState(timeHours: number, autoCycle: boolean, weather: WeatherKind): void {
+    this.timeHours = ((timeHours % 24) + 24) % 24;
+    this.autoCycle = autoCycle;
+    this.setWeather(weather);
+  }
+
   private seedParticles(w: number, h: number): void {
     this.particles = [];
     const densityScale = Math.max(1, (w * h) / (480 * 270));

@@ -3,6 +3,7 @@ import { buildSpriteTextureFromImage, type RawImageAtlas } from '../art/spriteLo
 import { isoDepth, tileToScreen } from '../engine/iso';
 import type { PlayerInventory } from '../sim/inventory';
 import { getItemDef, type ItemId } from '../sim/items';
+import type { PickupSaveState } from '../sim/saveSchema';
 
 interface WorldPickup {
   itemId: ItemId;
@@ -148,6 +149,50 @@ export class PickupSystem {
         parts.push(`+${qty} ${getItemDef(id).name}`);
       }
       onCollected(parts.join(' · '));
+    }
+  }
+
+  clearAll(): void {
+    for (const p of this.items) {
+      this.layer.removeChild(p.sprite);
+      p.sprite.destroy();
+    }
+    this.items.length = 0;
+  }
+
+  serialize(): PickupSaveState[] {
+    return this.items.map((p) => ({
+      itemId: p.itemId,
+      count: p.count,
+      tx: p.tx,
+      ty: p.ty,
+    }));
+  }
+
+  restore(saved: PickupSaveState[]): void {
+    this.clearAll();
+    for (const entry of saved) {
+      const tex = this.textures[entry.itemId];
+      if (!tex || entry.count <= 0) continue;
+      const spr = new Sprite(tex);
+      spr.anchor.set(0.5, 0.85);
+      const pos = tileToScreen(entry.tx, entry.ty, 0);
+      spr.x = pos.x;
+      spr.y = pos.y;
+      spr.zIndex = isoDepth(entry.tx, entry.ty, 0, 14);
+      this.layer.addChild(spr);
+      this.items.push({
+        itemId: entry.itemId,
+        count: entry.count,
+        tx: entry.tx,
+        ty: entry.ty,
+        vx: 0,
+        vy: 0,
+        hopZ: 0,
+        hopVz: 0,
+        age: 1.0,
+        sprite: spr,
+      });
     }
   }
 }

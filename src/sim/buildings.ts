@@ -1,5 +1,6 @@
 import type { PlayerInventory } from './inventory';
 import type { ItemId } from './items';
+import type { BuildingsSaveState } from './saveSchema';
 
 /**
  * Pure TypeScript Building Catalog & 3-Stage Construction / Upgrade State Machine (`src/sim/`).
@@ -332,5 +333,33 @@ export class BuildingManager {
     }
     this.emit();
     return refundedAny;
+  }
+
+  clearAll(): void {
+    this.instances.clear();
+    this.nextPlanCounter = 1;
+    this.emit();
+  }
+
+  serialize(): BuildingsSaveState {
+    return {
+      instances: Array.from(this.instances.values()).map((inst) => ({
+        ...inst,
+        delivered: { ...inst.delivered },
+      })),
+      nextPlanCounter: this.nextPlanCounter,
+    };
+  }
+
+  deserialize(state: BuildingsSaveState): void {
+    this.instances.clear();
+    for (const inst of state.instances) {
+      this.instances.set(inst.id, {
+        ...inst,
+        delivered: { ...inst.delivered },
+      });
+    }
+    this.nextPlanCounter = Math.max(1, state.nextPlanCounter);
+    this.emit();
   }
 }

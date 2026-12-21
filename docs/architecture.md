@@ -59,7 +59,14 @@
   - Per-scene/chunk interest filtering so independent interior visits and larger friend groups stay low-bandwidth.
   - Finer multiplayer rules (sleep voting, pause-when-empty, chest permissions, nearby-player combat scaling) will be finalized as each corresponding gameplay system is built.
 
-## 4. Current Project Structure & Agent-Owned Hybrid PNG Asset Pipeline
+## 4. Save & Load Persistence Architecture *(Confirmed)*
+- **Pure-TS Versioned Schema (`src/sim/saveSchema.ts`)**: `SAVE_SCHEMA_VERSION = 1` with `migrateSaveData(raw)` validation & safe forward-compatible defaults (`extensions?: Record<string, unknown>`) so future systems (villagers, tasks, crops, diplomacy, combat stats) never break existing worlds.
+- **Delta-Based World Persistence**: Saves compact world deltas (`removedPropIds`, `propOverrides` for felled stumps / picked berry bushes / damaged cracks, `dynamicProps` for planted saplings / young trees / mature player-grown trees, and `blendedBuildingIds`) rather than dumping every static forest tree—keeping saves tiny, fast, and resilient across future map updates.
+- **Multiplayer-Native Player Records**: `players: Record<PlayerId, PlayerSaveState>` stores each player's coordinates, facing, active scene/interior (`overworld` vs. `interior` + `interiorBuildingId`), owned house ID, and full Quickbar/Backpack inventory (`'local-player'` in solo play).
+- **Swappable Storage Adapter (`src/engine/saveStorage.ts`)**: Browser `localStorage` adapter managing **`autosave` + 3 manual world slots (`slot-1`..`slot-3`)**, **`JSON` file Export / Import** (for backups, sharing, or moving saves to desktop/dedicated servers), and `lastSlot` pointer for **automatic resume of the most recent save on page refresh** (with `"New World"` reset in the System Menu).
+- **Access & Auto-Save Cadence**: Compact pixel-art System Menu (`Esc` / HUD **`Menu`** button), **`F5` Quick Save / `F9` Quick Load**, periodic 60s auto-save, plus milestone auto-saves on building completion, plan placement, and interior entry/exit.
+
+## 5. Current Project Structure & Agent-Owned Hybrid PNG Asset Pipeline
 - `scripts/process-sprites.ps1` & `scripts/process-terrain.ps1` — **Agent-Owned Hybrid AI-to-Pixel Asset Processors**: process reference-locked `#FF00FF` sheets into exact 1× Art Bible pixel grids with outline-preserving binary alpha, **mandatory `Clear-Sky Highland 40` palette quantization** (planned pipeline upgrade to enforce hard 40-color lock), pixel-level cleanup passes, and **1:1 side-by-side Concept Match QA sheets** against `docs/concept-art/palettes/palette_h2_clear_highland.jpg`. Zero code-drawn Canvas/PixiJS world art allowed.
 - `public/assets/sprites/` & `public/assets/terrain/` — Processed 1× PNG sprites (`cottage_tier1.png`, `workshop_tier0.png`, `tree_oak.png`, `tree_cypress.png`, `bush.png`, `well.png`, `handcart.png`, `lantern_post.png`, `barrel.png`, `crate.png`, `clay_pots.png`, `hero_se.png`, `hero_ne.png`) and hand-painted terrain swatches (`grass.png`, `dirt.png`, `cobble.png`, `stone_wall.png`, `stairs_sw.png`).
 - `package.json`, `tsconfig.json`, `vite.config.ts`, `index.html` — Vite 6 + TypeScript 5 + PixiJS 8 (`npm run dev`, `npm run build`, `npm run typecheck`).
@@ -68,7 +75,6 @@
 - `src/world/` — `terrainBaker.ts` (chunk-baked seamless organic ground using real PNG grass/dirt/cobble/stone_wall textures + fractal road blending), `worldMap.ts` (20×20 starter Highland hamlet, exact sprite sockets, directional SW stair collision, canopy alpha-fade occlusion), `player.ts` (full 6-state animation machine, input buffering, directional lunge/dodge, 1× dust/spark particles & dash afterimages), `environment.ts` (Day/Night multiply grading, emissive lights, 1× rain/snow weather, chimney smoke).
 - `src/ui/hud.ts` & `src/style.css` — Charming Highland pixel HUD overlay (Season / Time / Weather / Zoom toggles + controls & live coordinates).
 
-## 5. Open Technical Decisions
+## 6. Open Technical Decisions
 - UI framework choice for complex RPG menus (vanilla TS/DOM vs. Preact/React vs. Solid).
-- State management & save-file schema design.
 - Asset build pipeline (sprite sheets, JSON atlas packaging, palette-swap LUT shader/canvas baker for expanded character customization).
