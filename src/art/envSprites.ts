@@ -26,6 +26,9 @@ export type EnvPropKind =
   | 'forestPine'
   | 'cypressTree'
   | 'berryBush'
+  | 'berryBushEmpty'
+  | 'plantedSapling'
+  | 'youngTree'
   | 'fernFlowers'
   | 'mushrooms';
 
@@ -51,6 +54,9 @@ export interface EnvTextureSet {
   forestPine: Texture;
   cypressTree: Texture;
   berryBush: Texture;
+  berryBushEmpty: Texture;
+  plantedSapling: Texture;
+  youngTree: Texture;
   fernFlowers: Texture;
   mushrooms: Texture;
   groundLightPool: Texture;
@@ -256,6 +262,24 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     seasonFoliage: season,
     isEvergreen: false,
     groundContactAO: 'strong',
+  });
+
+  const berryBushEmpty = buildSpriteTextureFromImage(atlas.berryBushEmpty, {
+    seasonFoliage: season,
+    isEvergreen: false,
+    groundContactAO: 'strong',
+  });
+
+  const plantedSapling = buildSpriteTextureFromImage(atlas.plantedSapling, {
+    seasonFoliage: season,
+    isEvergreen: false,
+    groundContactAO: 'strong',
+  });
+
+  const youngTree = buildSpriteTextureFromImage(atlas.youngTree, {
+    seasonFoliage: season,
+    isEvergreen: false,
+    groundContactAO: true,
   });
 
   const fernFlowers = buildSpriteTextureFromImage(atlas.fernFlowers, {
@@ -503,6 +527,34 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
       maxCastHeight: 34,
       southShadowDepth: 7,
     }),
+    berryBushEmpty: buildGroundShadowAsset(atlas.berryBushEmpty, 0.5, 0.92, {
+      mode: 'grounded',
+      sunDx: 0.4,
+      sunDy: 0.24,
+      maxCastHeight: 34,
+      southShadowDepth: 7,
+    }),
+    plantedSapling: buildGroundShadowAsset(atlas.plantedSapling, 0.5, 0.88, {
+      mode: 'grounded',
+      sunDx: 0.34,
+      sunDy: 0.18,
+      maxCastHeight: 18,
+      southShadowDepth: 4,
+    }),
+    youngTree: buildGroundShadowAsset(atlas.youngTree, 0.5, 0.93, {
+      mode: 'canopy',
+      sunDx: 0.38,
+      sunDy: 0.2,
+      maxCastHeight: 42,
+      trunkCx: 26,
+      trunkCy: 52,
+      trunkRx: 7,
+      trunkRy: 3.5,
+      canopyRx: 18,
+      canopyRy: 8,
+      canopyOffsetX: 6,
+      canopyOffsetY: -1,
+    }),
     fernFlowers: buildGroundShadowAsset(atlas.fernFlowers, 0.5, 0.92, {
       mode: 'grounded',
       sunDx: 0.28,
@@ -541,6 +593,9 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     forestPine,
     cypressTree,
     berryBush,
+    berryBushEmpty,
+    plantedSapling,
+    youngTree,
     fernFlowers,
     mushrooms,
     groundLightPool: buildGroundLightPool(),

@@ -26,6 +26,9 @@ export const SPRITE_PATHS = {
   forestPine: '/assets/sprites/forest_pine.png',
   treeCypress: '/assets/sprites/tree_cypress.png',
   berryBush: '/assets/sprites/berry_bush.png',
+  berryBushEmpty: '/assets/sprites/berry_bush_empty.png',
+  plantedSapling: '/assets/sprites/planted_sapling.png',
+  youngTree: '/assets/sprites/young_tree.png',
   fernFlowers: '/assets/sprites/fern_flowers.png',
   mushrooms: '/assets/sprites/mushrooms.png',
   // Playable Hero Turnarounds (Palette-Locked)

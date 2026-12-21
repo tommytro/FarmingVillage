@@ -3,6 +3,7 @@ import { Application, Container, TextureSource } from 'pixi.js';
 import { loadAllSpriteImages } from './art/spriteLoader';
 import { PixelCamera, type ZoomTier } from './engine/camera';
 import { InputManager } from './engine/input';
+import { tileToScreen } from './engine/iso';
 import type { Season } from './engine/palette';
 import { BUILDING_DEFS, BuildingManager, type BuildingDefId, type BuildingFacing } from './sim/buildings';
 import { PlayerInventory, QUICKBAR_SIZE } from './sim/inventory';
@@ -19,7 +20,7 @@ import {
 } from './world/interiorScene';
 import { PickupSystem } from './world/pickups';
 import { Player } from './world/player';
-import { WorldMap, type BuildingDoorway, type PlacementValidation } from './world/worldMap';
+import { WorldMap, type BuildingDoorway, type PlacementValidation, type SaplingValidation } from './world/worldMap';
 
 async function bootstrap(): Promise<void> {
   // Art Bible v1.0: enforce nearest-neighbor scaling on EVERY texture (zero mixels!)
@@ -205,6 +206,7 @@ async function bootstrap(): Promise<void> {
   let placementDefId: BuildingDefId | null = null;
   let placementFacing: BuildingFacing = 'SE';
   let lastPlacementCheck: PlacementValidation | null = null;
+  let lastSaplingCheck: SaplingValidation | null = null;
 
   const syncUiBlocking = () => {
     input.uiBlocking = isTransitioning || inventoryUi.isOpen || buildingUi.isOpen || buildMenuUi.isMenuOpen;
@@ -226,6 +228,7 @@ async function bootstrap(): Promise<void> {
     }
     placementDefId = defId;
     placementFacing = 'SE';
+    lastSaplingCheck = null;
     syncUiBlocking();
     inventoryUi.showToast('Move cursor to choose a spot · Press R to rotate · Left-click to place plan.');
   };
@@ -391,6 +394,20 @@ async function bootstrap(): Promise<void> {
       const nearBld = world.findNearbyBuilding(player.tx, player.ty, buildings);
       if (nearBld) {
         buildingUi.openFor(nearBld.id);
+        return;
+      }
+      const forage = world.findForageableNearby(player.tx, player.ty);
+      if (forage) {
+        const res = world.forageTarget(forage);
+        player.spawnForageBurst(res.hitWorldX, res.hitWorldY, res.kind === 'berryBush' ? 'berries' : 'mushroom');
+        for (const drop of res.drops) {
+          pickups.spawnDrop(drop.itemId, drop.count, res.dropTx, res.dropTy);
+        }
+        inventoryUi.showToast(
+          res.kind === 'berryBush'
+            ? 'Foraged Wild Berries! The bush will regrow over time.'
+            : 'Foraged Woodland Mushrooms!',
+        );
       }
       return;
     }
@@ -447,10 +464,20 @@ async function bootstrap(): Promise<void> {
           for (const drop of res.drops) {
             pickups.spawnDrop(drop.itemId, drop.count, res.dropTx, res.dropTy);
           }
-          if (!res.wasStump) {
-            inventoryUi.showToast('Tree felled! Collect the Timber Logs & Sapling.');
-          } else {
+          if (res.clearedKind === 'treeStump') {
             inventoryUi.showToast('Stump cleared! (+1 Timber Log)');
+          } else if (res.clearedKind === 'fallenLog') {
+            inventoryUi.showToast('Fallen log cleared! Collect Timber Logs & Woodland Mushroom.');
+          } else if (res.clearedKind === 'berryBush') {
+            inventoryUi.showToast('Berry bush cleared! Collect Wild Berries & Timber Log.');
+          } else if (res.clearedKind === 'berryBushEmpty') {
+            inventoryUi.showToast('Bush cleared! (+1 Timber Log)');
+          } else if (res.clearedKind === 'plantedSapling') {
+            inventoryUi.showToast('Sapling uprooted! (+1 Tree Sapling)');
+          } else if (res.clearedKind === 'youngTree') {
+            inventoryUi.showToast('Young tree cleared! Collect Timber Log & Tree Sapling.');
+          } else {
+            inventoryUi.showToast('Tree felled! Collect the Timber Logs & Sapling.');
           }
         }
       } else if (world.findBuildingToHammer(player.tx, player.ty, buildings)) {
@@ -516,6 +543,36 @@ async function bootstrap(): Promise<void> {
         inventoryUi.showToast('Equip Iron Pickaxe (Key 2) to mine rocks & iron ore!');
       }
       player.triggerAction('attack', input);
+      return;
+    }
+    if (sel?.stack.itemId === 'tree_sapling') {
+      const facingVec =
+        player.facing === 'SE'
+          ? { dx: 1.25, dy: 0 }
+          : player.facing === 'SW'
+            ? { dx: 0, dy: 1.25 }
+            : player.facing === 'NE'
+              ? { dx: 0, dy: -1.25 }
+              : { dx: -1.25, dy: 0 };
+      const fallbackPos = tileToScreen(player.tx + facingVec.dx, player.ty + facingVec.dy, 0);
+      const targetWorld = input.hasMouse
+        ? camera.clientToWorld(input.mouseClientX, input.mouseClientY)
+        : fallbackPos;
+      const check =
+        lastSaplingCheck ??
+        world.validateSaplingPlanting(targetWorld.x, targetWorld.y, player.tx, player.ty, buildings);
+      if (check.valid) {
+        inventory.removeFromSlot(inventory.selectedQuickbarIndex, 1);
+        const planted = world.plantSapling(check.centerTx, check.centerTy);
+        player.spawnForageBurst(planted.worldX, planted.worldY, 'plant');
+        inventoryUi.showToast('Planted a Tree Sapling — it will grow into a forest tree!');
+        if (!inventory.getSelectedEntry()) {
+          lastSaplingCheck = null;
+          world.updateSaplingPreview(false, 0, 0, player.tx, player.ty, buildings);
+        }
+      } else {
+        inventoryUi.showToast(`Cannot plant here: ${check.reason}`);
+      }
       return;
     }
     // No action bound to this item (or empty slot): never trigger a fallback tool/axe swing!
@@ -673,9 +730,36 @@ async function bootstrap(): Promise<void> {
           lastPlacementCheck = null;
           world.updatePlacementPreview(false, null, placementFacing, 0, 0, player.tx, player.ty, buildings);
         }
+        const selEntry = !blocked ? inventory.getSelectedEntry() : null;
+        if (selEntry?.stack.itemId === 'tree_sapling') {
+          const facingVec =
+            player.facing === 'SE'
+              ? { dx: 1.25, dy: 0 }
+              : player.facing === 'SW'
+                ? { dx: 0, dy: 1.25 }
+                : player.facing === 'NE'
+                  ? { dx: 0, dy: -1.25 }
+                  : { dx: -1.25, dy: 0 };
+          const fallbackPos = tileToScreen(player.tx + facingVec.dx, player.ty + facingVec.dy, 0);
+          const worldTarget = input.hasMouse
+            ? camera.clientToWorld(input.mouseClientX, input.mouseClientY)
+            : fallbackPos;
+          lastSaplingCheck = world.updateSaplingPreview(
+            true,
+            worldTarget.x,
+            worldTarget.y,
+            player.tx,
+            player.ty,
+            buildings,
+          );
+        } else if (lastSaplingCheck) {
+          lastSaplingCheck = null;
+          world.updateSaplingPreview(false, 0, 0, player.tx, player.ty, buildings);
+        }
         const nearDoor = !blocked ? world.findNearbyDoorway(player.tx, player.ty) : null;
         const nearBld = !blocked ? world.findNearbyBuilding(player.tx, player.ty, buildings) : null;
         const nearInst = nearBld ? buildings.get(nearBld.id) : undefined;
+        const nearForage = !blocked && !nearDoor && !nearInst ? world.findForageableNearby(player.tx, player.ty) : null;
 
         if (nearDoor && nearInst) {
           const nextTier = buildings.getNextTierDef(nearInst);
@@ -705,6 +789,11 @@ async function bootstrap(): Promise<void> {
               () => buildingUi.openFor(nearInst.id),
             );
           }
+        } else if (nearForage) {
+          inventoryUi.setInteractPrompt(
+            nearForage.def.kind === 'berryBush' ? 'Forage Wild Berries' : 'Forage Mushrooms',
+            () => handleContextInteract(),
+          );
         } else {
           inventoryUi.setInteractPrompt(null);
         }

@@ -67,6 +67,7 @@ const SPRITE_COLLIDERS: Partial<Record<PropDef['kind'], RawColliderSpec>> = {
   forestWoodland: { cx: 48, cy: 109, rx: 11, ry: 5.5 },
   forestPine: { cx: 37, cy: 118, rx: 10, ry: 5 },
   cypressTree: { cx: 14, cy: 89, rx: 6.5, ry: 3.5 },
+  youngTree: { cx: 26, cy: 52, rx: 7, ry: 3.5 },
 };
 
 export interface PropDef {
@@ -88,6 +89,9 @@ export interface PropDef {
     | 'forestPine'
     | 'cypressTree'
     | 'berryBush'
+    | 'berryBushEmpty'
+    | 'plantedSapling'
+    | 'youngTree'
     | 'fernFlowers'
     | 'mushrooms';
   tx: number;
@@ -139,6 +143,10 @@ export interface SpawnedProp {
   hp: number;
   maxHp: number;
   shakeTimer: number;
+  /** Seconds remaining until an empty berry bush regrows ripe berries */
+  berryRegrowTimer: number;
+  /** Seconds remaining until a planted sapling / young tree advances to its next growth stage */
+  growthTimer: number;
   removed: boolean;
 }
 
@@ -155,9 +163,28 @@ export interface ChopResult {
   hitWorldY: number;
   felled: boolean;
   wasStump: boolean;
+  clearedKind: PropDef['kind'];
   drops: Array<{ itemId: ItemId; count: number }>;
   dropTx: number;
   dropTy: number;
+}
+
+export interface ForageResult {
+  kind: 'berryBush' | 'mushrooms';
+  hitWorldX: number;
+  hitWorldY: number;
+  drops: Array<{ itemId: ItemId; count: number }>;
+  dropTx: number;
+  dropTy: number;
+}
+
+export interface SaplingValidation {
+  valid: boolean;
+  reason: string;
+  tileTx: number;
+  tileTy: number;
+  centerTx: number;
+  centerTy: number;
 }
 
 export interface MineResult {
@@ -209,6 +236,7 @@ export class WorldMap implements WalkableWorld {
   private damageBarLayer = new Graphics();
   private debugHitboxLayer = new Graphics();
   private currentSeason: Season = 'summer';
+  private nextSaplingId = 1;
   showDebugHitboxes = false;
 
   /** Tight player boots footprint in 2:1 logical pixels (matches 17px wide hero_se boots!) */
@@ -482,10 +510,11 @@ export class WorldMap implements WalkableWorld {
     const k = sp.def.kind;
     if (k === 'campfire' || k === 'fernFlowers' || k === 'mushrooms') return;
     const rawImg = this.getRawImageForKind(k);
-    const isTree = k === 'forestOak' || k === 'forestWoodland' || k === 'forestPine' || k === 'cypressTree';
+    const isTree =
+      k === 'forestOak' || k === 'forestWoodland' || k === 'forestPine' || k === 'cypressTree' || k === 'youngTree';
     const trunkSpec = isTree ? SPRITE_COLLIDERS[k] : undefined;
     const density =
-      k === 'boulderCluster' || k === 'ironOreNode' || k === 'berryBush'
+      k === 'boulderCluster' || k === 'ironOreNode' || k === 'berryBush' || k === 'berryBushEmpty'
         ? 1.45
         : k === 'campTent' || k === 'largeTent'
           ? 1.05
@@ -538,16 +567,25 @@ export class WorldMap implements WalkableWorld {
   }
 
   rebuildTextures(season: Season): void {
-    // Save felled/damaged tree states BEFORE clearing spawnedProps so seasonal switches keep chopped trees!
+    // Save felled/damaged tree, regrowing bush & growing sapling states BEFORE clearing spawnedProps!
     const prevState = new Map<
       string,
-      { kind: PropDef['kind']; hp: number; maxHp: number; removed: boolean }
+      {
+        kind: PropDef['kind'];
+        hp: number;
+        maxHp: number;
+        berryRegrowTimer: number;
+        growthTimer: number;
+        removed: boolean;
+      }
     >();
     for (const sp of this.spawnedProps) {
       prevState.set(sp.def.id, {
         kind: sp.def.kind,
         hp: sp.hp,
         maxHp: sp.maxHp,
+        berryRegrowTimer: sp.berryRegrowTimer,
+        growthTimer: sp.growthTimer,
         removed: sp.removed,
       });
     }
@@ -711,6 +749,8 @@ export class WorldMap implements WalkableWorld {
         hp,
         maxHp,
         shakeTimer: 0,
+        berryRegrowTimer: saved?.berryRegrowTimer ?? 0,
+        growthTimer: saved?.growthTimer ?? 0,
         removed: false,
       };
       this.syncPropCollider(spawned);
@@ -813,7 +853,14 @@ export class WorldMap implements WalkableWorld {
         return 3; // 2 visible trunk crack stages -> fells cleanly on 3rd chop!
       case 'cypressTree':
       case 'treeStump':
-        return 2; // 1 visible crack stage -> fells/clears on 2nd chop!
+      case 'youngTree':
+      case 'berryBush':
+      case 'berryBushEmpty':
+        return 2; // 1 visible crack/slash stage -> clears cleanly on 2nd chop!
+      case 'fallenLog':
+        return 3; // 2 visible log chop crack stages -> clears cleanly on 3rd chop!
+      case 'plantedSapling':
+        return 1; // Uproots in 1 quick axe swing if the player changes their mind!
       case 'boulderCluster':
         return 3; // 2 visible stone fracture stages -> shatters cleanly on 3rd pickaxe strike!
       case 'ironOreNode':
@@ -829,12 +876,89 @@ export class WorldMap implements WalkableWorld {
       kind === 'forestWoodland' ||
       kind === 'forestPine' ||
       kind === 'cypressTree' ||
-      kind === 'treeStump'
+      kind === 'treeStump' ||
+      kind === 'fallenLog' ||
+      kind === 'berryBush' ||
+      kind === 'berryBushEmpty' ||
+      kind === 'plantedSapling' ||
+      kind === 'youngTree'
     );
   }
 
   private isMinableKind(kind: PropDef['kind']): boolean {
     return kind === 'boulderCluster' || kind === 'ironOreNode';
+  }
+
+  private removePropCleanly(sp: SpawnedProp): void {
+    sp.removed = true;
+    this.removedPropIds.add(sp.def.id);
+    this.syncPropCollider(sp);
+    this.objectLayer.removeChild(sp.sprite);
+    if (sp.contactShadowSprite) this.shadowLayer.removeChild(sp.contactShadowSprite);
+    if (sp.castShadowSprite) this.shadowLayer.removeChild(sp.castShadowSprite);
+    if (sp.grassFringeSprite) {
+      this.objectLayer.removeChild(sp.grassFringeSprite);
+      sp.grassFringeSprite.destroy();
+      sp.grassFringeSprite = undefined;
+    }
+  }
+
+  /** Finds the nearest ripe berry bush or woodland mushroom patch for `[E]` hand foraging */
+  findForageableNearby(playerTx: number, playerTy: number): SpawnedProp | null {
+    const pPos = tileToScreen(playerTx, playerTy, 0);
+    let best: SpawnedProp | null = null;
+    let bestDist = Infinity;
+
+    for (const sp of this.spawnedProps) {
+      if (sp.removed) continue;
+      if (sp.def.kind !== 'berryBush' && sp.def.kind !== 'mushrooms') continue;
+      const dist = Math.hypot(sp.baseX - pPos.x, (sp.baseY - 6 - pPos.y) * 2);
+      if (dist <= 48 && dist < bestDist) {
+        bestDist = dist;
+        best = sp;
+      }
+    }
+    return best;
+  }
+
+  /** Forages Wild Berries from a ripe bush (regrows over time) or harvests a Woodland Mushroom patch cleanly */
+  forageTarget(sp: SpawnedProp): ForageResult {
+    const kind = sp.def.kind === 'berryBush' ? 'berryBush' : 'mushrooms';
+    const hitWorldX = sp.baseX;
+    const hitWorldY = sp.baseY - 12;
+    const drops: Array<{ itemId: ItemId; count: number }> = [];
+
+    if (kind === 'berryBush') {
+      const berryAmt = 2 + (Math.abs(Math.round(sp.baseX + sp.baseY)) % 2); // 2 or 3 Wild Berries
+      drops.push({ itemId: 'wild_berries', count: berryAmt });
+      sp.def.kind = 'berryBushEmpty';
+      sp.sprite.texture = this.envTextures.berryBushEmpty;
+      sp.berryRegrowTimer = 45;
+      sp.shakeTimer = 0.24;
+      const sh = this.envTextures.shadows.berryBushEmpty;
+      if (sp.contactShadowSprite) {
+        sp.contactShadowSprite.texture = sh.contactTexture;
+        sp.contactShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
+      }
+      if (sp.castShadowSprite) {
+        sp.castShadowSprite.texture = sh.castTexture;
+        sp.castShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
+      }
+      this.attachPropGrassFringe(sp, Math.round(sp.baseX * 3 + sp.baseY));
+    } else {
+      drops.push({ itemId: 'red_mushroom', count: 2 });
+      this.removePropCleanly(sp);
+    }
+
+    const dropTile = screenToTile(sp.baseX, sp.baseY - 4, 0);
+    return {
+      kind,
+      hitWorldX,
+      hitWorldY,
+      drops,
+      dropTx: dropTile.x,
+      dropTy: dropTile.y,
+    };
   }
 
   /** Finds the closest minable boulder or iron ore deposit in front of the player */
@@ -921,7 +1045,7 @@ export class WorldMap implements WalkableWorld {
     };
   }
 
-  /** Finds the closest choppable tree or stump using exact raw-PNG grounded trunk centers */
+  /** Finds the closest choppable tree, stump, fallen log, berry bush, or sapling in front of the player */
   findChoppableInFront(playerTx: number, playerTy: number, facing: FacingDir): SpawnedProp | null {
     const dirVec: Record<FacingDir, { dx: number; dy: number }> = {
       SE: { dx: 1, dy: 0 },
@@ -940,17 +1064,20 @@ export class WorldMap implements WalkableWorld {
 
     for (const sp of this.spawnedProps) {
       if (sp.removed || !this.isChoppableKind(sp.def.kind)) continue;
-      // Measure 2:1 isometric radial distance in pixels from player feet to actual trunk center
-      const distPlayer = Math.hypot(sp.colX - pPos.x, (sp.colY - pPos.y) * 2);
-      if (distPlayer > 68) continue;
+      const cx = sp.colRx > 0 ? sp.colX : sp.baseX;
+      const cy = sp.colRx > 0 ? sp.colY : sp.baseY - 6;
+      const extraReach = sp.colRx > 18 ? 14 : 0;
+      // Measure 2:1 isometric radial distance in pixels from player feet to actual target base
+      const distPlayer = Math.hypot(cx - pPos.x, (cy - pPos.y) * 2);
+      if (distPlayer > 68 + extraReach) continue;
 
-      if (distPlayer < 42 && distPlayer < bestAdjDist) {
+      if (distPlayer < 42 + extraReach && distPlayer < bestAdjDist) {
         bestAdjDist = distPlayer;
         bestAdjacent = sp;
       }
 
-      const distProbe = Math.hypot(sp.colX - probePos.x, (sp.colY - probePos.y) * 2);
-      if (distProbe <= 54) {
+      const distProbe = Math.hypot(cx - probePos.x, (cy - probePos.y) * 2);
+      if (distProbe <= 54 + extraReach) {
         const score = distProbe * 0.72 + distPlayer * 0.28;
         if (score < bestConeScore) {
           bestConeScore = score;
@@ -961,24 +1088,32 @@ export class WorldMap implements WalkableWorld {
     return bestInCone ?? bestAdjacent;
   }
 
-  /** Applies an Axe chop to a tree or stump; converts felled trees into stumps & returns drops! */
+  /** Applies an Axe chop to a tree, stump, fallen log, bush, or sapling & returns resource drops! */
   chopTarget(sp: SpawnedProp, chopPower: number): ChopResult {
-    const wasStump = sp.def.kind === 'treeStump';
+    const origKind = sp.def.kind;
+    const wasStump = origKind === 'treeStump';
+    const isFullTree =
+      origKind === 'forestOak' ||
+      origKind === 'forestWoodland' ||
+      origKind === 'forestPine' ||
+      origKind === 'cypressTree';
     sp.hp = Math.max(0, sp.hp - chopPower);
     sp.shakeTimer = 0.24;
 
-    const hitWorldX = sp.colX;
-    const hitWorldY = sp.colY - (wasStump ? 6 : 16);
+    const targetX = sp.colRx > 0 ? sp.colX : sp.baseX;
+    const targetY = sp.colRx > 0 ? sp.colY : sp.baseY - 6;
+    const hitWorldX = targetX;
+    const hitWorldY = targetY - (isFullTree ? 16 : 8);
     const drops: Array<{ itemId: ItemId; count: number }> = [];
     let felled = false;
 
     if (sp.hp <= 0) {
       felled = true;
-      if (!wasStump) {
+      if (isFullTree) {
         // Tree falls -> converts cleanly into a real palette-locked tree_stump.png at exact trunk base!
-        const woodAmt = sp.def.kind === 'forestOak' ? 4 : sp.def.kind === 'cypressTree' ? 2 : 3;
+        const woodAmt = origKind === 'forestOak' ? 4 : origKind === 'cypressTree' ? 2 : 3;
         drops.push({ itemId: 'timber_log', count: woodAmt });
-        if (sp.def.kind !== 'cypressTree') {
+        if (origKind !== 'cypressTree') {
           drops.push({ itemId: 'tree_sapling', count: 1 });
         }
         const prevColX = sp.colX;
@@ -1015,28 +1150,34 @@ export class WorldMap implements WalkableWorld {
         }
         this.attachPropGrassFringe(sp, Math.round(sp.baseX * 3 + sp.baseY));
       } else {
-        // Chopping the remaining stump removes its collider & clears the ground cleanly for building!
-        drops.push({ itemId: 'timber_log', count: 1 });
-        sp.removed = true;
-        this.removedPropIds.add(sp.def.id);
-        this.syncPropCollider(sp);
-        this.objectLayer.removeChild(sp.sprite);
-        if (sp.contactShadowSprite) this.shadowLayer.removeChild(sp.contactShadowSprite);
-        if (sp.castShadowSprite) this.shadowLayer.removeChild(sp.castShadowSprite);
-        if (sp.grassFringeSprite) {
-          this.objectLayer.removeChild(sp.grassFringeSprite);
-          sp.grassFringeSprite.destroy();
-          sp.grassFringeSprite = undefined;
+        // Clearing stumps, fallen logs, berry bushes, planted saplings & young trees removes them cleanly!
+        if (origKind === 'fallenLog') {
+          drops.push({ itemId: 'timber_log', count: 3 });
+          drops.push({ itemId: 'red_mushroom', count: 1 });
+        } else if (origKind === 'berryBush') {
+          drops.push({ itemId: 'wild_berries', count: 2 });
+          drops.push({ itemId: 'timber_log', count: 1 });
+        } else if (origKind === 'berryBushEmpty') {
+          drops.push({ itemId: 'timber_log', count: 1 });
+        } else if (origKind === 'plantedSapling') {
+          drops.push({ itemId: 'tree_sapling', count: 1 });
+        } else if (origKind === 'youngTree') {
+          drops.push({ itemId: 'timber_log', count: 1 });
+          drops.push({ itemId: 'tree_sapling', count: 1 });
+        } else {
+          drops.push({ itemId: 'timber_log', count: 1 });
         }
+        this.removePropCleanly(sp);
       }
     }
 
-    const dropTile = screenToTile(sp.colX, sp.colY, 0);
+    const dropTile = screenToTile(targetX, targetY, 0);
     return {
       hitWorldX,
       hitWorldY,
       felled,
       wasStump,
+      clearedKind: origKind,
       drops,
       dropTx: dropTile.x,
       dropTy: dropTile.y,
@@ -1191,7 +1332,11 @@ export class WorldMap implements WalkableWorld {
         }
         if (k === 'treeStump') return fail('Blocked by Stump (clear with Axe)');
         if (k === 'boulderCluster' || k === 'ironOreNode') return fail('Blocked by Rock / Ore (mine with Pickaxe)');
-        if (k === 'berryBush' || k === 'mushrooms' || k === 'fallenLog') return fail('Blocked by Resource / Obstacle');
+        if (k === 'mushrooms') return fail('Blocked by Mushrooms (forage with E)');
+        if (k === 'berryBush' || k === 'berryBushEmpty' || k === 'fallenLog') {
+          return fail('Blocked by Obstacle (clear with Axe)');
+        }
+        if (k === 'plantedSapling' || k === 'youngTree') return fail('Blocked by Sapling (clear with Axe)');
         return fail('Blocked by Camp Structure');
       }
     }
@@ -1299,6 +1444,253 @@ export class WorldMap implements WalkableWorld {
     this.placementGhostSprite.visible = true;
 
     return check;
+  }
+
+  /**
+   * Validates planting a Tree Sapling on an isometric tile near the player:
+   * - Within 4.0 tiles of the hero
+   * - Open Highland `grass` or `moss` (never sandy camp dirt, stepping stones, or pond water)
+   * - Clear of buildings, staked plans, trees, rocks, and other plants/obstacles
+   */
+  validateSaplingPlanting(
+    worldX: number,
+    worldY: number,
+    playerTx: number,
+    playerTy: number,
+    buildings: BuildingManager,
+  ): SaplingValidation {
+    const rawTile = screenToTile(worldX, worldY, 0);
+    const tileTx = Math.floor(rawTile.x);
+    const tileTy = Math.floor(rawTile.y);
+    const centerTx = tileTx + 0.5;
+    const centerTy = tileTy + 0.5;
+
+    const fail = (reason: string): SaplingValidation => ({
+      valid: false,
+      reason,
+      tileTx,
+      tileTy,
+      centerTx,
+      centerTy,
+    });
+
+    if (Math.hypot(centerTx - playerTx, centerTy - playerTy) > 4.0) {
+      return fail('Move closer to plant');
+    }
+
+    const centerPos = tileToScreen(centerTx, centerTy, 0);
+    if (
+      tileTx < 10 ||
+      tileTy < 10 ||
+      tileTx >= this.width - 10 ||
+      tileTy >= this.height - 10 ||
+      centerPos.x < this.cameraBounds.minX + 80 ||
+      centerPos.x > this.cameraBounds.maxX - 80 ||
+      centerPos.y < this.cameraBounds.minY + 80 ||
+      centerPos.y > this.cameraBounds.maxY - 80
+    ) {
+      return fail('Out of plantable bounds');
+    }
+
+    const pondPos = tileToScreen(this.pondTile.tx, this.pondTile.ty, 0);
+    if (Math.hypot((centerPos.x - pondPos.x) / 106, (centerPos.y - (pondPos.y - 2)) / 50) < 1.0) {
+      return fail('Cannot plant in the pond');
+    }
+
+    const gKind = this.sampleGroundKind(centerPos.x, centerPos.y);
+    if (gKind !== 'grass' && gKind !== 'moss') {
+      return fail('Plant saplings on open grass or moss');
+    }
+
+    // Keep clear of buildings & staked building plans
+    for (const inst of buildings.getAll()) {
+      const bDef = BUILDING_DEFS[inst.defId];
+      const bTier = bDef.tiers[Math.min(inst.tier, bDef.tiers.length - 1)];
+      const bw = bTier.footprintTiles.w;
+      const bh = bTier.footprintTiles.h;
+      const bx0 = bDef.placeableOnGrid ? inst.tx : inst.tx - bw / 2;
+      const by0 = bDef.placeableOnGrid ? inst.ty : inst.ty - bh / 2;
+      if (centerTx >= bx0 - 0.35 && centerTx <= bx0 + bw + 0.35 && centerTy >= by0 - 0.35 && centerTy <= by0 + bh + 0.35) {
+        return fail('Too close to a building or plan');
+      }
+    }
+
+    // Keep clear of all other non-cosmetic props
+    for (const sp of this.spawnedProps) {
+      if (sp.removed || sp.def.kind === 'fernFlowers') continue;
+      const pt = sp.colRx > 0 ? screenToTile(sp.colX, sp.colY, 0) : { x: sp.def.tx, y: sp.def.ty };
+      const minDist = sp.colRx > 0 ? Math.max(0.7, sp.colRx / 34) : 0.72;
+      if (Math.hypot(centerTx - pt.x, centerTy - pt.y) < minDist) {
+        return fail('Space occupied by another plant or obstacle');
+      }
+    }
+
+    return { valid: true, reason: 'Ready to Plant Sapling', tileTx, tileTy, centerTx, centerTy };
+  }
+
+  /** Renders live 1-tile isometric sapling planting preview when `Tree Sapling` is selected on Quickbar */
+  updateSaplingPreview(
+    active: boolean,
+    worldX: number,
+    worldY: number,
+    playerTx: number,
+    playerTy: number,
+    buildings: BuildingManager,
+  ): SaplingValidation | null {
+    this.placementGridGfx.clear();
+    if (!active) {
+      this.placementGhostSprite.visible = false;
+      return null;
+    }
+
+    const check = this.validateSaplingPlanting(worldX, worldY, playerTx, playerTy, buildings);
+
+    // Subtle 4-tile planting reach ring around hero
+    const pScr = tileToScreen(playerTx, playerTy, 0);
+    this.placementGridGfx
+      .ellipse(pScr.x, pScr.y, 4.0 * 34, 4.0 * 17)
+      .stroke({ color: 0xf5f2e0, width: 1, alpha: 0.18 });
+
+    // Highlighted 1x1 isometric tile diamond (Emerald Green = plantable grass/moss, Crimson Red = invalid)
+    const fillCol = check.valid ? 0x72a44c : 0xc24a44;
+    const strokeCol = check.valid ? 0xb0d676 : 0xf08878;
+    const a = tileToScreen(check.tileTx, check.tileTy, 0);
+    const b = tileToScreen(check.tileTx + 1, check.tileTy, 0);
+    const c = tileToScreen(check.tileTx + 1, check.tileTy + 1, 0);
+    const d = tileToScreen(check.tileTx, check.tileTy + 1, 0);
+    this.placementGridGfx
+      .poly([a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y])
+      .fill({ color: fillCol, alpha: 0.32 })
+      .stroke({ color: strokeCol, width: 1, alpha: 0.88 });
+
+    // Translucent planted sapling preview sprite seated on the tile center
+    const centerPos = tileToScreen(check.centerTx, check.centerTy, 0);
+    this.placementGhostSprite.texture = this.envTextures.plantedSapling;
+    this.placementGhostSprite.anchor.set(0.5, 0.88);
+    this.placementGhostSprite.scale.set(1, 1);
+    this.placementGhostSprite.x = Math.round(centerPos.x);
+    this.placementGhostSprite.y = Math.round(centerPos.y);
+    this.placementGhostSprite.tint = check.valid ? 0xd8f8c4 : 0xff9a8a;
+    this.placementGhostSprite.alpha = 0.72;
+    this.placementGhostSprite.visible = true;
+
+    return check;
+  }
+
+  /** Plants a live Tree Sapling on the overworld that grows organically into a mature choppable tree! */
+  plantSapling(centerTx: number, centerTy: number): { worldX: number; worldY: number } {
+    this.clearCosmeticFoliageInFootprint(Math.floor(centerTx), Math.floor(centerTy), 1, 1);
+
+    const def: PropDef = {
+      id: `planted-sapling-${this.nextSaplingId++}`,
+      kind: 'plantedSapling',
+      tx: centerTx,
+      ty: centerTy,
+      anchorX: 0.5,
+      anchorY: 0.88,
+      depthBias: 8,
+    };
+    this.props.push(def);
+
+    const spr = new Sprite(this.envTextures.plantedSapling);
+    spr.anchor.set(def.anchorX, def.anchorY);
+    const pos = tileToScreen(def.tx, def.ty, 0);
+    const bx = Math.round(pos.x);
+    const by = Math.round(pos.y);
+    spr.x = bx;
+    spr.y = by;
+    spr.zIndex = isoDepth(def.tx, def.ty, 0, def.depthBias ?? 0);
+    this.objectLayer.addChild(spr);
+
+    const sh = this.envTextures.shadows.plantedSapling;
+    const castShadowSprite = new Sprite(sh.castTexture);
+    castShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
+    castShadowSprite.x = bx;
+    castShadowSprite.y = by;
+    this.shadowLayer.addChild(castShadowSprite);
+
+    const contactShadowSprite = new Sprite(sh.contactTexture);
+    contactShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
+    contactShadowSprite.x = bx;
+    contactShadowSprite.y = by;
+    this.shadowLayer.addChild(contactShadowSprite);
+
+    const sp: SpawnedProp = {
+      def,
+      sprite: spr,
+      contactShadowSprite,
+      castShadowSprite,
+      baseX: bx,
+      baseY: by,
+      colX: bx,
+      colY: by,
+      colRx: 0,
+      colRy: 0,
+      hp: 1,
+      maxHp: 1,
+      shakeTimer: 0.18,
+      berryRegrowTimer: 0,
+      growthTimer: 25,
+      removed: false,
+    };
+    this.syncPropCollider(sp);
+    this.attachPropGrassFringe(sp, Math.round(bx * 7 + by));
+    this.spawnedProps.push(sp);
+    return { worldX: bx, worldY: by - 4 };
+  }
+
+  /** Upgrades a planted sapling -> youngTree -> mature choppable woodland/oak tree cleanly in-place */
+  private advanceSaplingGrowth(sp: SpawnedProp): void {
+    if (sp.def.kind === 'plantedSapling') {
+      sp.def.kind = 'youngTree';
+      sp.def.anchorX = 0.5;
+      sp.def.anchorY = 0.93;
+      sp.sprite.texture = this.envTextures.youngTree;
+      sp.sprite.anchor.set(0.5, 0.93);
+      sp.maxHp = 2;
+      sp.hp = 2;
+      sp.growthTimer = 25;
+      sp.shakeTimer = 0.2;
+    } else if (sp.def.kind === 'youngTree') {
+      const idNum = parseInt(sp.def.id.replace(/\D+/g, ''), 10) || 0;
+      const matureKind: PropDef['kind'] = idNum % 2 === 0 ? 'forestOak' : 'forestWoodland';
+      sp.def.kind = matureKind;
+      sp.def.anchorX = 0.48;
+      sp.def.anchorY = 0.95;
+      sp.def.occluder = true;
+      sp.def.occludeBox =
+        matureKind === 'forestOak'
+          ? { dx: -50, dy: -120, w: 100, h: 96 }
+          : { dx: -46, dy: -106, w: 92, h: 84 };
+      sp.sprite.texture = this.envTextures[matureKind];
+      sp.sprite.anchor.set(0.48, 0.95);
+      sp.maxHp = 3;
+      sp.hp = 3;
+      sp.growthTimer = 0;
+      sp.shakeTimer = 0.24;
+    } else {
+      return;
+    }
+
+    const sh = this.envTextures.shadows[sp.def.kind];
+    if (sp.contactShadowSprite) {
+      sp.contactShadowSprite.texture = sh.contactTexture;
+      sp.contactShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
+      sp.contactShadowSprite.x = sp.baseX;
+      sp.contactShadowSprite.y = sp.baseY;
+    }
+    if (sp.castShadowSprite) {
+      sp.castShadowSprite.texture = sh.castTexture;
+      sp.castShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
+      sp.castShadowSprite.x = sp.baseX;
+      sp.castShadowSprite.y = sp.baseY;
+    }
+    this.syncPropCollider(sp);
+    if (sp.colRy > 0) {
+      const footTile = screenToTile(sp.colX, sp.colY, 0);
+      sp.sprite.zIndex = isoDepth(footTile.x, footTile.y, 0, sp.def.depthBias ?? 0);
+    }
+    this.attachPropGrassFringe(sp, Math.round(sp.baseX * 7 + sp.baseY));
   }
 
   /** Draws crisp 1x pixel-art wooden corner stakes, taut rope perimeter & doorway marker for all unbuilt plans */
@@ -1499,6 +1891,8 @@ export class WorldMap implements WalkableWorld {
       hp: 0,
       maxHp: 0,
       shakeTimer: 0,
+      berryRegrowTimer: 0,
+      growthTimer: 0,
       removed: false,
     };
     this.syncPropCollider(sp);
@@ -1840,6 +2234,34 @@ export class WorldMap implements WalkableWorld {
     for (const sp of this.spawnedProps) {
       if (sp.removed) continue;
 
+      // Berry bush organic regrowth timer (picked empty bush regrows ripe berries over ~45s)
+      if (sp.def.kind === 'berryBushEmpty' && sp.berryRegrowTimer > 0) {
+        sp.berryRegrowTimer -= dt;
+        if (sp.berryRegrowTimer <= 0) {
+          sp.berryRegrowTimer = 0;
+          sp.def.kind = 'berryBush';
+          sp.sprite.texture = this.envTextures.berryBush;
+          sp.shakeTimer = 0.16;
+          const sh = this.envTextures.shadows.berryBush;
+          if (sp.contactShadowSprite) {
+            sp.contactShadowSprite.texture = sh.contactTexture;
+            sp.contactShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
+          }
+          if (sp.castShadowSprite) {
+            sp.castShadowSprite.texture = sh.castTexture;
+            sp.castShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
+          }
+        }
+      }
+
+      // Planted sapling organic growth cycle (plantedSapling -> youngTree -> mature choppable forest tree!)
+      if ((sp.def.kind === 'plantedSapling' || sp.def.kind === 'youngTree') && sp.growthTimer > 0) {
+        sp.growthTimer -= dt;
+        if (sp.growthTimer <= 0) {
+          this.advanceSaplingGrowth(sp);
+        }
+      }
+
       if (sp.shakeTimer > 0) {
         sp.shakeTimer = Math.max(0, sp.shakeTimer - dt);
         const amp = (sp.shakeTimer / 0.24) * 3.2;
@@ -1863,14 +2285,18 @@ export class WorldMap implements WalkableWorld {
         sp.grassFringeSprite.x = sp.fringeBaseX + Math.round(shakeDx * 0.35);
       }
 
-      // Diegetic 2-to-3 stage pixel-art cracks carved directly onto damaged trees, stumps, boulders & iron ore!
+      // Diegetic 2-to-3 stage pixel-art cracks carved directly onto damaged trees, stumps, logs, bushes, boulders & iron ore!
       if (sp.maxHp > 0 && sp.hp > 0 && sp.hp < sp.maxHp) {
         const hitsTaken = sp.maxHp - sp.hp;
         const isRock = this.isMinableKind(sp.def.kind);
         const isStump = sp.def.kind === 'treeStump';
+        const isLog = sp.def.kind === 'fallenLog';
+        const isBush = sp.def.kind === 'berryBush' || sp.def.kind === 'berryBushEmpty';
         const shakeDx = sp.sprite.x - sp.baseX;
-        const cx = Math.round(sp.colX + shakeDx);
-        const cy = Math.round(sp.colY - (isRock ? 13 : isStump ? 8 : 10));
+        const baseCx = sp.colRx > 0 ? sp.colX : sp.baseX;
+        const baseCy = sp.colRx > 0 ? sp.colY : sp.baseY - 8;
+        const cx = Math.round(baseCx + shakeDx);
+        const cy = Math.round(baseCy - (isRock ? 13 : isStump ? 8 : isLog ? 5 : isBush ? 8 : 10));
 
         if (isRock) {
           // Stage 1: Initial jagged stone fracture from upper crest down the rock face
@@ -1909,6 +2335,25 @@ export class WorldMap implements WalkableWorld {
           this.damageBarLayer.rect(cx + 2, cy + 1, 4, 1).fill({ color: PALETTE.ink });
           this.damageBarLayer.rect(cx - 4, cy, 3, 1).fill({ color: PALETTE.dirtLight });
           this.damageBarLayer.rect(cx, cy + 1, 3, 1).fill({ color: PALETTE.dirtLight });
+        } else if (isLog) {
+          // 2-stage diagonal axe cleft across the horizontal fallen log with bright heartwood chips!
+          const stage = hitsTaken >= 2 ? 2 : 1;
+          this.damageBarLayer.rect(cx - 3, cy - 4, 2, 7).fill({ color: PALETTE.ink });
+          this.damageBarLayer.rect(cx - 2, cy - 3, 1, 5).fill({ color: PALETTE.dirtLight });
+          this.damageBarLayer.rect(cx - 1, cy - 2, 2, 4).fill({ color: PALETTE.ink });
+          if (stage >= 2) {
+            this.damageBarLayer.rect(cx - 5, cy - 5, 5, 9).fill({ color: PALETTE.ink });
+            this.damageBarLayer.rect(cx - 4, cy - 4, 3, 7).fill({ color: PALETTE.dirtLight });
+            this.damageBarLayer.rect(cx - 3, cy - 3, 2, 4).fill({ color: PALETTE.ivory });
+            this.damageBarLayer.rect(cx + 2, cy - 2, 4, 2).fill({ color: PALETTE.ink });
+            this.damageBarLayer.rect(cx - 9, cy + 1, 4, 2).fill({ color: PALETTE.ink });
+          }
+        } else if (isBush) {
+          // Pruned axe slash notch through bush branches
+          this.damageBarLayer.rect(cx - 5, cy - 2, 4, 2).fill({ color: PALETTE.ink });
+          this.damageBarLayer.rect(cx - 2, cy, 5, 2).fill({ color: PALETTE.ink });
+          this.damageBarLayer.rect(cx - 4, cy - 1, 3, 1).fill({ color: PALETTE.woodLight });
+          this.damageBarLayer.rect(cx - 1, cy + 1, 3, 1).fill({ color: PALETTE.woodLight });
         } else {
           const stage = sp.maxHp <= 2 ? 2 : hitsTaken >= 2 ? 2 : 1;
           // Stage 1: Fresh diagonal axe bite on left side of trunk with exposed pale heartwood

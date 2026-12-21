@@ -252,6 +252,50 @@ export class Player {
     }
   }
 
+  /** Burst berries/leaves, mushroom caps, or rich planting soil right at a foraged or planted spot */
+  spawnForageBurst(worldX: number, worldY: number, kind: 'berries' | 'mushroom' | 'plant'): void {
+    const count = kind === 'mushroom' ? 10 : 12;
+    for (let i = 0; i < count; i++) {
+      let col: string;
+      let gravity = 72;
+      if (kind === 'berries') {
+        const isBerry = i % 3 === 0;
+        col = isBerry
+          ? i % 2 === 0
+            ? PALETTE.brickLight
+            : PALETTE.brickBase
+          : i % 2 === 0
+            ? PALETTE.grassLight
+            : PALETTE.leafMid;
+        gravity = isBerry ? 112 : 44;
+      } else if (kind === 'mushroom') {
+        col = i % 3 === 0 ? PALETTE.brickLight : i % 3 === 1 ? PALETTE.ivory : PALETTE.dirtLight;
+        gravity = 92;
+      } else {
+        const isSprout = i % 3 === 0;
+        col = isSprout
+          ? i % 2 === 0
+            ? PALETTE.grassLight
+            : PALETTE.grassBase
+          : i % 2 === 0
+            ? PALETTE.dirtLight
+            : PALETTE.dirtBase;
+        gravity = isSprout ? 48 : 118;
+      }
+      this.particles.push({
+        x: worldX + (Math.random() - 0.5) * 16,
+        y: worldY + (Math.random() - 0.5) * 8,
+        vx: (Math.random() - 0.5) * 56,
+        vy: -(16 + Math.random() * 28),
+        gravity,
+        age: 0,
+        life: 0.3 + Math.random() * 0.22,
+        size: Math.random() > 0.45 ? 2 : 1,
+        color: col,
+      });
+    }
+  }
+
   /** Burst crisp stone chips, metallic pickaxe sparks & hematite ore flecks at a mined rock/ore node */
   spawnMineBurst(worldX: number, worldY: number, shattered: boolean, isIron: boolean): void {
     const count = shattered ? 18 : 10;
