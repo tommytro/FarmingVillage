@@ -23,6 +23,9 @@ export class PrototypeHud {
   private readonly hpBarPanelEl: HTMLElement;
   private readonly hpFillEl: HTMLElement;
   private readonly hpTextEl: HTMLElement;
+  private readonly xpLevelEl: HTMLElement;
+  private readonly xpFillEl: HTMLElement;
+  private readonly xpTextEl: HTMLElement;
   private readonly debugHpStripEl: HTMLElement;
   private readonly clockEl: HTMLElement;
   private readonly posEl: HTMLElement;
@@ -106,7 +109,21 @@ export class PrototypeHud {
     this.debugHpStripEl.append(dmg25, faintBtn);
     this.hpBarPanelEl.appendChild(this.debugHpStripEl);
 
-    topLeftStack.append(titlePanel, this.hpBarPanelEl);
+    // Compact RPG Level & XP Bar right beneath HP Bar
+    const xpPanel = document.createElement('div');
+    xpPanel.className = 'pixel-panel hud-xp-panel';
+    xpPanel.innerHTML = `
+      <span class="hud-lv-badge">Lv. 1</span>
+      <div class="hud-xp-track">
+        <div class="hud-xp-fill" style="width:0%"></div>
+      </div>
+      <span class="hud-xp-text">0 / 50 XP</span>
+    `;
+    this.xpLevelEl = xpPanel.querySelector('.hud-lv-badge') as HTMLElement;
+    this.xpFillEl = xpPanel.querySelector('.hud-xp-fill') as HTMLElement;
+    this.xpTextEl = xpPanel.querySelector('.hud-xp-text') as HTMLElement;
+
+    topLeftStack.append(titlePanel, this.hpBarPanelEl, xpPanel);
 
     // Top-Right: Environment Controls (Season, Time, Weather, Zoom)
     const envPanel = document.createElement('div');
@@ -201,10 +218,12 @@ export class PrototypeHud {
     controlsPanel.className = 'pixel-panel controls-card';
     controlsPanel.innerHTML = `
       <span><span class="keycap">WASD</span> Move</span>
-      <span><span class="keycap">LMB</span>/<span class="keycap">Space</span> Use Tool</span>
+      <span><span class="keycap">LMB</span> Use/Attack</span>
+      <span><span class="keycap">RMB</span> Parry</span>
+      <span><span class="keycap">Space</span> Dodge</span>
       <span><span class="keycap">E</span> Interact</span>
       <span><span class="keycap">1-9</span> Quickbar</span>
-      <span><span class="keycap">I</span>/<span class="keycap">Tab</span> Pack</span>
+      <span><span class="keycap">I</span> Pack</span>
       <span><span class="keycap">B</span> Build</span>
       <span><span class="keycap">F5</span> Save</span>
       <span><span class="keycap">Esc</span> Menu</span>
@@ -263,6 +282,14 @@ export class PrototypeHud {
     this.hpFillEl.style.width = `${pct}%`;
     this.hpTextEl.textContent = `${clampedHp} / ${clampedMax}`;
     this.hpBarPanelEl.classList.toggle('low-hp', pct <= 25 && clampedHp > 0);
+  }
+
+  updateProgression(level: number, xp: number, xpToNext: number, skillPoints: number): void {
+    const pct = Math.max(0, Math.min(100, Math.round((xp / Math.max(1, xpToNext)) * 100)));
+    this.xpLevelEl.textContent = `Lv. ${level}`;
+    this.xpFillEl.style.width = `${pct}%`;
+    this.xpTextEl.textContent =
+      skillPoints > 0 ? `${xp}/${xpToNext} XP · ${skillPoints} SP` : `${xp} / ${xpToNext} XP`;
   }
 
   updateStatus(

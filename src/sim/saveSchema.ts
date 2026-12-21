@@ -91,6 +91,16 @@ export interface DroppedPackSaveState {
   items: ItemStack[];
 }
 
+export interface EnemySaveState {
+  id: string;
+  kind: string;
+  tx: number;
+  ty: number;
+  hp: number;
+  dead: boolean;
+  respawnTimer: number;
+}
+
 export interface WorldSaveState {
   /** Base map props permanently cleared (trees/stumps/rocks/ore/logs/bushes/mushrooms/ferns) */
   removedPropIds: string[];
@@ -107,6 +117,8 @@ export interface WorldSaveState {
   storage?: StorageSaveState;
   /** Persistent Dropped Travel Packs left behind on defeat for corpse-run recovery */
   droppedPacks?: DroppedPackSaveState[];
+  /** Wild animal & Bandit Scout HP/positions/respawn timers */
+  enemies?: EnemySaveState[];
 }
 
 export interface BuildingsSaveState {
@@ -130,6 +142,10 @@ export interface PlayerSaveState {
   interiorBuildingId?: string;
   hp?: number;
   maxHp?: number;
+  level?: number;
+  xp?: number;
+  skillPoints?: number;
+  bonusAttackPower?: number;
   inventory: InventorySaveState;
   ownedHouseId?: string;
 }
@@ -219,6 +235,16 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
       hp: typeof pRaw.hp === 'number' && Number.isFinite(pRaw.hp) ? Math.max(1, Math.round(pRaw.hp)) : undefined,
       maxHp:
         typeof pRaw.maxHp === 'number' && Number.isFinite(pRaw.maxHp) ? Math.max(10, Math.round(pRaw.maxHp)) : undefined,
+      level: typeof pRaw.level === 'number' && Number.isFinite(pRaw.level) ? Math.max(1, Math.floor(pRaw.level)) : undefined,
+      xp: typeof pRaw.xp === 'number' && Number.isFinite(pRaw.xp) ? Math.max(0, Math.floor(pRaw.xp)) : undefined,
+      skillPoints:
+        typeof pRaw.skillPoints === 'number' && Number.isFinite(pRaw.skillPoints)
+          ? Math.max(0, Math.floor(pRaw.skillPoints))
+          : undefined,
+      bonusAttackPower:
+        typeof pRaw.bonusAttackPower === 'number' && Number.isFinite(pRaw.bonusAttackPower)
+          ? Math.max(0, Math.floor(pRaw.bonusAttackPower))
+          : undefined,
       ownedHouseId: typeof pRaw.ownedHouseId === 'string' ? pRaw.ownedHouseId : undefined,
       inventory: {
         slots,
@@ -379,6 +405,23 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
         .filter((dp) => dp.items.length > 0)
     : [];
 
+  const enemies: EnemySaveState[] = Array.isArray(raw.world.enemies)
+    ? raw.world.enemies
+        .filter(
+          (e): e is Record<string, unknown> =>
+            isRecord(e) && typeof e.id === 'string' && typeof e.kind === 'string' && typeof e.tx === 'number' && typeof e.ty === 'number',
+        )
+        .map((e) => ({
+          id: e.id as string,
+          kind: e.kind as string,
+          tx: e.tx as number,
+          ty: e.ty as number,
+          hp: typeof e.hp === 'number' ? Math.max(0, Math.round(e.hp)) : 20,
+          dead: Boolean(e.dead),
+          respawnTimer: typeof e.respawnTimer === 'number' ? Math.max(0, e.respawnTimer) : 0,
+        }))
+    : [];
+
   return {
     version: SAVE_SCHEMA_VERSION,
     meta: {
@@ -407,6 +450,7 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
       farming,
       storage,
       droppedPacks,
+      enemies,
     },
     buildings: {
       instances,

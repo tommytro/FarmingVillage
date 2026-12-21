@@ -78,9 +78,13 @@ export class Player {
   private blinkTimer = 0;
   private dodgeCooldown = 0;
   private damageFlashTimer = 0;
+  private parryWindowTimer = 0;
+  private parryCooldown = 0;
+  private slashArcTimer = 0;
   private queuedAction: 'attack' | 'tool' | 'dodge' | null = null;
   private actionDir = { dx: 1, dy: 0 };
   onToolImpact?: () => void;
+  onAttackImpact?: () => void;
 
   private readonly walkSpeed = 3.2; // tiles/sec
   private readonly runSpeed = 5.0; // tiles/sec
@@ -300,24 +304,105 @@ export class Player {
     this.spawnFloatingNumber(`+${amount} HP`, 'heal');
   }
 
-  spawnFloatingNumber(label: string, kind: 'heal' | 'damage'): void {
+  /** Returns true while mid-dodge dash i-frames are active (lets Spacebar dodge through enemy strikes!) */
+  isDodgeInvulnerable(): boolean {
+    return this.state === 'dodge' && this.animFrame <= 2;
+  }
+
+  /** Returns true while active RMB Parry stance window is open */
+  isParrying(): boolean {
+    return this.parryWindowTimer > 0;
+  }
+
+  /** Initiates a crisp 0.30s melee Parry stance (`RMB` with Sword equipped) */
+  triggerParry(): boolean {
+    if (this.parryCooldown > 0 || this.state === 'dodge') return false;
+    this.parryWindowTimer = 0.3;
+    this.parryCooldown = 0.55;
+    // Brief subtle glint burst signaling active parry timing
+    const f = FACING_TILE_VECTORS[this.facing];
+    const p = tileToScreen(this.tx + f.dx * 0.45, this.ty + f.dy * 0.45, this.z);
+    for (let i = 0; i < 6; i++) {
+      this.particles.push({
+        x: p.x + (Math.random() - 0.5) * 10,
+        y: p.y - 16 + (Math.random() - 0.5) * 10,
+        vx: (Math.random() - 0.5) * 32,
+        vy: -(8 + Math.random() * 16),
+        gravity: 30,
+        age: 0,
+        life: 0.22,
+        size: 1,
+        color: i % 2 === 0 ? PALETTE.ivory : PALETTE.waterLight,
+      });
+    }
+    return true;
+  }
+
+  /** Celebratory metallic clang spark burst + `PARRY!` popup when deflecting an enemy blow! */
+  triggerParrySuccessFeedback(): void {
+    this.parryWindowTimer = 0;
+    this.parryCooldown = 0.2;
     const pos = this.screenPos;
+    for (let i = 0; i < 18; i++) {
+      const ang = (Math.PI * 2 * i) / 18;
+      const spd = 48 + Math.random() * 44;
+      this.particles.push({
+        x: pos.x,
+        y: pos.y - 16,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd * 0.65 - 12,
+        gravity: 65,
+        age: 0,
+        life: 0.34 + Math.random() * 0.14,
+        size: i % 2 === 0 ? 2 : 1,
+        color: i % 3 === 0 ? PALETTE.ivory : i % 3 === 1 ? PALETTE.amberBase : PALETTE.waterLight,
+      });
+    }
+    this.spawnWorldNumber(pos.x, pos.y - 46, 'PARRY!', 0xf6d878);
+  }
+
+  /** Joyful gold/ivory fountain + `LEVEL UP!` popup on gaining an RPG level! */
+  triggerLevelUpFeedback(newLevel: number): void {
+    const pos = this.screenPos;
+    for (let i = 0; i < 24; i++) {
+      this.particles.push({
+        x: pos.x + (Math.random() - 0.5) * 22,
+        y: pos.y - 6 - Math.random() * 18,
+        vx: (Math.random() - 0.5) * 56,
+        vy: -(28 + Math.random() * 42),
+        gravity: 34,
+        age: 0,
+        life: 0.55 + Math.random() * 0.28,
+        size: i % 2 === 0 ? 2 : 1,
+        color: i % 3 === 0 ? PALETTE.ivory : i % 3 === 1 ? PALETTE.amberBase : PALETTE.grassLight,
+      });
+    }
+    this.spawnWorldNumber(pos.x, pos.y - 54, `LEVEL ${newLevel}!`, 0xf6d878);
+  }
+
+  /** Spawns a crisp floating combat/XP/crit number at any world screen coordinate */
+  spawnWorldNumber(worldX: number, worldY: number, label: string, fillHex: number): void {
     const txt = new Text({
       text: label,
       style: {
         fontFamily: 'monospace',
         fontSize: 10,
         fontWeight: 'bold',
-        fill: kind === 'heal' ? 0xb0d676 : 0xf08878,
+        fill: fillHex,
         stroke: { color: 0x1e2024, width: 3 },
       },
       resolution: 2,
     });
     txt.anchor.set(0.5, 0.5);
-    txt.x = Math.round(pos.x + (Math.random() - 0.5) * 8);
-    txt.y = Math.round(pos.y - 44);
+    txt.x = Math.round(worldX + (Math.random() - 0.5) * 8);
+    txt.y = Math.round(worldY);
     this.vfxLayer.addChild(txt);
     this.popups.push({ text: txt, vy: -22, age: 0, life: 0.95 });
+  }
+
+  spawnFloatingNumber(label: string, kind: 'heal' | 'damage'): void {
+    const pos = this.screenPos;
+    this.spawnWorldNumber(pos.x, pos.y - 44, label, kind === 'heal' ? 0xb0d676 : 0xf08878);
   }
 
   /** Burst crisp earth clods, sparkling water droplets, seed flecks, or harvest leaves for farming actions */
@@ -469,6 +554,9 @@ export class Player {
 
   update(dt: number, input: InputManager, world: WalkableWorld): void {
     if (this.dodgeCooldown > 0) this.dodgeCooldown = Math.max(0, this.dodgeCooldown - dt);
+    if (this.parryWindowTimer > 0) this.parryWindowTimer = Math.max(0, this.parryWindowTimer - dt);
+    if (this.parryCooldown > 0) this.parryCooldown = Math.max(0, this.parryCooldown - dt);
+    if (this.slashArcTimer > 0) this.slashArcTimer = Math.max(0, this.slashArcTimer - dt);
 
     // 1. Handle active one-shot animations (Attack / Tool / Dodge)
     if (this.state === 'attack' || this.state === 'tool' || this.state === 'dodge') {
@@ -489,9 +577,11 @@ export class Player {
         this.animTimer -= durations[this.animFrame];
         this.animFrame++;
 
-        // Trigger crisp VFX on impact frames!
+        // Trigger crisp VFX & combat/tool hit callbacks on impact frames!
         if (this.state === 'attack' && this.animFrame === 1) {
+          this.slashArcTimer = 0.14;
           this.spawnStrikeSparks('slash');
+          this.onAttackImpact?.();
         } else if (this.state === 'tool' && this.animFrame === 2) {
           this.spawnStrikeSparks('tool');
           this.onToolImpact?.();
@@ -632,8 +722,33 @@ export class Player {
       }
     }
 
-    // Update crisp 1x pixel dust & combat spark particles
+    // Update crisp 1x pixel dust, combat sparks, sword slash sweep & active Parry stance arc
     this.particleGraphics.clear();
+
+    if (this.slashArcTimer > 0) {
+      const f = FACING_TILE_VECTORS[this.facing];
+      const c = tileToScreen(this.tx + f.dx * 0.55, this.ty + f.dy * 0.55, this.z);
+      const alpha = Math.min(1, this.slashArcTimer / 0.14);
+      this.particleGraphics
+        .ellipse(Math.round(c.x), Math.round(c.y - 14), 16, 8)
+        .stroke({ color: 0xf5f2e0, width: 2, alpha: alpha * 0.85 });
+      this.particleGraphics
+        .ellipse(Math.round(c.x), Math.round(c.y - 14), 13, 6)
+        .stroke({ color: 0x92c8c8, width: 1, alpha: alpha * 0.7 });
+    }
+
+    if (this.parryWindowTimer > 0) {
+      const f = FACING_TILE_VECTORS[this.facing];
+      const c = tileToScreen(this.tx + f.dx * 0.42, this.ty + f.dy * 0.42, this.z);
+      const alpha = Math.min(1, this.parryWindowTimer / 0.12);
+      this.particleGraphics
+        .ellipse(Math.round(c.x), Math.round(c.y - 17), 12, 14)
+        .stroke({ color: 0xf6d878, width: 2, alpha: alpha * 0.9 });
+      this.particleGraphics
+        .ellipse(Math.round(c.x), Math.round(c.y - 17), 10, 12)
+        .stroke({ color: 0xf5f2e0, width: 1, alpha: alpha * 0.75 });
+    }
+
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.age += dt;

@@ -7,6 +7,7 @@ import { tileToScreen } from './engine/iso';
 import type { Season } from './engine/palette';
 import { SaveStorage } from './engine/saveStorage';
 import { BUILDING_DEFS, BuildingManager, type BuildingDefId, type BuildingFacing } from './sim/buildings';
+import { ENEMY_DEFS, EnemyManager } from './sim/enemies';
 import { FarmManager, isCropSeedItem, WATERING_CAN_MAX_CHARGES } from './sim/farming';
 import { PlayerInventory, QUICKBAR_SIZE } from './sim/inventory';
 import { getItemDef } from './sim/items';
@@ -24,6 +25,7 @@ import { PrototypeHud } from './ui/hud';
 import { InventoryUi } from './ui/inventoryUi';
 import { SaveMenuUi } from './ui/saveMenuUi';
 import { StorageUi } from './ui/storageUi';
+import { EnemyRenderer } from './world/enemyRenderer';
 import { EnvironmentSystem, type TimePreset, type WeatherKind } from './world/environment';
 import {
   InteriorScene,
@@ -96,6 +98,8 @@ async function bootstrap(): Promise<void> {
   const player = new Player(atlas);
   const inventory = new PlayerInventory();
   const playerStats = new PlayerStats();
+  const enemies = new EnemyManager();
+  const enemyRenderer = new EnemyRenderer(atlas, world.objectLayer);
   let droppedPacks: DroppedPackRecord[] = [];
   let nextDroppedPackId = 1;
   const buildings = new BuildingManager();
@@ -188,6 +192,7 @@ async function bootstrap(): Promise<void> {
     world.syncFarmVisuals(farm);
     world.syncStorageVisuals(storage);
     world.syncDroppedPackVisuals(droppedPacks);
+    enemyRenderer.reattachToLayer(world.objectLayer);
     if (activeScene === 'overworld') {
       camera.setWorldBounds(world.cameraBounds);
       if (!world.shadowLayer.children.includes(player.shadowSprite)) {
@@ -235,7 +240,11 @@ async function bootstrap(): Promise<void> {
   hud.setActiveWeather('clear');
   hud.setActiveZoom('closeup', camera.viewportWidth, camera.viewportHeight);
   hud.updateHealth(playerStats.hp, playerStats.maxHp);
-  playerStats.subscribe(() => hud?.updateHealth(playerStats.hp, playerStats.maxHp));
+  hud.updateProgression(playerStats.level, playerStats.xp, playerStats.xpToNextLevel, playerStats.skillPoints);
+  playerStats.subscribe(() => {
+    hud?.updateHealth(playerStats.hp, playerStats.maxHp);
+    hud?.updateProgression(playerStats.level, playerStats.xp, playerStats.xpToNextLevel, playerStats.skillPoints);
+  });
 
   let buildingUi!: BuildingUi;
   let buildMenuUi!: BuildMenuUi;
@@ -470,7 +479,7 @@ async function bootstrap(): Promise<void> {
       autoCycle: env.autoCycle,
       weather: env.weather,
     },
-    world: world.serializeWorldState(buildings, farm, storage, droppedPacks),
+    world: world.serializeWorldState(buildings, farm, storage, droppedPacks, enemies),
     buildings: buildings.serialize(),
     players: {
       'local-player': {
@@ -482,6 +491,10 @@ async function bootstrap(): Promise<void> {
         interiorBuildingId: activeScene === 'interior' ? activeDoorway?.buildingId : undefined,
         hp: playerStats.hp,
         maxHp: playerStats.maxHp,
+        level: playerStats.level,
+        xp: playerStats.xp,
+        skillPoints: playerStats.skillPoints,
+        bonusAttackPower: playerStats.bonusAttackPower,
         inventory: inventory.serialize(),
       },
     },
@@ -524,6 +537,7 @@ async function bootstrap(): Promise<void> {
     buildings.deserialize(data.buildings);
     farm.deserialize(data.world.farming);
     storage.deserialize(data.world.storage);
+    enemies.deserialize(data.world.enemies);
     droppedPacks = (data.world.droppedPacks ?? []).map((dp) => ({
       id: dp.id,
       tx: dp.tx,
@@ -532,10 +546,18 @@ async function bootstrap(): Promise<void> {
     }));
     nextDroppedPackId = Math.max(1, droppedPacks.length + 1);
     world.resetAndRestoreWorld(data.world, currentSeason, buildings, farm, storage, droppedPacks);
+    enemyRenderer.reattachToLayer(world.objectLayer);
     pickups.restore(data.pickups);
 
     const pState = data.players['local-player'] ?? Object.values(data.players)[0];
-    playerStats.restore(pState.hp, pState.maxHp);
+    playerStats.restore(
+      pState.hp,
+      pState.maxHp,
+      pState.level,
+      pState.xp,
+      pState.skillPoints,
+      pState.bonusAttackPower,
+    );
     inventory.deserialize(pState.inventory);
     const grantedFarmGear = inventory.ensureStarterFarmingGear();
 
@@ -621,6 +643,7 @@ async function bootstrap(): Promise<void> {
 
     inventory.resetToStarterLoadout();
     playerStats.reset();
+    enemies.resetToInitialSpawns();
     droppedPacks = [];
     nextDroppedPackId = 1;
     buildings.clearAll();
@@ -629,6 +652,7 @@ async function bootstrap(): Promise<void> {
     storage.clearAll();
     pickups.clearAll();
     world.resetAndRestoreWorld(null, 'summer', buildings, farm, storage, droppedPacks);
+    enemyRenderer.reattachToLayer(world.objectLayer);
 
     activeScene = 'overworld';
     activeDoorway = null;
@@ -998,6 +1022,43 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  // Wire real-time melee sword impact against Wild Animals & Bandit Scouts (with Parry Riposte 1.75× Crits + XP/Leveling!)
+  player.onAttackImpact = () => {
+    if (activeScene !== 'overworld') return;
+    const sel = inventory.getSelectedEntry();
+    if (sel?.def.toolKind !== 'sword') return;
+
+    const baseDmg = playerStats.getMeleeDamage(sel.def.attackPower ?? 8);
+    const hits = enemies.applyPlayerSwordArc(player.tx, player.ty, player.facing, baseDmg);
+    for (const hit of hits) {
+      const ePos = tileToScreen(hit.enemy.tx, hit.enemy.ty, 0);
+      player.spawnWorldNumber(
+        ePos.x,
+        ePos.y - 34,
+        hit.wasCrit ? `CRIT -${hit.damageDealt}!` : `-${hit.damageDealt}`,
+        hit.wasCrit ? 0xf6d878 : 0xf5f2e0,
+      );
+      if (hit.killed) {
+        const def = ENEMY_DEFS[hit.enemy.kind];
+        player.spawnFarmBurst(ePos.x, ePos.y - 12, 'harvest');
+        for (const drop of hit.drops) {
+          pickups.spawnDrop(drop.itemId, drop.count, hit.enemy.tx, hit.enemy.ty);
+        }
+        const lvl = playerStats.addXp(hit.xpReward);
+        player.spawnWorldNumber(ePos.x, ePos.y - 48, `+${hit.xpReward} XP`, 0xb0d676);
+        if (lvl.leveledUp) {
+          player.triggerLevelUpFeedback(lvl.newLevel);
+          saveWorldToSlot('autosave');
+          inventoryUi.showToast(
+            `Level Up! Reached Level ${lvl.newLevel} (+15 Max HP, +2 Attack, +1 Skill Point)!`,
+          );
+        } else {
+          inventoryUi.showToast(`Defeated ${def.name}! (+${hit.xpReward} XP)`);
+        }
+      }
+    }
+  };
+
   // Wire active Quickbar tool/weapon usage: Axe -> trees, Pickaxe -> rocks/ore, Hammer -> active construction!
   player.onToolImpact = () => {
     if (activeScene !== 'overworld') return;
@@ -1297,6 +1358,16 @@ async function bootstrap(): Promise<void> {
     if (activeScene === 'overworld') player.triggerAction('dodge', input);
   });
 
+  input.onAction('parry', () => {
+    if (activeScene !== 'overworld') return;
+    const sel = inventory.getSelectedEntry();
+    if (sel?.def.toolKind === 'sword') {
+      player.triggerParry();
+    } else {
+      inventoryUi.showToast('Equip Sword (Key 3) to Parry incoming attacks with RMB!');
+    }
+  });
+
   input.onAction('place', () => {
     if (!placementDefId || !lastPlacementCheck) return;
     if (!lastPlacementCheck.valid) {
@@ -1462,6 +1533,24 @@ async function bootstrap(): Promise<void> {
       if (farm.update(dt, currentSeason, env.weather)) {
         world.syncFarmVisuals(farm);
       }
+
+      // Advance Wild Animals & Bandit Scouts AI and resolve incoming strikes (Parry -> Dodge i-frames -> Player Damage!)
+      const strikes = enemies.update(dt, player.tx, player.ty, !playerStats.isDead, (tx, ty) =>
+        world.resolveMovement(tx, ty),
+      );
+      for (const strike of strikes) {
+        if (player.isParrying()) {
+          enemies.applyParryStagger(strike.enemy, player.tx, player.ty);
+          player.triggerParrySuccessFeedback();
+          inventoryUi.showToast('PARRIED! Strike now for a 1.75× Counter-Crit!');
+        } else if (player.isDodgeInvulnerable()) {
+          player.spawnWorldNumber(pPos.x, pPos.y - 44, 'DODGE!', 0x92c8c8);
+        } else {
+          applyPlayerDamage(strike.damage);
+        }
+      }
+      enemyRenderer.sync(enemies.enemies, elapsedSec, world.showDebugHitboxes);
+
       pickups.update(dt, player.tx, player.ty, inventory, (label) => inventoryUi.showToast(label));
       player.updateShadowLight(env.shadowState);
       world.updateOcclusion(pPos.x, pPos.y, player.sprite.zIndex, dt);

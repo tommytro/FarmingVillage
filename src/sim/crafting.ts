@@ -52,6 +52,17 @@ export const CRAFTING_RECIPES: readonly CraftingRecipe[] = [
     summary: 'Warm golden berry pastry (+30 HP when consumed).',
   },
   {
+    id: 'cook_roasted_meat',
+    station: 'campfire',
+    outputItemId: 'roasted_meat',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'raw_meat', count: 1 },
+      { itemId: 'timber_log', count: 1 },
+    ],
+    summary: 'Sear fresh wild meat over oak coals (+45 HP when eaten!).',
+  },
+  {
     id: 'smelt_iron_campfire',
     station: 'campfire',
     outputItemId: 'iron_ingot',
@@ -85,6 +96,18 @@ export const CRAFTING_RECIPES: readonly CraftingRecipe[] = [
       { itemId: 'timber_log', count: 1 },
     ],
     summary: 'Refine raw iron ore into a solid Iron Ingot for upgraded tools.',
+  },
+  {
+    id: 'craft_iron_sword',
+    station: 'workbench',
+    outputItemId: 'iron_sword',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'timber_log', count: 3 },
+      { itemId: 'iron_ingot', count: 3 },
+      { itemId: 'wild_hide', count: 2 },
+    ],
+    summary: 'Upgraded forged Highland longsword (15 Attack Power — nearly 2× starter sword!).',
   },
   {
     id: 'craft_iron_hammer',

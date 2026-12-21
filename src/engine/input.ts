@@ -47,9 +47,9 @@ export class InputManager {
         for (const cb of callbacks) cb();
       }
       if (!this.uiBlocking) {
-        if (code === 'Space') this.emitAction('use');
+        if (code === 'Space') this.emitAction('dodge');
         if (code === 'KeyE' || code === 'KeyF') this.emitAction('interact');
-        if (code === 'KeyQ') this.emitAction('dodge');
+        if (code === 'KeyQ') this.emitAction('parry');
       }
     }
     this.down.add(code);
@@ -78,7 +78,7 @@ export class InputManager {
     if (e.button === 0) {
       this.emitAction('use');
     } else if (e.button === 2) {
-      this.emitAction('dodge');
+      this.emitAction('parry');
     }
   };
 
@@ -108,7 +108,7 @@ export class InputManager {
     this.pressedListeners.set(code, list);
   }
 
-  onAction(name: 'use' | 'interact' | 'dodge' | 'place' | 'cancel_place', cb: () => void): void {
+  onAction(name: 'use' | 'interact' | 'dodge' | 'parry' | 'place' | 'cancel_place', cb: () => void): void {
     const list = this.actionListeners.get(name) ?? [];
     list.push(cb);
     this.actionListeners.set(name, list);

@@ -1237,6 +1237,44 @@ body {
   font-size: 9.5px !important;
 }
 
+.hud-xp-panel {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 9px;
+  background: rgba(24, 26, 30, 0.88);
+}
+
+.hud-lv-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--amber);
+  letter-spacing: 0.03em;
+  min-width: 32px;
+}
+
+.hud-xp-track {
+  width: 108px;
+  height: 7px;
+  background: #14161a;
+  border: 1px solid #1e2024;
+  overflow: hidden;
+}
+
+.hud-xp-fill {
+  height: 100%;
+  background: #eab444;
+  box-shadow: inset 0 1px 0 #f6d878;
+  transition: width 0.2s ease-out;
+}
+
+.hud-xp-text {
+  font-size: 10px;
+  color: var(--parchment-dim);
+  min-width: 64px;
+  text-align: right;
+}
+
 .placement-title {
   font-size: 12px;
   font-weight: 700;

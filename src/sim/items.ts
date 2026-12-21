@@ -31,10 +31,13 @@ export type ItemId =
   | 'iron_hammer'
   | 'iron_axe'
   | 'steel_pickaxe'
+  | 'iron_sword'
   | 'timber_log'
   | 'rough_stone'
   | 'iron_ore'
   | 'iron_ingot'
+  | 'wild_hide'
+  | 'raw_meat'
   | 'storage_chest'
   | 'pack_satchel'
   | 'tree_sapling'
@@ -47,7 +50,8 @@ export type ItemId =
   | 'wild_berries'
   | 'red_mushroom'
   | 'root_stew'
-  | 'berry_tart';
+  | 'berry_tart'
+  | 'roasted_meat';
 
 export const ITEM_DEFS: Record<ItemId, ItemDef> = {
   hand_axe: {
@@ -138,6 +142,16 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     description: 'Heavy double-pointed iron pick that shatters highland stone and iron ore deposits 2× faster.',
     minePower: 2,
   },
+  iron_sword: {
+    id: 'iron_sword',
+    name: 'Tempered Iron Sword',
+    category: 'weapon',
+    toolKind: 'sword',
+    maxStack: 1,
+    iconPath: '/assets/icons/icon_iron_sword.png',
+    description: 'Keen forged highland longsword with brass crossguard. Deals heavy melee damage and parries bandit steel cleanly.',
+    attackPower: 15,
+  },
   timber_log: {
     id: 'timber_log',
     name: 'Timber Log',
@@ -169,6 +183,22 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     maxStack: 99,
     iconPath: '/assets/icons/icon_iron_ingot.png',
     description: 'Refined highland iron bar forged for upgraded tools, reinforced chests, and sturdy hardware.',
+  },
+  wild_hide: {
+    id: 'wild_hide',
+    name: 'Wild Hide',
+    category: 'resource',
+    maxStack: 50,
+    iconPath: '/assets/icons/icon_wild_hide.png',
+    description: 'Tough woodland pelt gathered from wild boars and highland wolves. Used for leatherwork and weapon grips.',
+  },
+  raw_meat: {
+    id: 'raw_meat',
+    name: 'Raw Wild Meat',
+    category: 'resource',
+    maxStack: 30,
+    iconPath: '/assets/icons/icon_raw_meat.png',
+    description: 'Fresh cut of wild game. Sear over a campfire to cook a hearty Roasted Frontier Steak.',
   },
   storage_chest: {
     id: 'storage_chest',
@@ -279,6 +309,15 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     iconPath: '/assets/icons/icon_berry_tart.png',
     description: 'Flaky golden wheat pastry filled with sweet wild berries. A frontier favorite.',
     healAmount: 30,
+  },
+  roasted_meat: {
+    id: 'roasted_meat',
+    name: 'Roasted Frontier Steak',
+    category: 'consumable',
+    maxStack: 20,
+    iconPath: '/assets/icons/icon_roasted_meat.png',
+    description: 'Sizzling oak-seared highland steak garnished with woodland herbs. Restores substantial health.',
+    healAmount: 45,
   },
 };
 

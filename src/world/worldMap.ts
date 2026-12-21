@@ -14,6 +14,7 @@ import {
   type BuildingInstance,
   type BuildingManager,
 } from '../sim/buildings';
+import type { EnemyManager } from '../sim/enemies';
 import { CROP_DEFS, getCropStage, type FarmManager, type FarmPlotState } from '../sim/farming';
 import type { ItemId } from '../sim/items';
 import type { DroppedPackRecord } from '../sim/playerStats';
@@ -343,6 +344,10 @@ export class WorldMap implements WalkableWorld {
       [cx + 6, cy - 6],
       [cx + 7, cy - 7],
       [cx + 8, cy - 8],
+      [cx + 9, cy - 9],
+      [cx + 9, cy - 10],
+      [cx + 10, cy - 9],
+      [cx + 8, cy - 10],
       [cx - 2, cy + 2],
       [cx - 3, cy + 3],
       [cx - 4, cy + 4],
@@ -399,6 +404,25 @@ export class WorldMap implements WalkableWorld {
       kind: 'campBench',
       tx: 25.8,
       ty: 29.8,
+      anchorX: 0.5,
+      anchorY: 0.92,
+    });
+
+    // NE Woodland Trail Bandit Scout Camp (atmospheric frontier outpost guarded by 2 Bandit Scouts!)
+    this.props.push({
+      id: 'bandit-camp-fire',
+      kind: 'campfire',
+      tx: 37.0,
+      ty: 18.6,
+      anchorX: 0.5,
+      anchorY: 0.92,
+      depthBias: 20,
+    });
+    this.props.push({
+      id: 'bandit-camp-supplies',
+      kind: 'campSupplies',
+      tx: 36.2,
+      ty: 17.6,
       anchorX: 0.5,
       anchorY: 0.92,
     });
@@ -475,10 +499,16 @@ export class WorldMap implements WalkableWorld {
         const pondClear = Math.hypot((tx - 35.0) / 5.4, (ty - 33.2) / 5.2);
         if (pondClear < 1.0) continue;
 
-        // Keep the two winding woodland trails (NE and SW) open so the forest invites exploration!
-        const onNeTrail = tx > cx + 1 && ty < cy - 1 && Math.abs((tx - cx) + (ty - cy)) < 2.2 && clearDist < 1.55;
-        const onSwTrail = tx < cx - 1 && ty > cy + 1 && Math.abs((tx - cx) + (ty - cy)) < 2.2 && clearDist < 1.55;
-        if (onNeTrail || onSwTrail) continue;
+        // Keep the two winding woodland trails (NE and SW) + NE Bandit Scout Camp clearing & enemy patrol pockets open!
+        const onNeTrail = tx > cx + 1 && ty < cy - 1 && Math.abs((tx - cx) + (ty - cy)) < 2.4 && clearDist < 1.7;
+        const onSwTrail = tx < cx - 1 && ty > cy + 1 && Math.abs((tx - cx) + (ty - cy)) < 2.2 && clearDist < 1.65;
+        const inBanditCamp = Math.hypot(tx - 37.0, ty - 18.8) < 3.6;
+        const inWildPocket =
+          Math.hypot(tx - 19.2, ty - 35.6) < 2.2 ||
+          Math.hypot(tx - 19.4, ty - 20.6) < 2.2 ||
+          Math.hypot(tx - 39.0, ty - 35.8) < 2.2 ||
+          Math.hypot(tx - 28.0, ty - 38.6) < 2.2;
+        if (onNeTrail || onSwTrail || inBanditCamp || inWildPocket) continue;
 
         // Keep trees clear of manually placed minable boulders & iron ore deposits
         if (rockSites.some((r) => Math.hypot(tx - r.tx, ty - r.ty) < 2.2)) continue;
@@ -3090,12 +3120,13 @@ export class WorldMap implements WalkableWorld {
       .stroke({ color: 0x62f28a, width: 1, alpha: 1 });
   }
 
-  /** Serializes compact world deltas (removed props, mutated stumps/bushes/damage, planted saplings, farmland, chests, dropped packs & blended ground) */
+  /** Serializes compact world deltas (removed props, mutated stumps/bushes/damage, planted saplings, farmland, chests, dropped packs, enemies & blended ground) */
   serializeWorldState(
     buildings: BuildingManager,
     farm?: FarmManager,
     storage?: StorageManager,
     droppedPacks?: readonly DroppedPackRecord[],
+    enemies?: EnemyManager,
   ): WorldSaveState {
     const buildingIds = new Set(buildings.getAll().map((b) => b.id));
     const chestIds = new Set(storage ? storage.getOverworldChests().map((c) => c.id) : []);
@@ -3149,6 +3180,7 @@ export class WorldMap implements WalkableWorld {
         ty: dp.ty,
         items: dp.items.map((s) => ({ itemId: s.itemId, count: s.count })),
       })),
+      enemies: enemies?.serialize(),
     };
   }
 

@@ -43,6 +43,8 @@ export class PickupSystem {
     this.textures.turnip_seed = buildSpriteTextureFromImage(atlas.pickupTurnipSeed, { shadow });
     this.textures.wheat_seed = buildSpriteTextureFromImage(atlas.pickupWheatSeed, { shadow });
     this.textures.carrot_seed = buildSpriteTextureFromImage(atlas.pickupCarrotSeed, { shadow });
+    this.textures.wild_hide = buildSpriteTextureFromImage(atlas.pickupWildHide, { shadow });
+    this.textures.raw_meat = buildSpriteTextureFromImage(atlas.pickupRawMeat, { shadow });
   }
 
   spawnDrop(itemId: ItemId, count: number, originTx: number, originTy: number): void {

@@ -36,6 +36,13 @@ export const SPRITE_PATHS = {
   // Playable Hero Turnarounds (Palette-Locked)
   heroSE: '/assets/sprites/hero_se.png',
   heroNE: '/assets/sprites/hero_ne.png',
+  // Wild Animals & Bandit Scout Enemy Turnarounds (Palette-Locked Clear-Sky Highland 40)
+  enemyBoarSE: '/assets/sprites/enemy_boar_se.png',
+  enemyBoarNE: '/assets/sprites/enemy_boar_ne.png',
+  enemyWolfSE: '/assets/sprites/enemy_wolf_se.png',
+  enemyWolfNE: '/assets/sprites/enemy_wolf_ne.png',
+  enemyBanditSE: '/assets/sprites/enemy_bandit_se.png',
+  enemyBanditNE: '/assets/sprites/enemy_bandit_ne.png',
   // 1x Palette-Locked Collectible World Pickups
   pickupWood: '/assets/sprites/pickup_wood.png',
   pickupSapling: '/assets/sprites/pickup_sapling.png',
@@ -49,6 +56,8 @@ export const SPRITE_PATHS = {
   pickupTurnipSeed: '/assets/icons/icon_turnip_seed.png',
   pickupWheatSeed: '/assets/icons/icon_wheat_seed.png',
   pickupCarrotSeed: '/assets/icons/icon_carrot_seed.png',
+  pickupWildHide: '/assets/icons/icon_wild_hide.png',
+  pickupRawMeat: '/assets/icons/icon_raw_meat.png',
   droppedPack: '/assets/icons/icon_pack_satchel.png',
   // Palette-Locked Farming Tilled Soil & 4-Stage Crops
   soilDry: '/assets/sprites/soil_dry.png',
