@@ -3,7 +3,7 @@ import type { RawImageAtlas } from '../art/spriteLoader';
 import { screenToTile } from '../engine/iso';
 import type { Season } from '../engine/palette';
 import { hash2D } from '../engine/pixelCanvas';
-import type { MapTile } from './worldMap';
+import type { GroundKind, MapTile } from './worldMap';
 
 interface PixelSource {
   w: number;
@@ -97,6 +97,67 @@ function applyForestGroundSeason(
   ];
 }
 
+function sampleBilinearMask(
+  tiles: MapTile[][],
+  mapW: number,
+  mapH: number,
+  tx: number,
+  ty: number,
+  predicate: (t: MapTile) => boolean,
+  outsideVal: number,
+): number {
+  const fx = tx - 0.5;
+  const fy = ty - 0.5;
+  const x0 = Math.floor(fx);
+  const y0 = Math.floor(fy);
+  const ux = fx - x0;
+  const uy = fy - y0;
+
+  const val = (ix: number, iy: number): number => {
+    if (ix < 0 || iy < 0 || ix >= mapW || iy >= mapH) return outsideVal;
+    return predicate(tiles[iy][ix]) ? 1 : 0;
+  };
+
+  const a = val(x0, y0);
+  const b = val(x0 + 1, y0);
+  const c = val(x0, y0 + 1);
+  const d = val(x0 + 1, y0 + 1);
+  return a * (1 - ux) * (1 - uy) + b * ux * (1 - uy) + c * (1 - ux) * uy + d * ux * uy;
+}
+
+/**
+ * Shared exact terrain classifier used by both `bakeForestTerrain` and foreground grass grounding,
+ * guaranteeing grass blades never accidentally spawn on curved sandy dirt clearings or stone paths!
+ */
+export function classifyForestGroundAt(
+  tiles: MapTile[][],
+  mapW: number,
+  mapH: number,
+  wx: number,
+  wy: number,
+): { kind: GroundKind; trailScore: number } {
+  const tile = screenToTile(wx, wy, 0);
+  const tx = tile.x;
+  const ty = tile.y;
+
+  const nBroad = fbm2D(tx, ty, 17) - 0.5;
+  const nEdge = valueNoise2D(tx * 6.0, ty * 6.0, 91) - 0.5;
+
+  const trailW = sampleBilinearMask(tiles, mapW, mapH, tx, ty, (t) => t.kind === 'dirt' || t.kind === 'stones', 0);
+  const stoneW = sampleBilinearMask(tiles, mapW, mapH, tx, ty, (t) => t.kind === 'stones', 0);
+  const mossW = sampleBilinearMask(tiles, mapW, mapH, tx, ty, (t) => t.kind === 'moss', 1);
+
+  const trailScore = trailW + nBroad * 0.34 + nEdge * 0.14;
+  if (trailScore > 0.44) {
+    const stoneScore = stoneW + nBroad * 0.36 + nEdge * 0.12;
+    return { kind: stoneScore > 0.5 ? 'stones' : 'dirt', trailScore };
+  }
+  if (mossW + nBroad * 0.36 + nEdge * 0.12 > 0.5) {
+    return { kind: 'moss', trailScore };
+  }
+  return { kind: 'grass', trailScore };
+}
+
 /**
  * Bakes a continuous, full-bleed forest clearing ground texture using our palette-locked
  * Clear-Sky Highland 40 seamless PNG swatches (`forest_grass`, `forest_moss`, `forest_dirt`, `forest_stones`).
@@ -137,67 +198,28 @@ export function bakeForestTerrain(
   const imgData = ctx.createImageData(cw, ch);
   const out = imgData.data;
 
-  const sampleBilinearMask = (
-    tx: number,
-    ty: number,
-    predicate: (t: MapTile) => boolean,
-    outsideVal: number,
-  ): number => {
-    const fx = tx - 0.5;
-    const fy = ty - 0.5;
-    const x0 = Math.floor(fx);
-    const y0 = Math.floor(fy);
-    const ux = fx - x0;
-    const uy = fy - y0;
-
-    const val = (ix: number, iy: number): number => {
-      if (ix < 0 || iy < 0 || ix >= mapW || iy >= mapH) return outsideVal;
-      return predicate(tiles[iy][ix]) ? 1 : 0;
-    };
-
-    const a = val(x0, y0);
-    const b = val(x0 + 1, y0);
-    const c = val(x0, y0 + 1);
-    const d = val(x0 + 1, y0 + 1);
-    return a * (1 - ux) * (1 - uy) + b * ux * (1 - uy) + c * (1 - ux) * uy + d * ux * uy;
-  };
-
   for (let py = 0; py < ch; py++) {
     const wy = py + minWorldY;
     for (let px = 0; px < cw; px++) {
       const wx = px + minWorldX;
-      const tile = screenToTile(wx, wy, 0);
-      const tx = tile.x;
-      const ty = tile.y;
-
-      const nBroad = fbm2D(tx, ty, 17) - 0.5;
-      const nEdge = valueNoise2D(tx * 6.0, ty * 6.0, 91) - 0.5;
-
-      const trailW = sampleBilinearMask(tx, ty, (t) => t.kind === 'dirt' || t.kind === 'stones', 0);
-      const stoneW = sampleBilinearMask(tx, ty, (t) => t.kind === 'stones', 0);
-      const mossW = sampleBilinearMask(tx, ty, (t) => t.kind === 'moss', 1);
+      const { kind, trailScore } = classifyForestGroundAt(tiles, mapW, mapH, wx, wy);
 
       let r: number;
       let g: number;
       let b: number;
 
-      const trailScore = trailW + nBroad * 0.34 + nEdge * 0.14;
-      if (trailScore > 0.44) {
-        const stoneScore = stoneW + nBroad * 0.36 + nEdge * 0.12;
-        if (stoneScore > 0.5) {
-          [r, g, b] = sampleWrapped(stonesSrc, wx, wy);
-        } else {
-          [r, g, b] = sampleWrapped(dirtSrc, wx, wy);
-        }
+      if (kind === 'stones' || kind === 'dirt') {
+        [r, g, b] = kind === 'stones' ? sampleWrapped(stonesSrc, wx, wy) : sampleWrapped(dirtSrc, wx, wy);
         if (season === 'winter') {
+          const tile = screenToTile(wx, wy, 0);
           const lum = 0.299 * r + 0.587 * g + 0.114 * b;
           const edgeSnow = Math.max(0, Math.min(1, (0.7 - trailScore) * 2.1));
-          const frost = Math.min(0.84, 0.34 + edgeSnow * 0.48 + valueNoise2D(tx * 4.5, ty * 4.5, 313) * 0.24);
+          const frost = Math.min(0.84, 0.34 + edgeSnow * 0.48 + valueNoise2D(tile.x * 4.5, tile.y * 4.5, 313) * 0.24);
           r = Math.round(lum * 0.92 * (1 - frost) + 214 * frost);
           g = Math.round(lum * 0.97 * (1 - frost) + 226 * frost);
           b = Math.round(lum * 1.04 * (1 - frost) + 236 * frost);
         }
-      } else if (mossW + nBroad * 0.36 + nEdge * 0.12 > 0.5) {
+      } else if (kind === 'moss') {
         const [mr, mg, mb] = sampleWrapped(mossSrc, wx, wy);
         [r, g, b] = applyForestGroundSeason(mr, mg, mb, season, true);
       } else {

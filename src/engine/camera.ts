@@ -132,6 +132,17 @@ export class PixelCamera {
     this.applyWorldTransform();
   }
 
+  /** Converts browser client mouse coordinates into exact logical isometric world pixel coordinates */
+  clientToWorld(clientX: number, clientY: number): { x: number; y: number } {
+    const rect = this.canvas.getBoundingClientRect();
+    const logicalX = ((clientX - rect.left) / Math.max(1, rect.width)) * this.viewportWidth;
+    const logicalY = ((clientY - rect.top) / Math.max(1, rect.height)) * this.viewportHeight;
+    return {
+      x: logicalX - this.viewportWidth / 2 + this.x,
+      y: logicalY - this.viewportHeight / 2 + this.y,
+    };
+  }
+
   private applyWorldTransform(): void {
     const wx = Math.round((this.viewportWidth / 2 - this.x) * this.scale);
     const wy = Math.round((this.viewportHeight / 2 - this.y) * this.scale);

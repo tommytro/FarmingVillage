@@ -28,11 +28,12 @@ export class PlayerInventory {
   private readonly listeners = new Set<InventoryListener>();
 
   constructor() {
-    // Starter loadout: Axe (1), Pickaxe (2), Short Sword (3), Wild Berries (4)
+    // Starter loadout: Axe (1), Pickaxe (2), Short Sword (3), Builder's Hammer (4), Wild Berries (5)
     this.slots[0] = { itemId: 'hand_axe', count: 1 };
     this.slots[1] = { itemId: 'stone_pickaxe', count: 1 };
     this.slots[2] = { itemId: 'rustic_sword', count: 1 };
-    this.slots[3] = { itemId: 'wild_berries', count: 4 };
+    this.slots[3] = { itemId: 'wooden_hammer', count: 1 };
+    this.slots[4] = { itemId: 'wild_berries', count: 4 };
   }
 
   get unlockedSlotCount(): number {
@@ -69,7 +70,7 @@ export class PlayerInventory {
     return { stack, def: getItemDef(stack.itemId) };
   }
 
-  hasSelectedTool(toolKind: 'axe' | 'pickaxe' | 'sword'): boolean {
+  hasSelectedTool(toolKind: 'axe' | 'pickaxe' | 'hammer' | 'sword'): boolean {
     const sel = this.getSelectedEntry();
     return sel?.def.toolKind === toolKind;
   }
@@ -192,5 +193,35 @@ export class PlayerInventory {
       if (s && s.itemId === itemId) total += s.count;
     }
     return total;
+  }
+
+  /** Removes up to `count` of `itemId` across unlocked slots (backpack first, then quickbar). Returns actual removed count. */
+  removeItem(itemId: ItemId, count: number): number {
+    if (count <= 0) return 0;
+    let remaining = count;
+    // Drain from backpack first so quickbar stays tidy, then quickbar
+    for (let i = this.unlockedSlotCount - 1; i >= 0 && remaining > 0; i--) {
+      const s = this.slots[i];
+      if (!s || s.itemId !== itemId) continue;
+      const take = Math.min(remaining, s.count);
+      s.count -= take;
+      remaining -= take;
+      if (s.count <= 0) this.slots[i] = null;
+    }
+    const removed = count - remaining;
+    if (removed > 0) this.emit();
+    return removed;
+  }
+
+  /** Removes up to `count` items from a specific unlocked slot index. Returns actual removed count. */
+  removeFromSlot(slotIdx: number, count: number): number {
+    if (!this.isSlotUnlocked(slotIdx) || count <= 0) return 0;
+    const s = this.slots[slotIdx];
+    if (!s) return 0;
+    const take = Math.min(count, s.count);
+    s.count -= take;
+    if (s.count <= 0) this.slots[slotIdx] = null;
+    this.emit();
+    return take;
   }
 }

@@ -140,6 +140,7 @@ export class PrototypeHud {
       <span><span class="keycap">E</span> Interact</span>
       <span><span class="keycap">1-9</span> Quickbar</span>
       <span><span class="keycap">I</span>/<span class="keycap">Tab</span> Pack</span>
+      <span><span class="keycap">B</span> Build</span>
       <span><span class="keycap">Q</span> Dodge</span>
     `;
 

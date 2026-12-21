@@ -32,13 +32,22 @@ interface LightingGrade {
   tint: number;
   alpha: number;
   emissive: number;
+  shadowSkewX: number;
+  shadowScaleY: number;
+  shadowAlpha: number;
+}
+
+export interface ShadowLightState {
+  skewX: number;
+  scaleY: number;
+  alpha: number;
 }
 
 const TIME_GRADES: Record<TimePreset, LightingGrade> = {
-  dawn: { tint: 0xd8a898, alpha: 0.24, emissive: 0.45 },
-  day: { tint: 0xffffff, alpha: 0.0, emissive: 0.0 },
-  dusk: { tint: 0x6b4a68, alpha: 0.48, emissive: 0.9 },
-  night: { tint: 0x16203e, alpha: 0.74, emissive: 1.0 },
+  dawn: { tint: 0xe6b492, alpha: 0.22, emissive: 0.45, shadowSkewX: 0.24, shadowScaleY: 1.08, shadowAlpha: 0.78 },
+  day: { tint: 0xffffff, alpha: 0.0, emissive: 0.0, shadowSkewX: 0.0, shadowScaleY: 1.0, shadowAlpha: 0.96 },
+  dusk: { tint: 0x764c68, alpha: 0.46, emissive: 0.9, shadowSkewX: 0.3, shadowScaleY: 1.12, shadowAlpha: 0.72 },
+  night: { tint: 0x162242, alpha: 0.72, emissive: 1.0, shadowSkewX: -0.2, shadowScaleY: 0.74, shadowAlpha: 0.44 },
 };
 
 const PRESET_HOURS: Record<TimePreset, number> = {
@@ -74,6 +83,7 @@ export class EnvironmentSystem {
   autoCycle = false;
   weather: WeatherKind = 'clear';
   emissiveStrength = 0;
+  readonly shadowState: ShadowLightState = { skewX: 0, scaleY: 1, alpha: 0.96 };
 
   readonly lightingOverlay = new Graphics();
   readonly weatherLayer = new Graphics();
@@ -157,6 +167,9 @@ export class EnvironmentSystem {
           tint: lerpColor(a.grade.tint, b.grade.tint, t),
           alpha: lerp(a.grade.alpha, b.grade.alpha, t),
           emissive: lerp(a.grade.emissive, b.grade.emissive, t),
+          shadowSkewX: lerp(a.grade.shadowSkewX, b.grade.shadowSkewX, t),
+          shadowScaleY: lerp(a.grade.shadowScaleY, b.grade.shadowScaleY, t),
+          shadowAlpha: lerp(a.grade.shadowAlpha, b.grade.shadowAlpha, t),
         };
       }
     }
@@ -186,18 +199,27 @@ export class EnvironmentSystem {
     let tint = grade.tint;
     let alpha = grade.alpha;
     let emissive = grade.emissive;
+    let shadowSkewX = grade.shadowSkewX;
+    let shadowScaleY = grade.shadowScaleY;
+    let shadowAlpha = grade.shadowAlpha;
 
     if (this.weather === 'overcast' || this.weather === 'rain') {
       const cloudWeight = this.weather === 'rain' ? 0.36 : 0.22;
       tint = lerpColor(tint, 0x62748c, cloudWeight);
       alpha = Math.min(0.78, alpha + (this.weather === 'rain' ? 0.26 : 0.14));
       emissive = Math.max(emissive, this.weather === 'rain' ? 0.38 : 0.16);
+      shadowAlpha *= this.weather === 'rain' ? 0.56 : 0.68;
+      shadowScaleY *= this.weather === 'rain' ? 0.84 : 0.9;
     } else if (this.weather === 'snow') {
       tint = lerpColor(tint, 0x8ea4bc, 0.16);
       alpha = Math.min(0.74, alpha + 0.08);
+      shadowAlpha *= 0.78;
     }
 
     this.emissiveStrength = emissive;
+    this.shadowState.skewX = shadowSkewX;
+    this.shadowState.scaleY = shadowScaleY;
+    this.shadowState.alpha = shadowAlpha;
 
     this.lightingOverlay.clear();
     if (alpha > 0.01) {

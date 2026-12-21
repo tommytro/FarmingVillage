@@ -4,7 +4,7 @@
  */
 
 export type ItemCategory = 'tool' | 'weapon' | 'resource' | 'consumable' | 'seed';
-export type ToolKind = 'axe' | 'pickaxe' | 'sword';
+export type ToolKind = 'axe' | 'pickaxe' | 'hammer' | 'sword';
 
 export interface ItemDef {
   readonly id: ItemId;
@@ -16,6 +16,7 @@ export interface ItemDef {
   readonly description: string;
   readonly chopPower?: number;
   readonly minePower?: number;
+  readonly buildPower?: number;
   readonly attackPower?: number;
   readonly healAmount?: number;
 }
@@ -24,6 +25,7 @@ export type ItemId =
   | 'hand_axe'
   | 'rustic_sword'
   | 'stone_pickaxe'
+  | 'wooden_hammer'
   | 'timber_log'
   | 'rough_stone'
   | 'iron_ore'
@@ -61,6 +63,16 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     iconPath: '/assets/icons/icon_pickaxe.png',
     description: 'Heavy forged pick for breaking highland boulders and mining surface iron ore deposits.',
     minePower: 1,
+  },
+  wooden_hammer: {
+    id: 'wooden_hammer',
+    name: "Builder's Hammer",
+    category: 'tool',
+    toolKind: 'hammer',
+    maxStack: 1,
+    iconPath: '/assets/icons/icon_hammer.png',
+    description: 'Sturdy carpenter hammer for constructing and upgrading buildings. Upgraded hammers build faster.',
+    buildPower: 1,
   },
   timber_log: {
     id: 'timber_log',

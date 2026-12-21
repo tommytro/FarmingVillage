@@ -1,4 +1,5 @@
 import { Container, Graphics, Sprite } from 'pixi.js';
+import { buildGroundShadowAsset } from '../art/grounding';
 import {
   buildPlayerTextures,
   PLAYER_ANCHOR_X,
@@ -11,6 +12,7 @@ import type { RawImageAtlas } from '../art/spriteLoader';
 import type { InputManager } from '../engine/input';
 import { isoDepth, tileToScreen } from '../engine/iso';
 import { PALETTE } from '../engine/palette';
+import type { ShadowLightState } from './environment';
 import type { WalkableWorld } from './interiorScene';
 
 interface PixelParticle {
@@ -54,6 +56,7 @@ export class Player {
   state: PlayerAnimState = 'idle';
 
   readonly sprite: Sprite;
+  readonly shadowSprite: Sprite;
   readonly vfxLayer = new Container();
 
   private readonly textures: PlayerTextureSet;
@@ -78,8 +81,29 @@ export class Player {
     this.textures = buildPlayerTextures(atlas);
     this.sprite = new Sprite(this.textures.idle.SE[0]);
     this.sprite.anchor.set(PLAYER_ANCHOR_X, PLAYER_ANCHOR_Y);
+
+    // Dynamic ground-projected hero cast shadow (lives on world.shadowLayer beneath all sprites!)
+    const sh = buildGroundShadowAsset(atlas.heroSE, 0.5, 58 / 64, {
+      mode: 'canopy',
+      sunDx: 0.42,
+      sunDy: 0.2,
+      maxCastHeight: 44,
+      trunkCx: 32,
+      trunkCy: 58,
+      trunkRx: 8,
+      trunkRy: 3.5,
+    });
+    this.shadowSprite = new Sprite(sh.castTexture);
+    this.shadowSprite.pivot.set(sh.pivotX, sh.pivotY);
+
     this.vfxLayer.addChild(this.particleGraphics);
     this.syncVisualPosition();
+  }
+
+  updateShadowLight(state: ShadowLightState): void {
+    this.shadowSprite.skew.x = state.skewX;
+    this.shadowSprite.scale.y = state.scaleY;
+    this.shadowSprite.alpha = state.alpha * 0.88;
   }
 
   get screenPos(): { x: number; y: number } {
@@ -197,6 +221,32 @@ export class Player {
         age: 0,
         life: (isLeaf ? 0.45 : 0.3) + Math.random() * 0.2,
         size: Math.random() > 0.45 ? 2 : 1,
+        color: col,
+      });
+    }
+  }
+
+  /** Burst crisp wood chips, sawdust & golden sparks when hammering a building under construction */
+  spawnBuildBurst(worldX: number, worldY: number, completed: boolean): void {
+    const count = completed ? 28 : 11;
+    for (let i = 0; i < count; i++) {
+      const isGold = completed ? i % 2 === 0 : i % 3 === 0;
+      const col = isGold
+        ? i % 4 === 0
+          ? PALETTE.ivory
+          : PALETTE.amberBase
+        : i % 2 === 0
+          ? PALETTE.woodLight
+          : PALETTE.dirtLight;
+      this.particles.push({
+        x: worldX + (Math.random() - 0.5) * (completed ? 54 : 20),
+        y: worldY + (Math.random() - 0.5) * (completed ? 28 : 12),
+        vx: (Math.random() - 0.5) * (completed ? 110 : 62),
+        vy: -(24 + Math.random() * (completed ? 68 : 34)),
+        gravity: isGold ? 68 : 128,
+        age: 0,
+        life: (completed ? 0.52 : 0.3) + Math.random() * 0.22,
+        size: completed && i % 3 === 0 ? 2 : Math.random() > 0.5 ? 2 : 1,
         color: col,
       });
     }
@@ -454,5 +504,7 @@ export class Player {
     this.sprite.x = pos.x;
     this.sprite.y = pos.y;
     this.sprite.zIndex = isoDepth(this.tx, this.ty, this.z, 20);
+    this.shadowSprite.x = pos.x;
+    this.shadowSprite.y = pos.y;
   }
 }

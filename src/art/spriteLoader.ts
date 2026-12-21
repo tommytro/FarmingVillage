@@ -10,6 +10,9 @@ import type { Season } from '../engine/palette';
 export const SPRITE_PATHS = {
   // Forest Starting Camp & Wilderness Sprites (Palette-Locked Clear-Sky Highland 40)
   campTent: '/assets/sprites/camp_tent.png',
+  largeTent: '/assets/sprites/large_tent.png',
+  constructionScaffolding: '/assets/sprites/construction_scaffolding.png',
+  smallHouse: '/assets/sprites/cottage_tier1.png',
   campfire: '/assets/sprites/campfire.png',
   campBench: '/assets/sprites/camp_bench.png',
   campSupplies: '/assets/sprites/camp_supplies.png',
@@ -42,6 +45,8 @@ export const SPRITE_PATHS = {
   forestStones: '/assets/terrain/forest_stones.png',
   // Palette-Locked Building Interiors (Separate Interior Scene Transitions)
   tentInterior: '/assets/interiors/tent_interior.png',
+  largeTentInterior: '/assets/interiors/large_tent_interior.png',
+  smallHouseInterior: '/assets/interiors/small_house_interior.png',
 } as const;
 
 export type SpriteKey = keyof typeof SPRITE_PATHS;
@@ -76,6 +81,12 @@ export interface SpriteProcessOptions {
   winterRoofSnow?: boolean;
   /** Freeze Highland teal pond water into crystalline winter ice */
   winterWaterIce?: boolean;
+  /**
+   * Bottom-edge ground contact ambient occlusion darkening so grounded sprites weld into the earth:
+   * - `true`: crisp 3px base seam for structures/furniture/trunks
+   * - `'strong'`: deeper 7px curved underside shading (directional upper-left sun bias) for rounded rocks, ore & bushes
+   */
+  groundContactAO?: boolean | 'strong';
   /** Optional grounded cast shadow ellipse underneath the sprite */
   shadow?: { rx: number; ry: number; offsetX?: number; offsetY?: number; alpha?: number };
 }
@@ -130,11 +141,30 @@ export function buildSpriteTextureFromImage(
   tctx.drawImage(img, 0, 0);
 
   const season = opts.seasonFoliage;
-  const needsPixelPass = (season && season !== 'summer') || opts.winterRoofSnow || opts.winterWaterIce;
+  const needsPixelPass =
+    (season && season !== 'summer') ||
+    opts.winterRoofSnow ||
+    opts.winterWaterIce ||
+    opts.groundContactAO;
 
   if (needsPixelPass) {
     const imgData = tctx.getImageData(0, 0, tmp.width, tmp.height);
     const d = imgData.data;
+
+    // Precompute per-column bottom-most opaque pixel for crisp bottom-contact ground AO
+    let colBottom: Int16Array | null = null;
+    let lowestOpaqueY = 0;
+    if (opts.groundContactAO) {
+      colBottom = new Int16Array(tmp.width).fill(-1);
+      for (let y = 0; y < tmp.height; y++) {
+        for (let x = 0; x < tmp.width; x++) {
+          if (d[(y * tmp.width + x) * 4 + 3] >= 128) {
+            colBottom[x] = y;
+            if (y > lowestOpaqueY) lowestOpaqueY = y;
+          }
+        }
+      }
+    }
 
     for (let y = 0; y < tmp.height; y++) {
       for (let x = 0; x < tmp.width; x++) {
@@ -239,6 +269,45 @@ export function buildSpriteTextureFromImage(
               r = Math.round(r * (1 - mix) + 226 * mix);
               g = Math.round(g * (1 - mix) + 236 * mix);
               b = Math.round(b * (1 - mix) + 244 * mix);
+            }
+          }
+        }
+
+        // Bottom-rim ground contact ambient occlusion (directional upper-left sunlight -> deeper underside rounding!)
+        if (colBottom) {
+          const by = colBottom[x];
+          const isStrong = opts.groundContactAO === 'strong';
+          const maxRimOffset = isStrong ? 20 : 14;
+          if (by >= 0 && lowestOpaqueY - by <= maxRimOffset) {
+            const distFromBottom = by - y;
+            const maxDepth = isStrong ? 7 : 3;
+            if (isStrong && distFromBottom === 0) {
+              // Softly harmonize the very bottom 1px outline into deep pine/earth shadow so rocks & bushes meld into the grass bed!
+              if (isGreenish || (r < 45 && g < 45 && b < 45)) {
+                r = 26;
+                g = 40;
+                b = 34;
+              }
+            } else if (distFromBottom >= 1 && distFromBottom <= maxDepth) {
+              const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+              if (lum > 38) {
+                let ao = 0;
+                if (isStrong) {
+                  // Smooth curved underside shading: stronger on the right/shaded side opposite upper-left sunlight!
+                  const t = 1 - (distFromBottom - 1) / maxDepth; // 1.0 at bottom -> ~0.14 at depth 7
+                  const sideBias = 0.72 + 0.42 * (x / Math.max(1, tmp.width - 1));
+                  ao = Math.min(0.42, t * t * 0.36 * sideBias);
+                } else {
+                  ao = distFromBottom === 1 ? 0.22 : distFromBottom === 2 ? 0.13 : 0.06;
+                }
+                // Preserve lush cool pine shadows on green foliage; deep Highland slate on stone/wood
+                const tr = isGreenish ? 22 : 26;
+                const tg = isGreenish ? 38 : 32;
+                const tb = isGreenish ? 34 : 38;
+                r = Math.round(r * (1 - ao) + tr * ao);
+                g = Math.round(g * (1 - ao) + tg * ao);
+                b = Math.round(b * (1 - ao) + tb * ao);
+              }
             }
           }
         }

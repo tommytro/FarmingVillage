@@ -8,12 +8,17 @@ export class InputManager {
   private readonly actionListeners = new Map<string, Array<() => void>>();
   private readonly wheelListeners: Array<(dir: number) => void> = [];
   uiBlocking = false;
+  placementMode = false;
+  mouseClientX = 0;
+  mouseClientY = 0;
+  hasMouse = false;
 
   constructor(canvas?: HTMLCanvasElement) {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
     window.addEventListener('wheel', this.onWheel, { passive: true });
+    window.addEventListener('mousemove', this.onMouseMove);
 
     if (canvas) {
       canvas.addEventListener('mousedown', this.onMouseDown);
@@ -52,8 +57,22 @@ export class InputManager {
     this.down.delete(e.code);
   };
 
+  private onMouseMove = (e: MouseEvent): void => {
+    this.mouseClientX = e.clientX;
+    this.mouseClientY = e.clientY;
+    this.hasMouse = true;
+  };
+
   private onMouseDown = (e: MouseEvent): void => {
     if (this.uiBlocking) return;
+    this.mouseClientX = e.clientX;
+    this.mouseClientY = e.clientY;
+    this.hasMouse = true;
+    if (this.placementMode) {
+      if (e.button === 0) this.emitAction('place');
+      else if (e.button === 2) this.emitAction('cancel_place');
+      return;
+    }
     if (e.button === 0) {
       this.emitAction('use');
     } else if (e.button === 2) {
@@ -87,7 +106,7 @@ export class InputManager {
     this.pressedListeners.set(code, list);
   }
 
-  onAction(name: 'use' | 'interact' | 'dodge', cb: () => void): void {
+  onAction(name: 'use' | 'interact' | 'dodge' | 'place' | 'cancel_place', cb: () => void): void {
     const list = this.actionListeners.get(name) ?? [];
     list.push(cb);
     this.actionListeners.set(name, list);
@@ -127,5 +146,6 @@ export class InputManager {
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
     window.removeEventListener('wheel', this.onWheel);
+    window.removeEventListener('mousemove', this.onMouseMove);
   }
 }

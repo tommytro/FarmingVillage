@@ -1,14 +1,23 @@
 import { Container, Graphics, Sprite } from 'pixi.js';
 import { buildEnvTextures, type EnvTextureSet } from '../art/envSprites';
+import { buildPropGrassFringeTexture } from '../art/grounding';
 import type { RawImageAtlas } from '../art/spriteLoader';
 import type { FacingDir } from '../art/playerSprites';
 import type { CameraBounds } from '../engine/camera';
 import { isoDepth, screenToTile, tileToScreen } from '../engine/iso';
 import { PALETTE, type Season } from '../engine/palette';
 import { hash2D } from '../engine/pixelCanvas';
+import {
+  BUILDING_DEFS,
+  type BuildingDefId,
+  type BuildingFacing,
+  type BuildingInstance,
+  type BuildingManager,
+} from '../sim/buildings';
 import type { ItemId } from '../sim/items';
+import type { ShadowLightState } from './environment';
 import type { WalkableWorld } from './interiorScene';
-import { bakeForestTerrain } from './terrainBaker';
+import { bakeForestTerrain, classifyForestGroundAt } from './terrainBaker';
 
 export interface BuildingDoorway {
   buildingId: string;
@@ -44,6 +53,9 @@ export interface RawColliderSpec {
 /** Pixel-measured ground footprint colliders inside unpadded public/assets/sprites/*.png */
 const SPRITE_COLLIDERS: Partial<Record<PropDef['kind'], RawColliderSpec>> = {
   campTent: { cx: 59, cy: 66, rx: 38, ry: 18 },
+  largeTent: { cx: 76, cy: 84, rx: 52, ry: 25 },
+  constructionScaffolding: { cx: 64, cy: 96, rx: 46, ry: 22 },
+  smallHouse: { cx: 108, cy: 132, rx: 82, ry: 38 },
   campfire: { cx: 21, cy: 45, rx: 17, ry: 8 },
   campBench: { cx: 34, cy: 31, rx: 28, ry: 13 },
   campSupplies: { cx: 28, cy: 32, rx: 21, ry: 11 },
@@ -61,6 +73,9 @@ export interface PropDef {
   id: string;
   kind:
     | 'campTent'
+    | 'largeTent'
+    | 'constructionScaffolding'
+    | 'smallHouse'
     | 'campfire'
     | 'campBench'
     | 'campSupplies'
@@ -79,14 +94,40 @@ export interface PropDef {
   ty: number;
   anchorX: number;
   anchorY: number;
+  flipX?: boolean;
   depthBias?: number;
   occluder?: boolean;
   occludeBox?: { dx: number; dy: number; w: number; h: number };
 }
 
+export interface PlacementValidation {
+  valid: boolean;
+  reason: string;
+  gridTx: number;
+  gridTy: number;
+  centerTx: number;
+  centerTy: number;
+}
+
+interface PlacedPlanVisual {
+  id: string;
+  defId: BuildingDefId;
+  gridTx: number;
+  gridTy: number;
+  w: number;
+  h: number;
+  facing: BuildingFacing;
+}
+
 export interface SpawnedProp {
   def: PropDef;
   sprite: Sprite;
+  /** Rigid 1:1 ground-contour Contact AO (NEVER detaches or skews away from angled walls!) */
+  contactShadowSprite?: Sprite;
+  /** Directional upper-left sun Cast Shadow (softens dynamically with Time of Day & Weather) */
+  castShadowSprite?: Sprite;
+  grassFringeSprite?: Sprite;
+  fringeBaseX?: number;
   glowSprite?: Sprite;
   baseX: number;
   baseY: number;
@@ -99,6 +140,14 @@ export interface SpawnedProp {
   maxHp: number;
   shakeTimer: number;
   removed: boolean;
+}
+
+interface MeadowGrassTuft {
+  sprite: Sprite;
+  baseX: number;
+  baseY: number;
+  phase: number;
+  bend: number;
 }
 
 export interface ChopResult {
@@ -134,7 +183,9 @@ export class WorldMap implements WalkableWorld {
 
   readonly groundLayer = new Container();
   readonly decalLayer = new Container();
+  readonly shadowLayer = new Container();
   readonly objectLayer = new Container();
+  readonly placementOverlayLayer = new Container();
   readonly glowLayer = new Container();
 
   readonly campfireWorldPos = { x: 0, y: 0 };
@@ -145,8 +196,16 @@ export class WorldMap implements WalkableWorld {
   private envTextures!: EnvTextureSet;
   private spawnedProps: SpawnedProp[] = [];
   private readonly removedPropIds = new Set<string>();
+  private readonly buildingProgress = new Map<string, { workDone: number; workRequired: number; isBuilding: boolean }>();
+  private readonly placedPlans = new Map<string, PlacedPlanVisual>();
+  private readonly blendedBuildings = new Set<string>();
+  private meadowTufts: MeadowGrassTuft[] = [];
+  private canopyDapples: Array<{ sprite: Sprite; baseX: number; baseY: number; phase: number }> = [];
   private groundGlows: Sprite[] = [];
   private pondRippleLayer = new Graphics();
+  private stakedPlanLayer = new Graphics();
+  private placementGridGfx = new Graphics();
+  private placementGhostSprite = new Sprite();
   private damageBarLayer = new Graphics();
   private debugHitboxLayer = new Graphics();
   private currentSeason: Season = 'summer';
@@ -162,6 +221,9 @@ export class WorldMap implements WalkableWorld {
     this.atlas = atlas;
     this.objectLayer.sortableChildren = true;
     this.glowLayer.sortableChildren = true;
+    this.placementGhostSprite.visible = false;
+    this.placementOverlayLayer.addChild(this.placementGridGfx);
+    this.placementOverlayLayer.addChild(this.placementGhostSprite);
 
     this.generateForestClearingLayout();
     this.rebuildTextures(season);
@@ -239,17 +301,17 @@ export class WorldMap implements WalkableWorld {
 
     // 3. Pond collision is handled via exact 360-deg screen-space elliptical shoreline in resolveMovement/canStandAt
 
-    // 4. Spacious Starting Camp Centerpiece Props (hitboxes auto-resolved from exact raw PNG sockets!)
+    // 4. Spacious Starting Camp Centerpiece Props (unpadded anchors match grounded silhouette shadows & hitboxes!)
     this.props.push({
       id: 'camp-tent',
       kind: 'campTent',
       tx: 25.4,
       ty: 25.4,
       anchorX: 0.48,
-      anchorY: 0.82,
+      anchorY: 0.92,
       depthBias: 110,
       occluder: true,
-      occludeBox: { dx: -56, dy: -78, w: 112, h: 66 },
+      occludeBox: { dx: -56, dy: -82, w: 112, h: 66 },
     });
 
     this.props.push({
@@ -258,7 +320,7 @@ export class WorldMap implements WalkableWorld {
       tx: 28.6,
       ty: 27.4,
       anchorX: 0.5,
-      anchorY: 0.84,
+      anchorY: 0.92,
       depthBias: 24,
     });
 
@@ -268,7 +330,7 @@ export class WorldMap implements WalkableWorld {
       tx: 23.0,
       ty: 26.8,
       anchorX: 0.5,
-      anchorY: 0.82,
+      anchorY: 0.92,
     });
 
     this.props.push({
@@ -277,7 +339,7 @@ export class WorldMap implements WalkableWorld {
       tx: 25.8,
       ty: 29.8,
       anchorX: 0.5,
-      anchorY: 0.82,
+      anchorY: 0.92,
     });
 
     // 5. Light, Intentional Clearing Accents + Minable Highland Rock Boulders & Surface Iron Ore Deposits
@@ -316,7 +378,7 @@ export class WorldMap implements WalkableWorld {
         tx,
         ty,
         anchorX: 0.5,
-        anchorY: 0.84,
+        anchorY: 0.92,
         depthBias: kind === 'fernFlowers' || kind === 'mushrooms' ? -14 : 8,
       });
     });
@@ -382,7 +444,7 @@ export class WorldMap implements WalkableWorld {
           tx,
           ty,
           anchorX: 0.48,
-          anchorY: 0.9,
+          anchorY: 0.95,
           occluder: true,
           occludeBox,
         });
@@ -395,12 +457,66 @@ export class WorldMap implements WalkableWorld {
             tx: tx + (tx < cx ? 0.8 : -0.8),
             ty: ty + (ty < cy ? 0.7 : -0.7),
             anchorX: 0.5,
-            anchorY: 0.86,
+            anchorY: 0.92,
             depthBias: -8,
           });
         }
       }
     }
+  }
+
+  private getRawImageForKind(kind: PropDef['kind']): HTMLImageElement {
+    return kind === 'cypressTree' ? this.atlas.treeCypress : this.atlas[kind];
+  }
+
+  private sampleGroundKind(wx: number, wy: number): GroundKind {
+    return classifyForestGroundAt(this.tiles, this.width, this.height, wx, wy).kind;
+  }
+
+  private attachPropGrassFringe(sp: SpawnedProp, seed: number): void {
+    if (sp.grassFringeSprite) {
+      this.objectLayer.removeChild(sp.grassFringeSprite);
+      sp.grassFringeSprite.destroy();
+      sp.grassFringeSprite = undefined;
+    }
+    const k = sp.def.kind;
+    if (k === 'campfire' || k === 'fernFlowers' || k === 'mushrooms') return;
+    const rawImg = this.getRawImageForKind(k);
+    const isTree = k === 'forestOak' || k === 'forestWoodland' || k === 'forestPine' || k === 'cypressTree';
+    const trunkSpec = isTree ? SPRITE_COLLIDERS[k] : undefined;
+    const density =
+      k === 'boulderCluster' || k === 'ironOreNode' || k === 'berryBush'
+        ? 1.45
+        : k === 'campTent' || k === 'largeTent'
+          ? 1.05
+          : k === 'campBench' || k === 'campSupplies' || k === 'constructionScaffolding'
+            ? 0.9
+            : 1.18;
+    const fringeTex = buildPropGrassFringeTexture(
+      rawImg,
+      sp.def.anchorX,
+      sp.def.anchorY,
+      sp.baseX,
+      sp.baseY,
+      this.currentSeason,
+      seed,
+      (wx, wy) => this.sampleGroundKind(wx, wy),
+      {
+        density,
+        trunkCenterX: trunkSpec?.cx,
+        trunkHalfWidth: trunkSpec ? trunkSpec.rx + 4 : undefined,
+      },
+    );
+    if (!fringeTex) return;
+    const fx = Math.round(sp.baseX - sp.sprite.texture.width * sp.def.anchorX);
+    const fy = Math.round(sp.baseY - sp.sprite.texture.height * sp.def.anchorY);
+    const fringe = new Sprite(fringeTex);
+    fringe.x = fx;
+    fringe.y = fy;
+    fringe.zIndex = sp.sprite.zIndex + 2;
+    this.objectLayer.addChild(fringe);
+    sp.grassFringeSprite = fringe;
+    sp.fringeBaseX = fx;
   }
 
   private syncPropCollider(sp: SpawnedProp): void {
@@ -410,9 +526,12 @@ export class WorldMap implements WalkableWorld {
       sp.colRy = 0;
       return;
     }
-    const topLeftX = sp.baseX - sp.sprite.texture.width * sp.def.anchorX;
-    const topLeftY = sp.baseY - sp.sprite.texture.height * sp.def.anchorY;
-    sp.colX = topLeftX + spec.cx;
+    const w = sp.sprite.texture.width;
+    const h = sp.sprite.texture.height;
+    const effCx = sp.def.flipX ? w - spec.cx : spec.cx;
+    const topLeftX = sp.baseX - w * sp.def.anchorX;
+    const topLeftY = sp.baseY - h * sp.def.anchorY;
+    sp.colX = topLeftX + effCx;
     sp.colY = topLeftY + spec.cy;
     sp.colRx = spec.rx;
     sp.colRy = spec.ry;
@@ -440,12 +559,26 @@ export class WorldMap implements WalkableWorld {
     this.decalLayer.removeChildren();
     for (const sp of this.spawnedProps) {
       this.objectLayer.removeChild(sp.sprite);
+      if (sp.contactShadowSprite) this.shadowLayer.removeChild(sp.contactShadowSprite);
+      if (sp.castShadowSprite) this.shadowLayer.removeChild(sp.castShadowSprite);
+      if (sp.grassFringeSprite) {
+        this.objectLayer.removeChild(sp.grassFringeSprite);
+        sp.grassFringeSprite.destroy();
+      }
       if (sp.glowSprite) this.glowLayer.removeChild(sp.glowSprite);
+    }
+    for (const t of this.meadowTufts) {
+      this.objectLayer.removeChild(t.sprite);
+    }
+    for (const d of this.canopyDapples) {
+      this.shadowLayer.removeChild(d.sprite);
     }
     for (const g of this.groundGlows) {
       this.glowLayer.removeChild(g);
     }
     this.spawnedProps = [];
+    this.meadowTufts = [];
+    this.canopyDapples = [];
     this.groundGlows = [];
     this.doorways.length = 0;
 
@@ -475,15 +608,19 @@ export class WorldMap implements WalkableWorld {
     pondSprite.y = Math.round(pondPos.y);
     this.groundLayer.addChild(pondSprite);
 
-    // Animated water glints overlay inside the forest pond, tree damage cracks & optional F3 hitbox debug layer
+    // Animated water glints overlay inside the forest pond, staked building plans, tree damage cracks & optional F3 hitbox debug layer
     this.decalLayer.addChild(this.pondRippleLayer);
+    this.decalLayer.addChild(this.stakedPlanLayer);
     this.damageBarLayer.zIndex = 999999;
     this.objectLayer.addChild(this.damageBarLayer);
     this.debugHitboxLayer.zIndex = 1000000;
     this.objectLayer.addChild(this.debugHitboxLayer);
+    this.redrawStakedPlans();
 
-    // 3. Spawn all palette-locked forest camp & woodland sprites + campfire/tent glows
+    // 3. Spawn all palette-locked forest camp & woodland sprites, dynamic ground-projected shadows & foreground grass fringes
+    let propSeed = 11;
     for (const def of this.props) {
+      propSeed += 37;
       const saved = prevState.get(def.id);
       if (this.removedPropIds.has(def.id) || saved?.removed) continue;
       if (saved) def.kind = saved.kind;
@@ -491,6 +628,7 @@ export class WorldMap implements WalkableWorld {
       const tex = this.envTextures[def.kind];
       const spr = new Sprite(tex);
       spr.anchor.set(def.anchorX, def.anchorY);
+      if (def.flipX) spr.scale.x = -1;
       const pos = tileToScreen(def.tx, def.ty, 0);
       const bx = Math.round(pos.x);
       const by = Math.round(pos.y);
@@ -498,6 +636,24 @@ export class WorldMap implements WalkableWorld {
       spr.y = by;
       spr.zIndex = isoDepth(def.tx, def.ty, 0, def.depthBias ?? 0);
       this.objectLayer.addChild(spr);
+
+      // Dual-layer ground shadows on dedicated shadowLayer:
+      // 1) castShadowSprite (directional sun cast shadow — softens/shifts with Time of Day & Weather)
+      // 2) contactShadowSprite (rigid 1:1 bottom-contour Contact AO — NEVER skews or detaches from angled walls!)
+      const shAsset = this.envTextures.shadows[def.kind];
+      const castShadowSprite = new Sprite(shAsset.castTexture);
+      castShadowSprite.pivot.set(shAsset.pivotX, shAsset.pivotY);
+      if (def.flipX) castShadowSprite.scale.x = -1;
+      castShadowSprite.x = bx;
+      castShadowSprite.y = by;
+      this.shadowLayer.addChild(castShadowSprite);
+
+      const contactShadowSprite = new Sprite(shAsset.contactTexture);
+      contactShadowSprite.pivot.set(shAsset.pivotX, shAsset.pivotY);
+      if (def.flipX) contactShadowSprite.scale.x = -1;
+      contactShadowSprite.x = bx;
+      contactShadowSprite.y = by;
+      this.shadowLayer.addChild(contactShadowSprite);
 
       if (def.id === 'camp-fire') {
         const spriteTopLeftX = spr.x - spr.texture.width * def.anchorX;
@@ -511,10 +667,15 @@ export class WorldMap implements WalkableWorld {
         glowSprite = new Sprite(this.envTextures.campfireGlow);
       } else if (def.kind === 'campTent') {
         glowSprite = new Sprite(this.envTextures.campTentGlow);
+      } else if (def.kind === 'largeTent') {
+        glowSprite = new Sprite(this.envTextures.largeTentGlow);
+      } else if (def.kind === 'smallHouse') {
+        glowSprite = new Sprite(this.envTextures.smallHouseGlow);
       }
 
       if (glowSprite) {
         glowSprite.anchor.set(def.anchorX, def.anchorY);
+        if (def.flipX) glowSprite.scale.x = -1;
         glowSprite.x = spr.x;
         glowSprite.y = spr.y;
         glowSprite.blendMode = 'add';
@@ -538,6 +699,8 @@ export class WorldMap implements WalkableWorld {
       const spawned: SpawnedProp = {
         def,
         sprite: spr,
+        contactShadowSprite,
+        castShadowSprite,
         glowSprite,
         baseX: bx,
         baseY: by,
@@ -551,29 +714,94 @@ export class WorldMap implements WalkableWorld {
         removed: false,
       };
       this.syncPropCollider(spawned);
-      // Register enterable building doorway triggers (starting with the Adventurer's Camp Tent SE flap!)
-      if (def.id === 'camp-tent') {
-        const doorWorldX = spawned.colX + 26;
-        const doorWorldY = spawned.colY + 12;
-        const ret = screenToTile(spawned.colX + 34, spawned.colY + 20, 0);
-        this.doorways.push({
-          buildingId: 'camp-tent',
-          interiorId: 'camp-tent',
-          label: 'Enter Tent',
-          doorWorldX,
-          doorWorldY,
-          triggerRadiusPx: 34,
-          returnTx: ret.x,
-          returnTy: ret.y,
-          returnFacing: 'SE',
-        });
-      }
+      this.refreshBuildingDoorway(spawned);
       // Sort depth cleanly by true grounded footprint Y so player never clips behind/in front incorrectly!
       if (spawned.colRy > 0) {
         const footTile = screenToTile(spawned.colX, spawned.colY, 0);
         spr.zIndex = isoDepth(footTile.x, footTile.y, 0, def.depthBias ?? 0);
       }
+      // Weave crisp seasonal foreground grass blades right in front of grounded sprite bases (on grass/moss only!)
+      this.attachPropGrassFringe(spawned, propSeed);
       this.spawnedProps.push(spawned);
+    }
+
+    // 4. Subtle dappled forest canopy shadows resting along the woodland clearing rim
+    const dappleCoords: Array<[number, number]> = [
+      [21.0, 21.5],
+      [27.0, 19.5],
+      [34.5, 20.5],
+      [39.5, 25.5],
+      [40.0, 33.0],
+      [34.5, 38.5],
+      [25.5, 37.5],
+      [19.5, 33.5],
+      [18.8, 26.8],
+    ];
+    dappleCoords.forEach(([tx, ty], i) => {
+      const p = tileToScreen(tx, ty, 0);
+      const dap = new Sprite(this.envTextures.canopyDapple);
+      dap.anchor.set(0.5, 0.5);
+      dap.x = Math.round(p.x);
+      dap.y = Math.round(p.y);
+      dap.alpha = 0.72;
+      this.shadowLayer.addChild(dap);
+      this.canopyDapples.push({ sprite: dap, baseX: dap.x, baseY: dap.y, phase: i * 1.15 });
+    });
+
+    // 5. Interactive Y-sorted Meadow Grass Tufts across the clearing (rises in front of player boots & rustles!)
+    const pondPosCenter = tileToScreen(this.pondTile.tx, this.pondTile.ty, 0);
+    for (let gy = 16; gy <= 42; gy += 1.45) {
+      for (let gx = 16; gx <= 42; gx += 1.45) {
+        const roll = hash2D(Math.floor(gx * 5), Math.floor(gy * 5), 547);
+        if (roll < 0.58) continue;
+        const jx = (hash2D(Math.floor(gx * 7), Math.floor(gy * 7), 619) - 0.5) * 1.1;
+        const jy = (hash2D(Math.floor(gx * 7), Math.floor(gy * 7), 701) - 0.5) * 1.1;
+        const tx = gx + jx;
+        const ty = gy + jy;
+        const p = tileToScreen(tx, ty, 0);
+        const bx = Math.round(p.x);
+        const by = Math.round(p.y);
+
+        // Strictly avoid the curved pond shoreline & sandy dirt/stone camp hearth
+        if (Math.hypot((bx - pondPosCenter.x) / 106, (by - (pondPosCenter.y - 2)) / 50) < 1.0) continue;
+        const gKind = this.sampleGroundKind(bx, by);
+        if (gKind !== 'grass' && gKind !== 'moss') continue;
+
+        // Avoid spawning tufts buried inside solid camp/boulder cores or placed building plans!
+        let insideSolid = false;
+        for (const sp of this.spawnedProps) {
+          if (sp.colRx <= 0) continue;
+          if (Math.hypot((bx - sp.colX) / (sp.colRx + 4), (by - sp.colY) / (sp.colRy + 3)) < 1.0) {
+            insideSolid = true;
+            break;
+          }
+        }
+        if (!insideSolid) {
+          for (const plan of this.placedPlans.values()) {
+            if (tx >= plan.gridTx - 0.15 && tx <= plan.gridTx + plan.w + 0.15 && ty >= plan.gridTy - 0.15 && ty <= plan.gridTy + plan.h + 0.15) {
+              insideSolid = true;
+              break;
+            }
+          }
+        }
+        if (insideSolid) continue;
+
+        const variants = gKind === 'moss' ? this.envTextures.mossGrassTufts : this.envTextures.meadowGrassTufts;
+        const tex = variants[Math.floor(hash2D(bx, by, 881) * variants.length)];
+        const tuft = new Sprite(tex);
+        tuft.anchor.set(0.5, 0.88);
+        tuft.x = bx;
+        tuft.y = by;
+        tuft.zIndex = isoDepth(tx, ty, 0, 20);
+        this.objectLayer.addChild(tuft);
+        this.meadowTufts.push({
+          sprite: tuft,
+          baseX: bx,
+          baseY: by,
+          phase: hash2D(bx, by, 997) * Math.PI * 2,
+          bend: 0,
+        });
+      }
     }
   }
 
@@ -672,6 +900,13 @@ export class WorldMap implements WalkableWorld {
       this.removedPropIds.add(sp.def.id);
       this.syncPropCollider(sp);
       this.objectLayer.removeChild(sp.sprite);
+      if (sp.contactShadowSprite) this.shadowLayer.removeChild(sp.contactShadowSprite);
+      if (sp.castShadowSprite) this.shadowLayer.removeChild(sp.castShadowSprite);
+      if (sp.grassFringeSprite) {
+        this.objectLayer.removeChild(sp.grassFringeSprite);
+        sp.grassFringeSprite.destroy();
+        sp.grassFringeSprite = undefined;
+      }
     }
 
     const dropTile = screenToTile(sp.colX, sp.colY, 0);
@@ -750,11 +985,11 @@ export class WorldMap implements WalkableWorld {
         const prevColY = sp.colY;
         sp.def.kind = 'treeStump';
         sp.def.anchorX = 0.5;
-        sp.def.anchorY = 0.84;
+        sp.def.anchorY = 0.92;
         sp.def.occluder = false;
         sp.def.occludeBox = undefined;
         sp.sprite.texture = this.envTextures.treeStump;
-        sp.sprite.anchor.set(0.5, 0.84);
+        sp.sprite.anchor.set(0.5, 0.92);
         // Align stump's grounded socket right onto the felled tree's exact trunk base!
         const stumpSpec = SPRITE_COLLIDERS.treeStump!;
         sp.baseX = Math.round(prevColX - stumpSpec.cx + sp.sprite.texture.width * sp.def.anchorX);
@@ -765,6 +1000,20 @@ export class WorldMap implements WalkableWorld {
         sp.maxHp = 2;
         sp.hp = 2;
         this.syncPropCollider(sp);
+        const sh = this.envTextures.shadows.treeStump;
+        if (sp.contactShadowSprite) {
+          sp.contactShadowSprite.texture = sh.contactTexture;
+          sp.contactShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
+          sp.contactShadowSprite.x = sp.baseX;
+          sp.contactShadowSprite.y = sp.baseY;
+        }
+        if (sp.castShadowSprite) {
+          sp.castShadowSprite.texture = sh.castTexture;
+          sp.castShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
+          sp.castShadowSprite.x = sp.baseX;
+          sp.castShadowSprite.y = sp.baseY;
+        }
+        this.attachPropGrassFringe(sp, Math.round(sp.baseX * 3 + sp.baseY));
       } else {
         // Chopping the remaining stump removes its collider & clears the ground cleanly for building!
         drops.push({ itemId: 'timber_log', count: 1 });
@@ -772,6 +1021,13 @@ export class WorldMap implements WalkableWorld {
         this.removedPropIds.add(sp.def.id);
         this.syncPropCollider(sp);
         this.objectLayer.removeChild(sp.sprite);
+        if (sp.contactShadowSprite) this.shadowLayer.removeChild(sp.contactShadowSprite);
+        if (sp.castShadowSprite) this.shadowLayer.removeChild(sp.castShadowSprite);
+        if (sp.grassFringeSprite) {
+          this.objectLayer.removeChild(sp.grassFringeSprite);
+          sp.grassFringeSprite.destroy();
+          sp.grassFringeSprite = undefined;
+        }
       }
     }
 
@@ -785,6 +1041,664 @@ export class WorldMap implements WalkableWorld {
       dropTx: dropTile.x,
       dropTy: dropTile.y,
     };
+  }
+
+  /** Registers or updates a building's doorway trigger (offline automatically while under construction!) */
+  private refreshBuildingDoorway(sp: SpawnedProp): void {
+    const idx = this.doorways.findIndex((d) => d.buildingId === sp.def.id);
+    if (idx >= 0) this.doorways.splice(idx, 1);
+
+    if (sp.def.kind === 'campTent') {
+      const doorWorldX = sp.colX + 26;
+      const doorWorldY = sp.colY + 12;
+      const ret = screenToTile(sp.colX + 34, sp.colY + 20, 0);
+      this.doorways.push({
+        buildingId: sp.def.id,
+        interiorId: 'camp-tent',
+        label: 'Enter Tent',
+        doorWorldX,
+        doorWorldY,
+        triggerRadiusPx: 34,
+        returnTx: ret.x,
+        returnTy: ret.y,
+        returnFacing: 'SE',
+      });
+    } else if (sp.def.kind === 'largeTent') {
+      const doorWorldX = sp.colX + 34;
+      const doorWorldY = sp.colY + 15;
+      const ret = screenToTile(sp.colX + 44, sp.colY + 24, 0);
+      this.doorways.push({
+        buildingId: sp.def.id,
+        interiorId: 'large-tent',
+        label: 'Enter Large Tent',
+        doorWorldX,
+        doorWorldY,
+        triggerRadiusPx: 38,
+        returnTx: ret.x,
+        returnTy: ret.y,
+        returnFacing: 'SE',
+      });
+    } else if (sp.def.kind === 'smallHouse') {
+      const isSW = Boolean(sp.def.flipX);
+      const doorWorldX = sp.colX + (isSW ? -42 : 42);
+      const doorWorldY = sp.colY + 24;
+      const ret = screenToTile(sp.colX + (isSW ? -56 : 56), sp.colY + 34, 0);
+      this.doorways.push({
+        buildingId: sp.def.id,
+        interiorId: 'small-house',
+        label: 'Enter Small House',
+        doorWorldX,
+        doorWorldY,
+        triggerRadiusPx: 42,
+        returnTx: ret.x,
+        returnTy: ret.y,
+        returnFacing: isSW ? 'SW' : 'SE',
+      });
+    }
+  }
+
+  /**
+   * Validates placing a new building plan at integer isometric tile `(gridTx, gridTy)`:
+   * - Must be within ~6.2 tiles of the player (Near-Player Placement Range)
+   * - All solid & resource-bearing obstacles (trees, stumps, boulders, iron ore, berry bushes,
+   *   mushrooms, fallen logs, water, camp structures & existing buildings/plans) strictly BLOCK placement!
+   * - Only tiny cosmetic foliage (ferns/wildflowers & meadow grass tufts) auto-clear on placement.
+   */
+  validatePlanPlacement(
+    defId: BuildingDefId,
+    gridTx: number,
+    gridTy: number,
+    playerTx: number,
+    playerTy: number,
+    buildings: BuildingManager,
+  ): PlacementValidation {
+    const def = BUILDING_DEFS[defId];
+    const tTarget = def.tiers[1] ?? def.tiers[0];
+    const w = tTarget.footprintTiles.w;
+    const h = tTarget.footprintTiles.h;
+    const centerTx = gridTx + w / 2;
+    const centerTy = gridTy + h / 2;
+
+    const fail = (reason: string): PlacementValidation => ({
+      valid: false,
+      reason,
+      gridTx,
+      gridTy,
+      centerTx,
+      centerTy,
+    });
+
+    // 1. Near-player reach (~6.2 tiles)
+    if (Math.hypot(centerTx - playerTx, centerTy - playerTy) > 6.2) {
+      return fail('Too far — move closer');
+    }
+
+    // 2. Playable clearing & forest world bounds
+    const centerScr = tileToScreen(centerTx, centerTy, 0);
+    if (
+      gridTx < 10 ||
+      gridTy < 10 ||
+      gridTx + w > this.width - 10 ||
+      gridTy + h > this.height - 10 ||
+      centerScr.x < this.cameraBounds.minX + 120 ||
+      centerScr.x > this.cameraBounds.maxX - 120 ||
+      centerScr.y < this.cameraBounds.minY + 120 ||
+      centerScr.y > this.cameraBounds.maxY - 120
+    ) {
+      return fail('Out of buildable bounds');
+    }
+
+    // 3. Curved Forest Pond shoreline check (sample every tile center + corners of the footprint)
+    const pondPos = tileToScreen(this.pondTile.tx, this.pondTile.ty, 0);
+    for (let dy = 0; dy <= h; dy += 0.5) {
+      for (let dx = 0; dx <= w; dx += 0.5) {
+        const pt = tileToScreen(gridTx + dx, gridTy + dy, 0);
+        if (Math.hypot((pt.x - pondPos.x) / 108, (pt.y - (pondPos.y - 2)) / 50) < 1.0) {
+          return fail('Blocked by Pond');
+        }
+      }
+    }
+
+    // 4. Existing buildings & staked plans overlap check
+    for (const inst of buildings.getAll()) {
+      const bDef = BUILDING_DEFS[inst.defId];
+      const bTier = bDef.tiers[Math.min(inst.tier, bDef.tiers.length - 1)];
+      const bw = bTier.footprintTiles.w;
+      const bh = bTier.footprintTiles.h;
+      const bx0 = bDef.placeableOnGrid ? inst.tx : inst.tx - bw / 2;
+      const by0 = bDef.placeableOnGrid ? inst.ty : inst.ty - bh / 2;
+      if (gridTx < bx0 + bw + 0.3 && gridTx + w + 0.3 > bx0 && gridTy < by0 + bh + 0.3 && gridTy + h + 0.3 > by0) {
+        return fail('Blocked by Building');
+      }
+    }
+
+    // 5. ALL solid & resource-bearing props block until manually cleared (only cosmetic `fernFlowers` auto-clears!)
+    const padTiles = 0.22;
+    for (const sp of this.spawnedProps) {
+      if (sp.removed || sp.def.kind === 'fernFlowers') continue;
+      // Compute prop's exact tile position from its grounded socket (or def.tx/ty for non-colliding berry bushes/mushrooms)
+      const pt = sp.colRx > 0 ? screenToTile(sp.colX, sp.colY, 0) : { x: sp.def.tx, y: sp.def.ty };
+      const extraR = sp.colRx > 0 ? Math.max(0.35, sp.colRx / 46) : 0.45;
+      if (
+        pt.x >= gridTx - padTiles - extraR &&
+        pt.x <= gridTx + w + padTiles + extraR &&
+        pt.y >= gridTy - padTiles - extraR &&
+        pt.y <= gridTy + h + padTiles + extraR
+      ) {
+        const k = sp.def.kind;
+        if (k === 'forestOak' || k === 'forestWoodland' || k === 'forestPine' || k === 'cypressTree') {
+          return fail('Blocked by Tree (chop with Axe)');
+        }
+        if (k === 'treeStump') return fail('Blocked by Stump (clear with Axe)');
+        if (k === 'boulderCluster' || k === 'ironOreNode') return fail('Blocked by Rock / Ore (mine with Pickaxe)');
+        if (k === 'berryBush' || k === 'mushrooms' || k === 'fallenLog') return fail('Blocked by Resource / Obstacle');
+        return fail('Blocked by Camp Structure');
+      }
+    }
+
+    return { valid: true, reason: 'Ready to Place', gridTx, gridTy, centerTx, centerTy };
+  }
+
+  /** Renders live tile-snapped isometric grid preview, near-player range ring, doorway arrow & ghost building! */
+  updatePlacementPreview(
+    active: boolean,
+    defId: BuildingDefId | null,
+    facing: BuildingFacing,
+    mouseWorldX: number,
+    mouseWorldY: number,
+    playerTx: number,
+    playerTy: number,
+    buildings: BuildingManager,
+  ): PlacementValidation | null {
+    this.placementGridGfx.clear();
+    if (!active || !defId) {
+      this.placementGhostSprite.visible = false;
+      return null;
+    }
+
+    const def = BUILDING_DEFS[defId];
+    const tTarget = def.tiers[1] ?? def.tiers[0];
+    const w = tTarget.footprintTiles.w;
+    const h = tTarget.footprintTiles.h;
+
+    const rawTile = screenToTile(mouseWorldX, mouseWorldY, 0);
+    const gridTx = Math.floor(rawTile.x - w / 2 + 0.5);
+    const gridTy = Math.floor(rawTile.y - h / 2 + 0.5);
+    const check = this.validatePlanPlacement(defId, gridTx, gridTy, playerTx, playerTy, buildings);
+
+    // 1. Subtle near-player 6-tile placement range ellipse around hero
+    const pScr = tileToScreen(playerTx, playerTy, 0);
+    this.placementGridGfx
+      .ellipse(pScr.x, pScr.y, 6.2 * 34, 6.2 * 17)
+      .stroke({ color: 0xf5f2e0, width: 1, alpha: 0.24 });
+
+    // 2. Subtle surrounding isometric tile grid right around cursor so snapping feels crisp!
+    for (let gy = gridTy - 2; gy <= gridTy + h + 1; gy++) {
+      for (let gx = gridTx - 2; gx <= gridTx + w + 1; gx++) {
+        const a = tileToScreen(gx, gy, 0);
+        const b = tileToScreen(gx + 1, gy, 0);
+        const c = tileToScreen(gx + 1, gy + 1, 0);
+        const d = tileToScreen(gx, gy + 1, 0);
+        this.placementGridGfx
+          .poly([a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y])
+          .stroke({ color: 0xf5f2e0, width: 1, alpha: 0.14 });
+      }
+    }
+
+    // 3. Highlighted WxH building footprint diamond (Emerald Green = valid, Crimson Red = blocked)
+    const fillCol = check.valid ? 0x72a44c : 0xc24a44;
+    const strokeCol = check.valid ? 0xb0d676 : 0xf08878;
+    for (let dy = 0; dy < h; dy++) {
+      for (let dx = 0; dx < w; dx++) {
+        const a = tileToScreen(gridTx + dx, gridTy + dy, 0);
+        const b = tileToScreen(gridTx + dx + 1, gridTy + dy, 0);
+        const c = tileToScreen(gridTx + dx + 1, gridTy + dy + 1, 0);
+        const d = tileToScreen(gridTx + dx, gridTy + dy + 1, 0);
+        this.placementGridGfx
+          .poly([a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y])
+          .fill({ color: fillCol, alpha: 0.34 })
+          .stroke({ color: strokeCol, width: 1, alpha: 0.85 });
+      }
+    }
+
+    // 4. Crisp Doorway Direction Arrow pointing out SE or SW so orientation is unmistakable!
+    const doorBase =
+      facing === 'SE'
+        ? tileToScreen(gridTx + w, gridTy + h / 2, 0)
+        : tileToScreen(gridTx + w / 2, gridTy + h, 0);
+    const doorTip =
+      facing === 'SE'
+        ? tileToScreen(gridTx + w + 0.85, gridTy + h / 2, 0)
+        : tileToScreen(gridTx + w / 2, gridTy + h + 0.85, 0);
+    const arrowLeft =
+      facing === 'SE'
+        ? tileToScreen(gridTx + w + 0.35, gridTy + h / 2 - 0.32, 0)
+        : tileToScreen(gridTx + w / 2 + 0.32, gridTy + h + 0.35, 0);
+    const arrowRight =
+      facing === 'SE'
+        ? tileToScreen(gridTx + w + 0.35, gridTy + h / 2 + 0.32, 0)
+        : tileToScreen(gridTx + w / 2 - 0.32, gridTy + h + 0.35, 0);
+    this.placementGridGfx
+      .moveTo(doorBase.x, doorBase.y)
+      .lineTo(doorTip.x, doorTip.y)
+      .stroke({ color: 0xf6d878, width: 2, alpha: 0.95 });
+    this.placementGridGfx
+      .poly([doorTip.x, doorTip.y, arrowLeft.x, arrowLeft.y, arrowRight.x, arrowRight.y])
+      .fill({ color: 0xf6d878, alpha: 0.95 });
+
+    // 5. Translucent building ghost sprite showing exact visual size & SE/SW flip!
+    const ghostTex = this.envTextures[tTarget.exteriorPropKind];
+    const centerPos = tileToScreen(check.centerTx, check.centerTy, 0);
+    this.placementGhostSprite.texture = ghostTex;
+    this.placementGhostSprite.anchor.set(0.5, tTarget.exteriorPropKind === 'smallHouse' ? 0.86 : 0.92);
+    this.placementGhostSprite.scale.set(facing === 'SW' ? -1 : 1, 1);
+    this.placementGhostSprite.x = Math.round(centerPos.x);
+    this.placementGhostSprite.y = Math.round(centerPos.y);
+    this.placementGhostSprite.tint = check.valid ? 0xd8f8c4 : 0xff9a8a;
+    this.placementGhostSprite.alpha = 0.62;
+    this.placementGhostSprite.visible = true;
+
+    return check;
+  }
+
+  /** Draws crisp 1x pixel-art wooden corner stakes, taut rope perimeter & doorway marker for all unbuilt plans */
+  private redrawStakedPlans(): void {
+    this.stakedPlanLayer.clear();
+    for (const plan of this.placedPlans.values()) {
+      const p0 = tileToScreen(plan.gridTx, plan.gridTy, 0);
+      const p1 = tileToScreen(plan.gridTx + plan.w, plan.gridTy, 0);
+      const p2 = tileToScreen(plan.gridTx + plan.w, plan.gridTy + plan.h, 0);
+      const p3 = tileToScreen(plan.gridTx, plan.gridTy + plan.h, 0);
+
+      // Soft foundation blueprint pad on the ground (walkable!)
+      this.stakedPlanLayer
+        .poly([p0.x, p0.y, p1.x, p1.y, p2.x, p2.y, p3.x, p3.y])
+        .fill({ color: PALETTE.dirtBase, alpha: 0.32 })
+        .stroke({ color: PALETTE.plasterLight, width: 1, alpha: 0.85 });
+
+      // Inner taut rope line
+      this.stakedPlanLayer
+        .moveTo(p0.x, p0.y - 4)
+        .lineTo(p1.x, p1.y - 4)
+        .lineTo(p2.x, p2.y - 4)
+        .lineTo(p3.x, p3.y - 4)
+        .lineTo(p0.x, p0.y - 4)
+        .stroke({ color: PALETTE.dirtLight, width: 1, alpha: 0.9 });
+
+      // 4 crisp 1x pixel wooden corner stakes with grounded shadow
+      for (const c of [p0, p1, p2, p3]) {
+        const sx = Math.round(c.x);
+        const sy = Math.round(c.y);
+        this.stakedPlanLayer.rect(sx - 1, sy, 4, 2).fill({ color: PALETTE.ink, alpha: 0.5 });
+        this.stakedPlanLayer.rect(sx - 1, sy - 7, 3, 8).fill({ color: PALETTE.ink });
+        this.stakedPlanLayer.rect(sx, sy - 6, 1, 6).fill({ color: PALETTE.woodLight });
+      }
+
+      // Doorway threshold marker on SE or SW front edge
+      const dm =
+        plan.facing === 'SE'
+          ? tileToScreen(plan.gridTx + plan.w, plan.gridTy + plan.h / 2, 0)
+          : tileToScreen(plan.gridTx + plan.w / 2, plan.gridTy + plan.h, 0);
+      this.stakedPlanLayer
+        .rect(Math.round(dm.x - 4), Math.round(dm.y - 1), 8, 3)
+        .fill({ color: PALETTE.amberBase, alpha: 0.85 });
+    }
+  }
+
+  /** Auto-clears ONLY non-resource cosmetic foliage (ferns & grass tufts) inside a newly placed plan */
+  private clearCosmeticFoliageInFootprint(gridTx: number, gridTy: number, w: number, h: number): void {
+    for (const sp of this.spawnedProps) {
+      if (sp.removed || sp.def.kind !== 'fernFlowers') continue;
+      if (sp.def.tx >= gridTx - 0.3 && sp.def.tx <= gridTx + w + 0.3 && sp.def.ty >= gridTy - 0.3 && sp.def.ty <= gridTy + h + 0.3) {
+        sp.removed = true;
+        this.removedPropIds.add(sp.def.id);
+        this.objectLayer.removeChild(sp.sprite);
+        if (sp.contactShadowSprite) this.shadowLayer.removeChild(sp.contactShadowSprite);
+        if (sp.castShadowSprite) this.shadowLayer.removeChild(sp.castShadowSprite);
+      }
+    }
+    for (let i = this.meadowTufts.length - 1; i >= 0; i--) {
+      const t = this.meadowTufts[i];
+      const tile = screenToTile(t.baseX, t.baseY, 0);
+      if (tile.x >= gridTx - 0.15 && tile.x <= gridTx + w + 0.15 && tile.y >= gridTy - 0.15 && tile.y <= gridTy + h + 0.15) {
+        this.objectLayer.removeChild(t.sprite);
+        this.meadowTufts.splice(i, 1);
+      }
+    }
+  }
+
+  /** Registers a newly placed building plan on the ground (walkable wooden stakes + rope boundary!) */
+  placeBuildingPlanVisual(inst: BuildingInstance, buildings: BuildingManager): void {
+    const tNext = buildings.getNextTierDef(inst) ?? buildings.getCurrentTierDef(inst);
+    const w = tNext.footprintTiles.w;
+    const h = tNext.footprintTiles.h;
+    this.clearCosmeticFoliageInFootprint(inst.tx, inst.ty, w, h);
+    this.placedPlans.set(inst.id, {
+      id: inst.id,
+      defId: inst.defId,
+      gridTx: inst.tx,
+      gridTy: inst.ty,
+      w,
+      h,
+      facing: inst.facing,
+    });
+    this.redrawStakedPlans();
+  }
+
+  /** Removes a cancelled/deleted building plan (and its scaffolding/prop if any) cleanly from the map */
+  removeBuildingPlanVisual(buildingId: string): void {
+    this.placedPlans.delete(buildingId);
+    this.buildingProgress.delete(buildingId);
+    this.redrawStakedPlans();
+
+    const pIdx = this.props.findIndex((p) => p.id === buildingId);
+    if (pIdx >= 0) this.props.splice(pIdx, 1);
+
+    const spIdx = this.spawnedProps.findIndex((p) => p.def.id === buildingId);
+    if (spIdx >= 0) {
+      const sp = this.spawnedProps[spIdx];
+      sp.removed = true;
+      this.objectLayer.removeChild(sp.sprite);
+      if (sp.contactShadowSprite) this.shadowLayer.removeChild(sp.contactShadowSprite);
+      if (sp.castShadowSprite) this.shadowLayer.removeChild(sp.castShadowSprite);
+      if (sp.glowSprite) this.glowLayer.removeChild(sp.glowSprite);
+      if (sp.grassFringeSprite) {
+        this.objectLayer.removeChild(sp.grassFringeSprite);
+        sp.grassFringeSprite.destroy();
+      }
+      this.spawnedProps.splice(spIdx, 1);
+    }
+
+    const dIdx = this.doorways.findIndex((d) => d.buildingId === buildingId);
+    if (dIdx >= 0) this.doorways.splice(dIdx, 1);
+  }
+
+  /**
+   * Organically blends a weathered dirt foundation & stone doorstep pad underneath a completed
+   * permanent building (e.g. Small House) and re-bakes the seamless terrain!
+   */
+  private blendPermanentBuildingGround(inst: BuildingInstance, buildings: BuildingManager): void {
+    if (this.blendedBuildings.has(inst.id)) return;
+    this.blendedBuildings.add(inst.id);
+
+    const tier = buildings.getCurrentTierDef(inst);
+    const w = tier.footprintTiles.w;
+    const h = tier.footprintTiles.h;
+    const gx0 = Math.floor(inst.tx);
+    const gy0 = Math.floor(inst.ty);
+
+    // Stamp weathered dirt yard directly beneath the foundation
+    for (let dy = 0; dy < h; dy++) {
+      for (let dx = 0; dx < w; dx++) {
+        const tx = gx0 + dx;
+        const ty = gy0 + dy;
+        if (tx >= 0 && ty >= 0 && tx < this.width && ty < this.height) {
+          this.tiles[ty][tx].kind = 'dirt';
+        }
+      }
+    }
+
+    // Stamp weathered stepping stones right outside the SE or SW front doorway!
+    const doorPads: Array<[number, number]> =
+      inst.facing === 'SE'
+        ? [
+            [gx0 + w, gy0 + Math.floor(h / 2)],
+            [gx0 + w, gy0 + Math.floor(h / 2) + 1],
+          ]
+        : [
+            [gx0 + Math.floor(w / 2), gy0 + h],
+            [gx0 + Math.floor(w / 2) + 1, gy0 + h],
+          ];
+    for (const [tx, ty] of doorPads) {
+      if (tx >= 0 && ty >= 0 && tx < this.width && ty < this.height) {
+        this.tiles[ty][tx].kind = 'stones';
+      }
+    }
+  }
+
+  /** Spawns a brand-new dynamic building prop (e.g. scaffolding for a newly started Small House plan!) */
+  private spawnDynamicBuildingProp(def: PropDef): SpawnedProp {
+    this.props.push(def);
+    const tex = this.envTextures[def.kind];
+    const spr = new Sprite(tex);
+    spr.anchor.set(def.anchorX, def.anchorY);
+    if (def.flipX) spr.scale.x = -1;
+    const pos = tileToScreen(def.tx, def.ty, 0);
+    const bx = Math.round(pos.x);
+    const by = Math.round(pos.y);
+    spr.x = bx;
+    spr.y = by;
+    this.objectLayer.addChild(spr);
+
+    const sh = this.envTextures.shadows[def.kind];
+    const castShadowSprite = new Sprite(sh.castTexture);
+    castShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
+    if (def.flipX) castShadowSprite.scale.x = -1;
+    castShadowSprite.x = bx;
+    castShadowSprite.y = by;
+    this.shadowLayer.addChild(castShadowSprite);
+
+    const contactShadowSprite = new Sprite(sh.contactTexture);
+    contactShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
+    if (def.flipX) contactShadowSprite.scale.x = -1;
+    contactShadowSprite.x = bx;
+    contactShadowSprite.y = by;
+    this.shadowLayer.addChild(contactShadowSprite);
+
+    const sp: SpawnedProp = {
+      def,
+      sprite: spr,
+      contactShadowSprite,
+      castShadowSprite,
+      baseX: bx,
+      baseY: by,
+      colX: bx,
+      colY: by,
+      colRx: 0,
+      colRy: 0,
+      hp: 0,
+      maxHp: 0,
+      shakeTimer: 0,
+      removed: false,
+    };
+    this.syncPropCollider(sp);
+    if (sp.colRy > 0) {
+      const footTile = screenToTile(sp.colX, sp.colY, 0);
+      spr.zIndex = isoDepth(footTile.x, footTile.y, 0, def.depthBias ?? 0);
+    }
+    this.attachPropGrassFringe(sp, Math.round(bx * 5 + by));
+    this.spawnedProps.push(sp);
+    return sp;
+  }
+
+  /**
+   * Synchronizes a building's live visual state (staked plan -> timber scaffolding -> completed tier sprite,
+   * collider, ground shadows, glow mask, foreground grass fringe, doorway & organic terrain blending!).
+   */
+  syncBuildingVisual(inst: BuildingInstance, buildings: BuildingManager): boolean {
+    this.buildingProgress.set(inst.id, {
+      workDone: inst.workDone,
+      workRequired: inst.workRequired,
+      isBuilding: inst.state === 'building',
+    });
+
+    const bDef = BUILDING_DEFS[inst.defId];
+    const curTier = buildings.getCurrentTierDef(inst);
+
+    // Case 1: Grid-placed unbuilt plan awaiting materials (`tier === 0 && state === 'supplying'`)
+    if (bDef.placeableOnGrid && inst.tier === 0 && inst.state === 'supplying') {
+      // If reverting from cancelled scaffolding back to staked plan, remove the scaffolding prop
+      const existing = this.spawnedProps.find((p) => p.def.id === inst.id);
+      if (existing) this.removeBuildingPlanVisual(inst.id);
+      this.placeBuildingPlanVisual(inst, buildings);
+      return false;
+    }
+
+    // Remove staked plan lines once scaffolding or completed building is up
+    if (this.placedPlans.has(inst.id)) {
+      this.placedPlans.delete(inst.id);
+      this.redrawStakedPlans();
+    }
+
+    const desiredKind: PropDef['kind'] =
+      inst.state === 'building' ? 'constructionScaffolding' : curTier.exteriorPropKind;
+    const wantFlipX = desiredKind === 'smallHouse' && inst.facing === 'SW';
+    const wantAnchorX = desiredKind === 'campTent' ? 0.48 : 0.5;
+    const wantAnchorY = desiredKind === 'smallHouse' ? 0.86 : 0.92;
+
+    let sp = this.spawnedProps.find((p) => p.def.id === inst.id);
+    if (!sp) {
+      const tFoot = (buildings.getNextTierDef(inst) ?? curTier).footprintTiles;
+      const centerTx = bDef.placeableOnGrid ? inst.tx + tFoot.w / 2 : inst.tx;
+      const centerTy = bDef.placeableOnGrid ? inst.ty + tFoot.h / 2 : inst.ty;
+      sp = this.spawnDynamicBuildingProp({
+        id: inst.id,
+        kind: desiredKind,
+        tx: centerTx,
+        ty: centerTy,
+        anchorX: wantAnchorX,
+        anchorY: wantAnchorY,
+        flipX: wantFlipX,
+        depthBias: desiredKind === 'smallHouse' ? 140 : 110,
+        occluder: desiredKind !== 'constructionScaffolding',
+        occludeBox: desiredKind === 'smallHouse' ? { dx: -96, dy: -158, w: 192, h: 122 } : undefined,
+      });
+    }
+
+    let needsTerrainRebake = false;
+    if (desiredKind === 'smallHouse' && inst.tier >= 1 && inst.state === 'active' && !this.blendedBuildings.has(inst.id)) {
+      this.blendPermanentBuildingGround(inst, buildings);
+      needsTerrainRebake = true;
+    }
+
+    if (sp.def.kind !== desiredKind || Boolean(sp.def.flipX) !== wantFlipX) {
+      sp.def.kind = desiredKind;
+      sp.def.anchorX = wantAnchorX;
+      sp.def.anchorY = wantAnchorY;
+      sp.def.flipX = wantFlipX;
+      sp.def.depthBias = desiredKind === 'smallHouse' ? 140 : 110;
+      sp.def.occluder = desiredKind !== 'constructionScaffolding';
+      sp.def.occludeBox =
+        desiredKind === 'smallHouse'
+          ? { dx: -96, dy: -158, w: 192, h: 122 }
+          : desiredKind === 'largeTent'
+            ? { dx: -70, dy: -108, w: 140, h: 86 }
+            : desiredKind === 'campTent'
+              ? { dx: -56, dy: -82, w: 112, h: 66 }
+              : undefined;
+
+      sp.sprite.texture = this.envTextures[desiredKind];
+      sp.sprite.anchor.set(sp.def.anchorX, sp.def.anchorY);
+      sp.sprite.scale.x = wantFlipX ? -1 : 1;
+      sp.sprite.alpha = 1;
+
+      if (sp.glowSprite) {
+        this.glowLayer.removeChild(sp.glowSprite);
+        sp.glowSprite = undefined;
+      }
+      if (desiredKind === 'campTent' || desiredKind === 'largeTent' || desiredKind === 'smallHouse') {
+        const gTex =
+          desiredKind === 'smallHouse'
+            ? this.envTextures.smallHouseGlow
+            : desiredKind === 'largeTent'
+              ? this.envTextures.largeTentGlow
+              : this.envTextures.campTentGlow;
+        const g = new Sprite(gTex);
+        g.anchor.set(sp.def.anchorX, sp.def.anchorY);
+        g.scale.x = wantFlipX ? -1 : 1;
+        g.x = sp.baseX;
+        g.y = sp.baseY;
+        g.blendMode = 'add';
+        g.alpha = 0;
+        this.glowLayer.addChild(g);
+        sp.glowSprite = g;
+      }
+
+      const sh = this.envTextures.shadows[desiredKind];
+      if (sp.contactShadowSprite) {
+        sp.contactShadowSprite.texture = sh.contactTexture;
+        sp.contactShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
+        sp.contactShadowSprite.scale.x = wantFlipX ? -1 : 1;
+        sp.contactShadowSprite.x = sp.baseX;
+        sp.contactShadowSprite.y = sp.baseY;
+      }
+      if (sp.castShadowSprite) {
+        sp.castShadowSprite.texture = sh.castTexture;
+        sp.castShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
+        sp.castShadowSprite.scale.x = wantFlipX ? -1 : 1;
+        sp.castShadowSprite.x = sp.baseX;
+        sp.castShadowSprite.y = sp.baseY;
+      }
+
+      this.syncPropCollider(sp);
+      if (sp.colRy > 0) {
+        const footTile = screenToTile(sp.colX, sp.colY, 0);
+        sp.sprite.zIndex = isoDepth(footTile.x, footTile.y, 0, sp.def.depthBias ?? 0);
+      }
+      this.attachPropGrassFringe(sp, Math.round(sp.baseX * 5 + sp.baseY));
+    }
+
+    this.refreshBuildingDoorway(sp);
+    return needsTerrainRebake;
+  }
+
+  /** Finds a nearby building OR placed staked plan (for `[E] Supply Plan` / `[U] Upgrade` / `[E] Inspect Build Site`) */
+  findNearbyBuilding(playerTx: number, playerTy: number, buildings: BuildingManager): { id: string; worldX: number; worldY: number } | null {
+    const pPos = tileToScreen(playerTx, playerTy, 0);
+    let best: { id: string; worldX: number; worldY: number } | null = null;
+    let bestDist = Infinity;
+
+    for (const inst of buildings.getAll()) {
+      const sp = this.spawnedProps.find((p) => p.def.id === inst.id && !p.removed);
+      if (sp) {
+        const rx = Math.max(24, sp.colRx) + 36;
+        const ry = Math.max(12, sp.colRy) + 22;
+        const normD = Math.hypot((pPos.x - sp.colX) / rx, (pPos.y - sp.colY) / ry);
+        if (normD <= 1.0 && normD < bestDist) {
+          bestDist = normD;
+          best = { id: inst.id, worldX: sp.colX, worldY: sp.colY - 22 };
+        }
+        continue;
+      }
+      const plan = this.placedPlans.get(inst.id);
+      if (plan) {
+        const cPos = tileToScreen(plan.gridTx + plan.w / 2, plan.gridTy + plan.h / 2, 0);
+        const rx = plan.w * 24 + 28;
+        const ry = plan.h * 12 + 18;
+        const normD = Math.hypot((pPos.x - cPos.x) / rx, (pPos.y - cPos.y) / ry);
+        if (normD <= 1.0 && normD < bestDist) {
+          bestDist = normD;
+          best = { id: inst.id, worldX: cPos.x, worldY: cPos.y - 12 };
+        }
+      }
+    }
+    return best;
+  }
+
+  /** Finds an actively building scaffolding site within Hammer swing reach */
+  findBuildingToHammer(playerTx: number, playerTy: number, buildings: BuildingManager): { id: string; hitX: number; hitY: number } | null {
+    const pPos = tileToScreen(playerTx, playerTy, 0);
+    let best: { id: string; hitX: number; hitY: number } | null = null;
+    let bestDist = Infinity;
+
+    for (const inst of buildings.getAll()) {
+      if (inst.state !== 'building') continue;
+      const sp = this.spawnedProps.find((p) => p.def.id === inst.id && !p.removed);
+      if (!sp) continue;
+      const rx = Math.max(24, sp.colRx) + 38;
+      const ry = Math.max(12, sp.colRy) + 24;
+      const normD = Math.hypot((pPos.x - sp.colX) / rx, (pPos.y - sp.colY) / ry);
+      if (normD <= 1.0 && normD < bestDist) {
+        bestDist = normD;
+        best = { id: inst.id, hitX: sp.colX, hitY: sp.colY - 24 };
+      }
+    }
+    return best;
+  }
+
+  shakeBuilding(buildingId: string): void {
+    const sp = this.spawnedProps.find((p) => p.def.id === buildingId);
+    if (sp) sp.shakeTimer = 0.24;
   }
 
   /** Finds an enterable building doorway (e.g. Camp Tent flap) near the player */
@@ -868,10 +1782,20 @@ export class WorldMap implements WalkableWorld {
 
       const targetAlpha = overlaps ? 0.48 : 1.0;
       sp.sprite.alpha += (targetAlpha - sp.sprite.alpha) * speed;
+      if (sp.grassFringeSprite) {
+        sp.grassFringeSprite.alpha = sp.sprite.alpha;
+      }
     }
   }
 
-  update(dt: number, emissiveStrength: number, timeSec: number): void {
+  update(
+    dt: number,
+    emissiveStrength: number,
+    timeSec: number,
+    shadowState: ShadowLightState,
+    playerScreenX: number,
+    playerScreenY: number,
+  ): void {
     // Gentle animated pixel glints across the unfrozen forest pond
     this.pondRippleLayer.clear();
     if (this.currentSeason !== 'winter') {
@@ -886,7 +1810,31 @@ export class WorldMap implements WalkableWorld {
         .fill({ color: PALETTE.waterLight, alpha: 0.56 * nightDim });
     }
 
-    // Update tree chop shudder & crisp 1x pixel damage bars for damaged trees/stumps
+    // Subtle sunlit woodland canopy dapples drifting gently along the forest rim
+    const dappleAlpha = Math.max(0.15, shadowState.alpha * 0.72);
+    for (const d of this.canopyDapples) {
+      d.sprite.x = Math.round(d.baseX + Math.sin(timeSec * 0.65 + d.phase) * 2.5);
+      d.sprite.y = Math.round(d.baseY + Math.cos(timeSec * 0.5 + d.phase) * 1.2);
+      d.sprite.alpha = dappleAlpha;
+    }
+
+    // Interactive Y-sorted meadow grass tufts: soft Highland breeze + footstep rustle when walked through!
+    const rustleRecovery = 1 - Math.exp(-9 * dt);
+    for (const t of this.meadowTufts) {
+      const dx = t.baseX - playerScreenX;
+      const dy = (t.baseY - playerScreenY) * 1.8;
+      const dist = Math.hypot(dx, dy);
+      let targetBend = 0;
+      if (dist < 14) {
+        const pushDir = dx >= 0 ? 1 : -1;
+        targetBend = pushDir * (1 - dist / 14) * 0.42;
+      }
+      t.bend += (targetBend - t.bend) * rustleRecovery;
+      const breeze = Math.sin(timeSec * 1.9 + t.phase + t.baseX * 0.035) * 0.1;
+      t.sprite.skew.x = breeze + t.bend;
+    }
+
+    // Update tree/rock shake, dynamic Time-of-Day shadows & crisp 1x pixel diegetic damage cracks
     this.damageBarLayer.clear();
     const flicker = 0.88 + Math.sin(timeSec * 7.5) * 0.07 + Math.sin(timeSec * 15.3) * 0.05;
     for (const sp of this.spawnedProps) {
@@ -898,6 +1846,21 @@ export class WorldMap implements WalkableWorld {
         sp.sprite.x = sp.baseX + Math.round(Math.sin(sp.shakeTimer * 68) * amp);
       } else if (sp.sprite.x !== sp.baseX) {
         sp.sprite.x = sp.baseX;
+      }
+
+      if (sp.contactShadowSprite) {
+        sp.contactShadowSprite.x = sp.sprite.x;
+        // Contact AO stays firmly locked 1:1 to the sprite's true ground base (never skews/detaches!)
+        sp.contactShadowSprite.alpha = Math.max(0.72, Math.min(1, 0.65 + shadowState.alpha * 0.35));
+      }
+      if (sp.castShadowSprite) {
+        sp.castShadowSprite.x = sp.sprite.x;
+        // Directional cast shadow softly modulates with Time of Day & Weather without detaching from base
+        sp.castShadowSprite.alpha = shadowState.alpha;
+      }
+      if (sp.grassFringeSprite && sp.fringeBaseX !== undefined) {
+        const shakeDx = sp.sprite.x - sp.baseX;
+        sp.grassFringeSprite.x = sp.fringeBaseX + Math.round(shakeDx * 0.35);
       }
 
       // Diegetic 2-to-3 stage pixel-art cracks carved directly onto damaged trees, stumps, boulders & iron ore!
@@ -967,9 +1930,30 @@ export class WorldMap implements WalkableWorld {
         }
       }
 
+      // Crisp 1x pixel construction hammer progress bar hovering neatly above active scaffolding
+      const bProg = this.buildingProgress.get(sp.def.id);
+      if (bProg?.isBuilding && bProg.workRequired > 0) {
+        const shakeDx = sp.sprite.x - sp.baseX;
+        const barW = 46;
+        const barH = 5;
+        const bx = Math.round(sp.colX + shakeDx - barW / 2);
+        const by = Math.round(sp.baseY - sp.sprite.texture.height * sp.def.anchorY - 8);
+        const fillW = Math.round((bProg.workDone / bProg.workRequired) * (barW - 2));
+        this.damageBarLayer.rect(bx, by, barW, barH).fill({ color: PALETTE.ink });
+        this.damageBarLayer.rect(bx + 1, by + 1, barW - 2, barH - 2).fill({ color: PALETTE.slateShadow });
+        if (fillW > 0) {
+          this.damageBarLayer
+            .rect(bx + 1, by + 1, fillW, barH - 2)
+            .fill({ color: fillW >= barW - 4 ? PALETTE.grassBase : PALETTE.amberBase });
+        }
+      }
+
       if (!sp.glowSprite) continue;
       if (sp.def.kind === 'campfire') {
         sp.glowSprite.alpha = Math.min(1, (0.28 + emissiveStrength * 0.72) * flicker);
+      } else if (sp.def.kind === 'largeTent') {
+        // Hanging lantern glows gently even at dusk & warmly at night
+        sp.glowSprite.alpha = Math.min(1, (0.14 + emissiveStrength * 0.86) * flicker);
       } else {
         sp.glowSprite.alpha = emissiveStrength * flicker * 0.85;
       }

@@ -1,0 +1,171 @@
+import { BUILDING_DEFS, type BuildingDefId, type BuildingFacing } from '../sim/buildings';
+import { getItemDef } from '../sim/items';
+
+export interface BuildMenuCallbacks {
+  onToggleMenuOpen: (open: boolean) => void;
+  onSelectBlueprint: (defId: BuildingDefId) => void;
+  onRotatePlacement: () => void;
+  onCancelPlacement: () => void;
+}
+
+const BLUEPRINT_THUMBNAILS: Partial<Record<BuildingDefId, string>> = {
+  small_house: '/assets/sprites/cottage_tier1.png',
+};
+
+/**
+ * Charming Highland Pixel-Art Build Menu (`B` key or `BUILD` button beside `BAG`)
+ * + Live Grid Placement HUD Banner (`[R] Rotate SE/SW`, `[LMB] Place`, `[Esc/RMB] Cancel`).
+ */
+export class BuildMenuUi {
+  isMenuOpen = false;
+  isPlacing = false;
+
+  private readonly callbacks: BuildMenuCallbacks;
+  private readonly backdropEl: HTMLElement;
+  private readonly bannerEl: HTMLElement;
+  private readonly bannerTitleEl: HTMLElement;
+  private readonly bannerFacingEl: HTMLElement;
+  private readonly bannerStatusEl: HTMLElement;
+
+  constructor(root: HTMLElement, callbacks: BuildMenuCallbacks) {
+    this.callbacks = callbacks;
+
+    // 1. Build Menu Blueprint Catalog Modal
+    this.backdropEl = document.createElement('div');
+    this.backdropEl.className = 'inv-modal-backdrop hidden';
+    this.backdropEl.addEventListener('click', (e) => {
+      if (e.target === this.backdropEl) this.setMenuOpen(false);
+    });
+
+    const card = document.createElement('div');
+    card.className = 'pixel-panel bld-menu-card';
+
+    const header = document.createElement('div');
+    header.className = 'inv-modal-header';
+    header.innerHTML = `
+      <div>
+        <div class="inv-modal-title">Village Build Plans</div>
+        <div class="inv-capacity-badge">Place plans on open ground near you · Press R to rotate doorway (SE / SW)</div>
+      </div>
+    `;
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'pixel-btn';
+    closeBtn.textContent = 'Close [Esc]';
+    closeBtn.addEventListener('click', () => this.setMenuOpen(false));
+    header.appendChild(closeBtn);
+
+    const listEl = document.createElement('div');
+    listEl.className = 'bld-catalog-grid';
+
+    for (const def of Object.values(BUILDING_DEFS)) {
+      if (!def.placeableOnGrid) continue;
+      const t1 = def.tiers[1] ?? def.tiers[0];
+      const thumb = BLUEPRINT_THUMBNAILS[def.id] ?? '';
+      const costsHtml = (t1.upgradeCost ?? [])
+        .map((r) => {
+          const item = getItemDef(r.itemId);
+          return `<span class="bld-cost-pill"><img src="${item.iconPath}" alt="" /> ${r.count} ${item.name}</span>`;
+        })
+        .join('');
+
+      const tileCard = document.createElement('div');
+      tileCard.className = 'bld-catalog-item';
+      tileCard.innerHTML = `
+        <div class="bld-catalog-thumb">
+          ${thumb ? `<img src="${thumb}" alt="${t1.name}" />` : ''}
+        </div>
+        <div class="bld-catalog-body">
+          <div class="bld-catalog-head">
+            <strong>${t1.name}</strong>
+            <span class="inv-cat-tag">${t1.footprintTiles.w}×${t1.footprintTiles.h} Grid · ${t1.buildWorkRequired ?? 15} Hits</span>
+          </div>
+          <div class="bld-desc">${t1.description}</div>
+          <div class="bld-cost-row">${costsHtml}</div>
+        </div>
+      `;
+
+      const placeBtn = document.createElement('button');
+      placeBtn.type = 'button';
+      placeBtn.className = 'pixel-btn bld-btn-primary ready bld-place-btn';
+      placeBtn.textContent = 'Place Plan';
+      placeBtn.addEventListener('click', () => {
+        this.setMenuOpen(false);
+        this.callbacks.onSelectBlueprint(def.id);
+      });
+      tileCard.appendChild(placeBtn);
+      listEl.appendChild(tileCard);
+    }
+
+    const soonNote = document.createElement('div');
+    soonNote.className = 'bld-soon-note';
+    soonNote.textContent =
+      'Upcoming Village Blueprints: Blacksmith Forge · Carpenter Workshop · Healer’s Hut · Granary · Roads & Walls';
+
+    card.append(header, listEl, soonNote);
+    this.backdropEl.appendChild(card);
+    root.appendChild(this.backdropEl);
+
+    // 2. Live Top-Center Grid Placement Mode Banner
+    this.bannerEl = document.createElement('div');
+    this.bannerEl.className = 'pixel-panel placement-banner hidden';
+
+    this.bannerTitleEl = document.createElement('span');
+    this.bannerTitleEl.className = 'placement-title';
+
+    this.bannerFacingEl = document.createElement('span');
+    this.bannerFacingEl.className = 'placement-facing';
+
+    this.bannerStatusEl = document.createElement('span');
+    this.bannerStatusEl.className = 'placement-status';
+
+    const rotBtn = document.createElement('button');
+    rotBtn.type = 'button';
+    rotBtn.className = 'pixel-btn';
+    rotBtn.innerHTML = `<span class="keycap">R</span> Rotate`;
+    rotBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.callbacks.onRotatePlacement();
+    });
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'pixel-btn bld-btn-danger';
+    cancelBtn.innerHTML = `<span class="keycap">Esc</span> Cancel`;
+    cancelBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.callbacks.onCancelPlacement();
+    });
+
+    this.bannerEl.append(this.bannerTitleEl, this.bannerFacingEl, this.bannerStatusEl, rotBtn, cancelBtn);
+    root.appendChild(this.bannerEl);
+  }
+
+  toggleMenu(): void {
+    this.setMenuOpen(!this.isMenuOpen);
+  }
+
+  setMenuOpen(open: boolean): void {
+    if (this.isMenuOpen === open) return;
+    this.isMenuOpen = open;
+    this.backdropEl.classList.toggle('hidden', !open);
+    this.callbacks.onToggleMenuOpen(open);
+  }
+
+  setPlacementBanner(
+    active: boolean,
+    label = '',
+    facing: BuildingFacing = 'SE',
+    valid = false,
+    statusText = '',
+  ): void {
+    this.isPlacing = active;
+    this.bannerEl.classList.toggle('hidden', !active);
+    if (!active) return;
+    this.bannerTitleEl.textContent = `Placing: ${label}`;
+    this.bannerFacingEl.textContent = `Door: ${facing}`;
+    this.bannerStatusEl.textContent = statusText;
+    this.bannerStatusEl.classList.toggle('valid', valid);
+    this.bannerStatusEl.classList.toggle('invalid', !valid);
+  }
+}

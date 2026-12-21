@@ -25,7 +25,7 @@ export interface InteriorInteractable {
   tx: number;
   ty: number;
   radius: number;
-  action: 'exit' | 'open_pack' | 'inspect_bed';
+  action: 'exit' | 'open_pack' | 'inspect_bed' | 'open_chest' | 'inspect_hearth';
 }
 
 export interface InteriorRoomDef {
@@ -99,6 +99,128 @@ export const TENT_INTERIOR_DEF: InteriorRoomDef = {
       tx: 1.65,
       ty: 1.8,
       radius: 0.72,
+      action: 'inspect_bed',
+    },
+  ],
+};
+
+/**
+ * Upgraded Large Expedition Tent Interior (`large_tent_interior.png`, 282x248):
+ * Pixel-measured directly from scratch/large_tent_interior_ruler.png with North corner at (132, 108).
+ * Noticeably roomier floor (`tx: 0.35..5.25, ty: 0.35..3.65`), plus a wooden Camp Chest & glowing Lantern Crate!
+ */
+export const LARGE_TENT_INTERIOR_DEF: InteriorRoomDef = {
+  id: 'large-tent',
+  name: 'Large Expedition Tent',
+  textureKey: 'largeTentInterior',
+  originOffsetX: -132,
+  originOffsetY: -108,
+  minTx: 0.35,
+  maxTx: 5.25,
+  minTy: 0.35,
+  maxTy: 3.65,
+  spawnTx: 4.05,
+  spawnTy: 2.3,
+  spawnFacing: 'NW',
+  obstacles: [
+    // Brick-red wool sleeping bag & ivory pillow along the NW wall
+    { minTx: 0.0, maxTx: 1.55, minTy: 0.25, maxTy: 3.35 },
+    // Wooden Camp Chest & glowing Lantern Crate along the NE/East wall
+    { minTx: 3.05, maxTx: 5.35, minTy: 0.0, maxTy: 1.35 },
+  ],
+  interactables: [
+    {
+      id: 'large-tent-exit',
+      label: 'Exit Large Tent',
+      tx: 5.1,
+      ty: 2.25,
+      radius: 0.85,
+      action: 'exit',
+    },
+    {
+      id: 'large-tent-pack',
+      label: 'Open Hanging Pack',
+      tx: 1.85,
+      ty: 0.5,
+      radius: 0.75,
+      action: 'open_pack',
+    },
+    {
+      id: 'large-tent-bedroll',
+      label: 'Inspect Sleeping Bag',
+      tx: 1.75,
+      ty: 2.05,
+      radius: 0.72,
+      action: 'inspect_bed',
+    },
+    {
+      id: 'large-tent-chest',
+      label: 'Open Camp Chest',
+      tx: 3.65,
+      ty: 1.55,
+      radius: 0.78,
+      action: 'open_chest',
+    },
+  ],
+};
+
+/**
+ * Small Highland House Interior (`small_house_interior.png`, 320x268):
+ * Pixel-measured directly from scratch/small_house_interior_ruler.png with North corner at (160, 108).
+ * Cozy timber & lime-plaster home with wooden bed, storage chest, crackling stone hearth, lantern table & SE doorway!
+ */
+export const SMALL_HOUSE_INTERIOR_DEF: InteriorRoomDef = {
+  id: 'small-house',
+  name: 'Small Highland House',
+  textureKey: 'smallHouseInterior',
+  originOffsetX: -160,
+  originOffsetY: -108,
+  minTx: 0.4,
+  maxTx: 5.35,
+  minTy: 0.4,
+  maxTy: 5.15,
+  spawnTx: 4.15,
+  spawnTy: 2.85,
+  spawnFacing: 'NW',
+  obstacles: [
+    // Wooden bed along the NW-West wall (including front footboard posts)
+    { minTx: 0.0, maxTx: 2.45, minTy: 1.85, maxTy: 5.2 },
+    // Nightstand & firewood basket along the NW wall
+    { minTx: 0.0, maxTx: 1.35, minTy: 0.25, maxTy: 2.1 },
+    // Storage chest, stone hearth fireplace & lantern table along the NE wall
+    { minTx: 0.3, maxTx: 5.45, minTy: 0.0, maxTy: 1.55 },
+  ],
+  interactables: [
+    {
+      id: 'house-exit',
+      label: 'Exit House',
+      tx: 5.35,
+      ty: 2.65,
+      radius: 0.9,
+      action: 'exit',
+    },
+    {
+      id: 'house-chest',
+      label: 'Open Storage Chest',
+      tx: 1.55,
+      ty: 1.85,
+      radius: 0.8,
+      action: 'open_chest',
+    },
+    {
+      id: 'house-hearth',
+      label: 'Warm by Hearth',
+      tx: 3.25,
+      ty: 1.85,
+      radius: 0.85,
+      action: 'inspect_hearth',
+    },
+    {
+      id: 'house-bed',
+      label: 'Inspect Bed',
+      tx: 2.45,
+      ty: 3.35,
+      radius: 0.8,
       action: 'inspect_bed',
     },
   ],

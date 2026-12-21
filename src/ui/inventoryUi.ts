@@ -19,13 +19,17 @@ export class InventoryUi {
 
   private readonly inventory: PlayerInventory;
   private readonly onToggleCallback: (open: boolean) => void;
+  private readonly onOpenBuildMenu?: () => void;
 
   private readonly quickbarDock: HTMLElement;
   private readonly activeLabelEl: HTMLElement;
   private readonly toastEl: HTMLElement;
+  private readonly promptRowEl: HTMLElement;
   private readonly interactPromptEl: HTMLButtonElement;
+  private readonly secondaryPromptEl: HTMLButtonElement;
   private readonly quickbarSlotEls: HTMLButtonElement[] = [];
   private onInteractPromptClick?: () => void;
+  private onSecondaryPromptClick?: () => void;
 
   private readonly modalBackdrop: HTMLElement;
   private readonly capacityBadgeEl: HTMLElement;
@@ -35,9 +39,15 @@ export class InventoryUi {
   private grabbedSlotIdx: number | null = null;
   private toastTimer = 0;
 
-  constructor(root: HTMLElement, inventory: PlayerInventory, onToggle: (open: boolean) => void) {
+  constructor(
+    root: HTMLElement,
+    inventory: PlayerInventory,
+    onToggle: (open: boolean) => void,
+    onOpenBuildMenu?: () => void,
+  ) {
     this.inventory = inventory;
     this.onToggleCallback = onToggle;
+    this.onOpenBuildMenu = onOpenBuildMenu;
 
     // 1. Bottom-center Minecraft-style Quickbar Dock
     this.quickbarDock = document.createElement('div');
@@ -47,6 +57,9 @@ export class InventoryUi {
     this.toastEl.className = 'hud-toast';
     this.toastEl.style.opacity = '0';
 
+    this.promptRowEl = document.createElement('div');
+    this.promptRowEl.className = 'interact-prompt-row';
+
     this.interactPromptEl = document.createElement('button');
     this.interactPromptEl.type = 'button';
     this.interactPromptEl.className = 'interact-prompt hidden';
@@ -55,6 +68,16 @@ export class InventoryUi {
       this.interactPromptEl.blur();
       this.onInteractPromptClick?.();
     });
+
+    this.secondaryPromptEl = document.createElement('button');
+    this.secondaryPromptEl.type = 'button';
+    this.secondaryPromptEl.className = 'interact-prompt interact-prompt-secondary hidden';
+    this.secondaryPromptEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.secondaryPromptEl.blur();
+      this.onSecondaryPromptClick?.();
+    });
+    this.promptRowEl.append(this.interactPromptEl, this.secondaryPromptEl);
 
     this.activeLabelEl = document.createElement('div');
     this.activeLabelEl.className = 'quickbar-item-name';
@@ -77,7 +100,7 @@ export class InventoryUi {
       barFrame.appendChild(btn);
     }
 
-    // Bag toggle button right beside slot 9
+    // Bag & Build toggle buttons right beside slot 9
     const bagBtn = document.createElement('button');
     bagBtn.type = 'button';
     bagBtn.className = 'inv-slot inv-bag-btn';
@@ -90,7 +113,19 @@ export class InventoryUi {
     });
     barFrame.appendChild(bagBtn);
 
-    this.quickbarDock.append(this.toastEl, this.interactPromptEl, this.activeLabelEl, barFrame);
+    const buildBtn = document.createElement('button');
+    buildBtn.type = 'button';
+    buildBtn.className = 'inv-slot inv-build-btn';
+    buildBtn.title = 'Open Build Plans (B)';
+    buildBtn.innerHTML = `<span class="bag-title">BUILD</span><span class="slot-key">B</span>`;
+    buildBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      buildBtn.blur();
+      this.onOpenBuildMenu?.();
+    });
+    barFrame.appendChild(buildBtn);
+
+    this.quickbarDock.append(this.toastEl, this.promptRowEl, this.activeLabelEl, barFrame);
     root.appendChild(this.quickbarDock);
 
     // 2. Expandable Backpack Inventory Modal
@@ -242,6 +277,8 @@ export class InventoryUi {
     const def: ItemDef = getItemDef(stack.itemId);
     const statBits: string[] = [];
     if (def.chopPower) statBits.push(`Woodcutting +${def.chopPower}`);
+    if (def.minePower) statBits.push(`Mining +${def.minePower}`);
+    if (def.buildPower) statBits.push(`Build Speed +${def.buildPower}/hit`);
     if (def.attackPower) statBits.push(`Damage ${def.attackPower}`);
     if (def.healAmount) statBits.push(`Heals +${def.healAmount} HP`);
     const statLine = statBits.length > 0 ? `<div class="inv-tooltip-stats">${statBits.join(' · ')}</div>` : '';
@@ -273,14 +310,26 @@ export class InventoryUi {
     this.render();
   }
 
-  setInteractPrompt(label: string | null, onClick?: () => void): void {
+  setInteractPrompt(
+    label: string | null,
+    onClick?: () => void,
+    secondary?: { key: string; label: string; onClick: () => void } | null,
+  ): void {
     this.onInteractPromptClick = onClick;
     if (!label) {
       this.interactPromptEl.classList.add('hidden');
-      return;
+    } else {
+      this.interactPromptEl.innerHTML = `<span class="keycap">E</span> <span>${label}</span>`;
+      this.interactPromptEl.classList.remove('hidden');
     }
-    this.interactPromptEl.innerHTML = `<span class="keycap">E</span> <span>${label}</span>`;
-    this.interactPromptEl.classList.remove('hidden');
+
+    this.onSecondaryPromptClick = secondary?.onClick;
+    if (!secondary) {
+      this.secondaryPromptEl.classList.add('hidden');
+    } else {
+      this.secondaryPromptEl.innerHTML = `<span class="keycap">${secondary.key}</span> <span>${secondary.label}</span>`;
+      this.secondaryPromptEl.classList.remove('hidden');
+    }
   }
 
   showToast(message: string): void {

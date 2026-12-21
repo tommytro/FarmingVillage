@@ -4,14 +4,22 @@ import { loadAllSpriteImages } from './art/spriteLoader';
 import { PixelCamera, type ZoomTier } from './engine/camera';
 import { InputManager } from './engine/input';
 import type { Season } from './engine/palette';
+import { BUILDING_DEFS, BuildingManager, type BuildingDefId, type BuildingFacing } from './sim/buildings';
 import { PlayerInventory, QUICKBAR_SIZE } from './sim/inventory';
+import { BuildingUi } from './ui/buildingUi';
+import { BuildMenuUi } from './ui/buildMenuUi';
 import { PrototypeHud } from './ui/hud';
 import { InventoryUi } from './ui/inventoryUi';
 import { EnvironmentSystem, type TimePreset, type WeatherKind } from './world/environment';
-import { InteriorScene, TENT_INTERIOR_DEF } from './world/interiorScene';
+import {
+  InteriorScene,
+  LARGE_TENT_INTERIOR_DEF,
+  SMALL_HOUSE_INTERIOR_DEF,
+  TENT_INTERIOR_DEF,
+} from './world/interiorScene';
 import { PickupSystem } from './world/pickups';
 import { Player } from './world/player';
-import { WorldMap, type BuildingDoorway } from './world/worldMap';
+import { WorldMap, type BuildingDoorway, type PlacementValidation } from './world/worldMap';
 
 async function bootstrap(): Promise<void> {
   // Art Bible v1.0: enforce nearest-neighbor scaling on EVERY texture (zero mixels!)
@@ -59,31 +67,55 @@ async function bootstrap(): Promise<void> {
 
   let currentSeason: Season = 'summer'; // Core Clear-Sky Highland 40 anchor!
   const world = new WorldMap(atlas, currentSeason);
-  const tentInterior = new InteriorScene(atlas, TENT_INTERIOR_DEF);
+  const interiors = new Map<string, InteriorScene>([
+    ['camp-tent', new InteriorScene(atlas, TENT_INTERIOR_DEF)],
+    ['large-tent', new InteriorScene(atlas, LARGE_TENT_INTERIOR_DEF)],
+    ['small-house', new InteriorScene(atlas, SMALL_HOUSE_INTERIOR_DEF)],
+  ]);
+  let activeInterior: InteriorScene = interiors.get('camp-tent')!;
   const player = new Player(atlas);
   const inventory = new PlayerInventory();
+  const buildings = new BuildingManager();
+  buildings.registerBuilding({
+    id: 'camp-tent',
+    defId: 'camp_tent',
+    tier: 0,
+    state: 'active',
+    tx: 25.4,
+    ty: 25.4,
+    facing: 'SE',
+    delivered: {},
+    workDone: 0,
+    workRequired: 0,
+  });
   const pickups = new PickupSystem(atlas);
 
   // Separate scene roots inside worldContainer so Overworld <-> Interior swaps cleanly!
   const overworldRoot = new Container();
   overworldRoot.addChild(world.groundLayer);
   overworldRoot.addChild(world.decalLayer);
+  overworldRoot.addChild(world.shadowLayer);
   overworldRoot.addChild(pickups.layer);
   overworldRoot.addChild(world.objectLayer);
+  overworldRoot.addChild(world.placementOverlayLayer);
   overworldRoot.addChild(player.vfxLayer);
   overworldRoot.addChild(worldEffectsLayer);
 
   const interiorRoot = new Container();
   interiorRoot.visible = false;
-  interiorRoot.addChild(tentInterior.root);
+  for (const scene of interiors.values()) {
+    scene.root.visible = false;
+    scene.glowLayer.visible = false;
+    interiorRoot.addChild(scene.root);
+    worldGlowContainer.addChild(scene.glowLayer);
+  }
 
+  world.shadowLayer.addChild(player.shadowSprite);
   world.objectLayer.addChild(player.sprite);
 
   worldContainer.addChild(overworldRoot);
   worldContainer.addChild(interiorRoot);
   worldGlowContainer.addChild(world.glowLayer);
-  tentInterior.glowLayer.visible = false;
-  worldGlowContainer.addChild(tentInterior.glowLayer);
 
   // Smooth dark-ink curtain for RPG exterior <-> interior scene transitions
   const fadeCurtain = document.createElement('div');
@@ -121,8 +153,14 @@ async function bootstrap(): Promise<void> {
   const setSeason = (season: Season) => {
     currentSeason = season;
     world.rebuildTextures(season);
+    for (const inst of buildings.getAll()) {
+      world.syncBuildingVisual(inst, buildings);
+    }
     if (activeScene === 'overworld') {
       camera.setWorldBounds(world.cameraBounds);
+      if (!world.shadowLayer.children.includes(player.shadowSprite)) {
+        world.shadowLayer.addChild(player.shadowSprite);
+      }
       if (!world.objectLayer.children.includes(player.sprite)) {
         world.objectLayer.addChild(player.sprite);
       }
@@ -162,44 +200,150 @@ async function bootstrap(): Promise<void> {
   hud.setActiveWeather('clear');
   hud.setActiveZoom('closeup', camera.viewportWidth, camera.viewportHeight);
 
-  const inventoryUi = new InventoryUi(hudEl, inventory, (open) => {
-    input.uiBlocking = open;
+  let buildingUi!: BuildingUi;
+  let buildMenuUi!: BuildMenuUi;
+  let placementDefId: BuildingDefId | null = null;
+  let placementFacing: BuildingFacing = 'SE';
+  let lastPlacementCheck: PlacementValidation | null = null;
+
+  const syncUiBlocking = () => {
+    input.uiBlocking = isTransitioning || inventoryUi.isOpen || buildingUi.isOpen || buildMenuUi.isMenuOpen;
+    input.placementMode = placementDefId !== null && !input.uiBlocking && activeScene === 'overworld';
+  };
+
+  const exitPlacementMode = () => {
+    placementDefId = null;
+    lastPlacementCheck = null;
+    buildMenuUi.setPlacementBanner(false);
+    world.updatePlacementPreview(false, null, placementFacing, 0, 0, player.tx, player.ty, buildings);
+    syncUiBlocking();
+  };
+
+  const enterPlacementMode = (defId: BuildingDefId) => {
+    if (activeScene !== 'overworld') {
+      inventoryUi.showToast('Step outside to place building plans on the ground!');
+      return;
+    }
+    placementDefId = defId;
+    placementFacing = 'SE';
+    syncUiBlocking();
+    inventoryUi.showToast('Move cursor to choose a spot · Press R to rotate · Left-click to place plan.');
+  };
+
+  const inventoryUi = new InventoryUi(
+    hudEl,
+    inventory,
+    (open) => {
+      if (open) {
+        if (buildingUi.isOpen) buildingUi.close();
+        if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
+        if (placementDefId) exitPlacementMode();
+      }
+      syncUiBlocking();
+    },
+    () => {
+      if (activeScene !== 'overworld') {
+        inventoryUi.showToast('Step outside to open Village Build Plans!');
+        return;
+      }
+      buildMenuUi.toggleMenu();
+    },
+  );
+
+  buildMenuUi = new BuildMenuUi(hudEl, {
+    onToggleMenuOpen: (open) => {
+      if (open) {
+        if (inventoryUi.isOpen) inventoryUi.setOpen(false);
+        if (buildingUi.isOpen) buildingUi.close();
+        if (placementDefId) exitPlacementMode();
+      }
+      syncUiBlocking();
+    },
+    onSelectBlueprint: (defId) => enterPlacementMode(defId),
+    onRotatePlacement: () => {
+      if (!placementDefId) return;
+      placementFacing = placementFacing === 'SE' ? 'SW' : 'SE';
+    },
+    onCancelPlacement: () => exitPlacementMode(),
+  });
+
+  buildingUi = new BuildingUi(hudEl, buildings, inventory, {
+    onToggleOpen: (open) => {
+      if (open) {
+        if (inventoryUi.isOpen) inventoryUi.setOpen(false);
+        if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
+        if (placementDefId) exitPlacementMode();
+      }
+      syncUiBlocking();
+    },
+    onStartBuild: (buildingId) => {
+      if (buildings.startBuild(buildingId)) {
+        const inst = buildings.get(buildingId);
+        if (inst) {
+          world.syncBuildingVisual(inst, buildings);
+          inventoryUi.showToast(
+            `Construction started! Equip Builder's Hammer (Key 4) and strike the site (0/${inst.workRequired}).`,
+          );
+        }
+      }
+    },
+    onCancelRefund: (buildingId) => {
+      buildings.cancelAndRefund(buildingId, inventory);
+      const inst = buildings.get(buildingId);
+      if (inst) world.syncBuildingVisual(inst, buildings);
+      inventoryUi.showToast('Construction cancelled — materials returned to your pack.');
+    },
+    onRemovePlan: (buildingId) => {
+      if (buildings.removePlan(buildingId, inventory)) {
+        world.removeBuildingPlanVisual(buildingId);
+        inventoryUi.showToast('Building plan removed — any deposited materials returned.');
+      }
+    },
+    onToast: (msg) => inventoryUi.showToast(msg),
   });
 
   const runSceneFade = (onSwap: () => void) => {
     if (isTransitioning) return;
     isTransitioning = true;
-    input.uiBlocking = true;
+    syncUiBlocking();
     fadeCurtain.classList.add('active');
     window.setTimeout(() => {
       onSwap();
       fadeCurtain.classList.remove('active');
       window.setTimeout(() => {
         isTransitioning = false;
-        input.uiBlocking = inventoryUi.isOpen;
+        syncUiBlocking();
       }, 200);
     }, 200);
   };
 
   const enterBuilding = (doorway: BuildingDoorway) => {
+    const targetInterior = interiors.get(doorway.interiorId);
+    if (!targetInterior) return;
     runSceneFade(() => {
       activeScene = 'interior';
       activeDoorway = doorway;
+      activeInterior = targetInterior;
 
       overworldRoot.visible = false;
       world.glowLayer.visible = false;
       interiorRoot.visible = true;
-      tentInterior.glowLayer.visible = true;
+      for (const scene of interiors.values()) {
+        const isCur = scene === activeInterior;
+        scene.root.visible = isCur;
+        scene.glowLayer.visible = isCur;
+      }
       weatherLayer.visible = false; // Sheltered & dry inside!
 
       app.renderer.background.color = 0x16181d;
-      tentInterior.objectLayer.addChild(player.sprite);
-      player.teleportTo(tentInterior.def.spawnTx, tentInterior.def.spawnTy, tentInterior.def.spawnFacing);
+      player.shadowSprite.visible = false;
+      activeInterior.objectLayer.addChild(player.sprite);
+      player.teleportTo(activeInterior.def.spawnTx, activeInterior.def.spawnTy, activeInterior.def.spawnFacing);
 
-      camera.setWorldBounds(tentInterior.cameraBounds);
+      camera.setWorldBounds(activeInterior.cameraBounds);
       const pPos = player.screenPos;
       camera.follow(pPos.x, pPos.y - 10, 1, true);
-      hud?.setLocation(tentInterior.def.name);
+      hud?.setLocation(activeInterior.def.name);
       inventoryUi.setInteractPrompt(null);
     });
   };
@@ -212,12 +356,19 @@ async function bootstrap(): Promise<void> {
       activeDoorway = null;
 
       interiorRoot.visible = false;
-      tentInterior.glowLayer.visible = false;
+      for (const scene of interiors.values()) {
+        scene.root.visible = false;
+        scene.glowLayer.visible = false;
+      }
       overworldRoot.visible = true;
       world.glowLayer.visible = true;
       weatherLayer.visible = true;
 
       app.renderer.background.color = 0x1e322c;
+      player.shadowSprite.visible = true;
+      if (!world.shadowLayer.children.includes(player.shadowSprite)) {
+        world.shadowLayer.addChild(player.shadowSprite);
+      }
       world.objectLayer.addChild(player.sprite);
       player.teleportTo(door.returnTx, door.returnTy, door.returnFacing);
 
@@ -230,29 +381,63 @@ async function bootstrap(): Promise<void> {
   };
 
   const handleContextInteract = () => {
-    if (isTransitioning) return;
+    if (isTransitioning || buildingUi.isOpen) return;
     if (activeScene === 'overworld') {
       const door = world.findNearbyDoorway(player.tx, player.ty);
       if (door) {
         enterBuilding(door);
+        return;
+      }
+      const nearBld = world.findNearbyBuilding(player.tx, player.ty, buildings);
+      if (nearBld) {
+        buildingUi.openFor(nearBld.id);
       }
       return;
     }
-    const nearby = tentInterior.findNearbyInteractable(player.tx, player.ty);
+    const nearby = activeInterior.findNearbyInteractable(player.tx, player.ty);
     if (!nearby) return;
     if (nearby.action === 'exit') {
       exitBuilding();
-    } else if (nearby.action === 'open_pack') {
+    } else if (nearby.action === 'open_pack' || nearby.action === 'open_chest') {
       inventoryUi.setOpen(true);
+    } else if (nearby.action === 'inspect_hearth') {
+      inventoryUi.showToast('A warm stone hearth crackling softly inside your Highland home.');
     } else if (nearby.action === 'inspect_bed') {
-      inventoryUi.showToast('Your warm wool sleeping bag — ready whenever you need a breather.');
+      inventoryUi.showToast('Your cozy bed — ready whenever you need a breather.');
     }
   };
 
-  // Wire active Quickbar tool/weapon usage: Axe -> trees/stumps, Pickaxe -> rocks & iron ore deposits!
+  // Wire active Quickbar tool/weapon usage: Axe -> trees, Pickaxe -> rocks/ore, Hammer -> active construction!
   player.onToolImpact = () => {
     if (activeScene !== 'overworld') return;
     const sel = inventory.getSelectedEntry();
+    if (sel?.def.toolKind === 'hammer') {
+      const site = world.findBuildingToHammer(player.tx, player.ty, buildings);
+      if (site) {
+        const outcome = buildings.applyHammerHit(site.id, sel.def.buildPower ?? 1);
+        if (outcome.applied) {
+          world.shakeBuilding(site.id);
+          player.spawnBuildBurst(site.hitX, site.hitY, outcome.completed);
+          const inst = buildings.get(site.id);
+          if (inst) {
+            const needsTerrainRebake = world.syncBuildingVisual(inst, buildings);
+            if (needsTerrainRebake) {
+              // Organic ground blending! Re-bake terrain so dirt yard & cobble doorstep blend seamlessly!
+              setSeason(currentSeason);
+            }
+          }
+          if (outcome.completed) {
+            inventoryUi.showToast(`Construction Complete! ${outcome.newTierName} built!`);
+          } else {
+            inventoryUi.showToast(`Building... (${outcome.workDone} / ${outcome.workRequired} hits)`);
+          }
+        }
+      } else if (world.findNearbyBuilding(player.tx, player.ty, buildings)) {
+        inventoryUi.showToast('Open the Building UI to supply materials & Start Build before hammering!');
+      }
+      return;
+    }
+
     if (sel?.def.toolKind === 'axe') {
       const tree = world.findChoppableInFront(player.tx, player.ty, player.facing);
       if (tree) {
@@ -268,6 +453,8 @@ async function bootstrap(): Promise<void> {
             inventoryUi.showToast('Stump cleared! (+1 Timber Log)');
           }
         }
+      } else if (world.findBuildingToHammer(player.tx, player.ty, buildings)) {
+        inventoryUi.showToast("Equip Builder's Hammer (Key 4) to build!");
       } else if (world.findMinableInFront(player.tx, player.ty, player.facing)) {
         inventoryUi.showToast('Equip Iron Pickaxe (Key 2) to mine rocks & iron ore!');
       }
@@ -289,6 +476,8 @@ async function bootstrap(): Promise<void> {
             inventoryUi.showToast('Boulder broken! Collect the Highland Stone.');
           }
         }
+      } else if (world.findBuildingToHammer(player.tx, player.ty, buildings)) {
+        inventoryUi.showToast("Equip Builder's Hammer (Key 4) to build!");
       } else if (world.findChoppableInFront(player.tx, player.ty, player.facing)) {
         inventoryUi.showToast("Equip Woodsman's Axe (Key 1) to chop trees!");
       }
@@ -299,15 +488,29 @@ async function bootstrap(): Promise<void> {
     handleContextInteract();
   });
 
+  input.onPress('KeyU', () => {
+    if (activeScene !== 'overworld' || isTransitioning) return;
+    if (buildingUi.isOpen) {
+      buildingUi.close();
+      return;
+    }
+    const nearBld = world.findNearbyBuilding(player.tx, player.ty, buildings);
+    if (nearBld) {
+      buildingUi.openFor(nearBld.id);
+    }
+  });
+
   input.onAction('use', () => {
     if (activeScene !== 'overworld') return;
     const sel = inventory.getSelectedEntry();
-    if (sel?.def.toolKind === 'axe' || sel?.def.toolKind === 'pickaxe') {
+    if (sel?.def.toolKind === 'axe' || sel?.def.toolKind === 'pickaxe' || sel?.def.toolKind === 'hammer') {
       player.triggerAction('tool', input);
       return;
     }
     if (sel?.def.toolKind === 'sword') {
-      if (world.findChoppableInFront(player.tx, player.ty, player.facing)) {
+      if (world.findBuildingToHammer(player.tx, player.ty, buildings)) {
+        inventoryUi.showToast("Equip Builder's Hammer (Key 4) to build!");
+      } else if (world.findChoppableInFront(player.tx, player.ty, player.facing)) {
         inventoryUi.showToast("Equip Woodsman's Axe (Key 1) to chop trees!");
       } else if (world.findMinableInFront(player.tx, player.ty, player.facing)) {
         inventoryUi.showToast('Equip Iron Pickaxe (Key 2) to mine rocks & iron ore!');
@@ -316,7 +519,9 @@ async function bootstrap(): Promise<void> {
       return;
     }
     // No action bound to this item (or empty slot): never trigger a fallback tool/axe swing!
-    if (world.findChoppableInFront(player.tx, player.ty, player.facing)) {
+    if (world.findBuildingToHammer(player.tx, player.ty, buildings)) {
+      inventoryUi.showToast("Requires Builder's Hammer (Key 4) to build!");
+    } else if (world.findChoppableInFront(player.tx, player.ty, player.facing)) {
       inventoryUi.showToast("Requires Woodsman's Axe (Key 1) to chop trees!");
     } else if (world.findMinableInFront(player.tx, player.ty, player.facing)) {
       inventoryUi.showToast('Requires Iron Pickaxe (Key 2) to mine rocks & iron ore!');
@@ -326,23 +531,71 @@ async function bootstrap(): Promise<void> {
     if (activeScene === 'overworld') player.triggerAction('dodge', input);
   });
 
-  // Minecraft-style Quickbar selection (Keys 1-9 & Scroll Wheel) + Pack toggle (I / Tab / B / Esc)
+  input.onAction('place', () => {
+    if (!placementDefId || !lastPlacementCheck) return;
+    if (!lastPlacementCheck.valid) {
+      inventoryUi.showToast(`Cannot place here: ${lastPlacementCheck.reason}`);
+      return;
+    }
+    const placed = buildings.placePlan(
+      placementDefId,
+      lastPlacementCheck.gridTx,
+      lastPlacementCheck.gridTy,
+      placementFacing,
+    );
+    world.placeBuildingPlanVisual(placed, buildings);
+    const tName = (BUILDING_DEFS[placed.defId].tiers[1] ?? BUILDING_DEFS[placed.defId].tiers[0]).name;
+    exitPlacementMode();
+    inventoryUi.showToast(`${tName} plan placed! Walk up and press E to supply materials.`);
+  });
+
+  input.onAction('cancel_place', () => {
+    if (placementDefId) exitPlacementMode();
+  });
+
+  input.onPress('KeyR', () => {
+    if (placementDefId && !input.uiBlocking) {
+      placementFacing = placementFacing === 'SE' ? 'SW' : 'SE';
+    }
+  });
+
+  // Minecraft-style Quickbar selection (Keys 1-9 & Scroll Wheel) + Pack (I / Tab) + Build Menu (B) + Esc
   for (let i = 0; i < QUICKBAR_SIZE; i++) {
     input.onPress(`Digit${i + 1}`, () => {
-      if (!inventoryUi.isOpen) inventory.selectQuickbar(i);
+      if (!inventoryUi.isOpen && !buildingUi.isOpen && !buildMenuUi.isMenuOpen) inventory.selectQuickbar(i);
     });
   }
-  input.onScroll((dir) => inventory.cycleQuickbar(dir));
-  input.onPress('KeyI', () => inventoryUi.toggle());
-  input.onPress('KeyB', () => inventoryUi.toggle());
-  input.onPress('Tab', () => inventoryUi.toggle());
+  input.onScroll((dir) => {
+    if (!buildingUi.isOpen && !buildMenuUi.isMenuOpen) inventory.cycleQuickbar(dir);
+  });
+  input.onPress('KeyI', () => {
+    if (buildingUi.isOpen) buildingUi.close();
+    else if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
+    else inventoryUi.toggle();
+  });
+  input.onPress('Tab', () => {
+    if (buildingUi.isOpen) buildingUi.close();
+    else if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
+    else inventoryUi.toggle();
+  });
+  input.onPress('KeyB', () => {
+    if (activeScene !== 'overworld' || isTransitioning) return;
+    if (placementDefId) {
+      exitPlacementMode();
+      return;
+    }
+    buildMenuUi.toggleMenu();
+  });
   input.onPress('Escape', () => {
-    if (inventoryUi.isOpen) inventoryUi.setOpen(false);
+    if (placementDefId) exitPlacementMode();
+    else if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
+    else if (buildingUi.isOpen) buildingUi.close();
+    else if (inventoryUi.isOpen) inventoryUi.setOpen(false);
   });
   input.onPress('F3', () => {
     const next = !world.showDebugHitboxes;
     world.showDebugHitboxes = next;
-    tentInterior.showDebugHitboxes = next;
+    for (const scene of interiors.values()) scene.showDebugHitboxes = next;
     inventoryUi.showToast(next ? 'Hitbox Debug Overlay: ON (F3)' : 'Hitbox Debug Overlay: OFF');
   });
 
@@ -367,7 +620,7 @@ async function bootstrap(): Promise<void> {
     const dt = Math.min(0.05, ticker.deltaMS / 1000);
     elapsedSec += dt;
 
-    const activeWorld = activeScene === 'overworld' ? world : tentInterior;
+    const activeWorld = activeScene === 'overworld' ? world : activeInterior;
     player.update(dt, input, activeWorld);
     inventoryUi.update(dt);
 
@@ -386,17 +639,82 @@ async function bootstrap(): Promise<void> {
 
     if (activeScene === 'overworld') {
       pickups.update(dt, player.tx, player.ty, inventory, (label) => inventoryUi.showToast(label));
+      player.updateShadowLight(env.shadowState);
       world.updateOcclusion(pPos.x, pPos.y, player.sprite.zIndex, dt);
-      world.update(dt, env.emissiveStrength, elapsedSec);
+      world.update(dt, env.emissiveStrength, elapsedSec, env.shadowState, pPos.x, pPos.y);
       world.drawPlayerDebugHitbox(pPos.x, pPos.y);
 
-      const nearDoor = !isTransitioning && !inventoryUi.isOpen ? world.findNearbyDoorway(player.tx, player.ty) : null;
-      inventoryUi.setInteractPrompt(nearDoor ? nearDoor.label : null, nearDoor ? () => enterBuilding(nearDoor) : undefined);
+      const blocked = isTransitioning || inventoryUi.isOpen || buildingUi.isOpen || buildMenuUi.isMenuOpen;
+      if (placementDefId && !blocked) {
+        const worldMouse = input.hasMouse
+          ? camera.clientToWorld(input.mouseClientX, input.mouseClientY)
+          : { x: pPos.x + 48, y: pPos.y + 24 };
+        lastPlacementCheck = world.updatePlacementPreview(
+          true,
+          placementDefId,
+          placementFacing,
+          worldMouse.x,
+          worldMouse.y,
+          player.tx,
+          player.ty,
+          buildings,
+        );
+        const tLabel = (BUILDING_DEFS[placementDefId].tiers[1] ?? BUILDING_DEFS[placementDefId].tiers[0]).name;
+        buildMenuUi.setPlacementBanner(
+          true,
+          tLabel,
+          placementFacing,
+          Boolean(lastPlacementCheck?.valid),
+          lastPlacementCheck?.reason ?? '',
+        );
+        inventoryUi.setInteractPrompt(null);
+      } else {
+        if (lastPlacementCheck) {
+          lastPlacementCheck = null;
+          world.updatePlacementPreview(false, null, placementFacing, 0, 0, player.tx, player.ty, buildings);
+        }
+        const nearDoor = !blocked ? world.findNearbyDoorway(player.tx, player.ty) : null;
+        const nearBld = !blocked ? world.findNearbyBuilding(player.tx, player.ty, buildings) : null;
+        const nearInst = nearBld ? buildings.get(nearBld.id) : undefined;
+
+        if (nearDoor && nearInst) {
+          const nextTier = buildings.getNextTierDef(nearInst);
+          inventoryUi.setInteractPrompt(
+            nearDoor.label,
+            () => enterBuilding(nearDoor),
+            nextTier
+              ? { key: 'U', label: `Upgrade → ${nextTier.name}`, onClick: () => buildingUi.openFor(nearInst.id) }
+              : { key: 'U', label: 'Building Info', onClick: () => buildingUi.openFor(nearInst.id) },
+          );
+        } else if (nearInst) {
+          if (nearInst.state === 'building') {
+            inventoryUi.setInteractPrompt(
+              `Inspect Build Site (${nearInst.workDone}/${nearInst.workRequired} Hammer Hits)`,
+              () => buildingUi.openFor(nearInst.id),
+            );
+          } else if (nearInst.state === 'supplying') {
+            const nextTier = buildings.getNextTierDef(nearInst);
+            inventoryUi.setInteractPrompt(
+              `Supply ${nextTier?.name ?? 'Building'} Plan`,
+              () => buildingUi.openFor(nearInst.id),
+            );
+          } else {
+            const nextTier = buildings.getNextTierDef(nearInst);
+            inventoryUi.setInteractPrompt(
+              nextTier ? `Upgrade → ${nextTier.name}` : 'Building Info',
+              () => buildingUi.openFor(nearInst.id),
+            );
+          }
+        } else {
+          inventoryUi.setInteractPrompt(null);
+        }
+      }
     } else {
-      tentInterior.update(env.emissiveStrength, elapsedSec, pPos.x, pPos.y);
+      activeInterior.update(env.emissiveStrength, elapsedSec, pPos.x, pPos.y);
 
       // Explicit Interact (E) required to exit as well as enter (no accidental walk-out!)
-      const nearProp = !isTransitioning && !inventoryUi.isOpen ? tentInterior.findNearbyInteractable(player.tx, player.ty) : null;
+      const nearProp =
+        !isTransitioning && !inventoryUi.isOpen ? activeInterior.findNearbyInteractable(player.tx, player.ty) : null;
       inventoryUi.setInteractPrompt(nearProp ? nearProp.label : null, nearProp ? handleContextInteract : undefined);
     }
 
