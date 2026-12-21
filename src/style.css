@@ -1275,6 +1275,156 @@ body {
   text-align: right;
 }
 
+/* Interactive Highland World Map Modal */
+.hud-map-btn {
+  margin-left: 8px;
+  padding: 4px 8px;
+  font-size: 10.5px;
+  border-color: var(--grass);
+  background: rgba(42, 64, 42, 0.92);
+}
+
+.hud-map-btn:hover {
+  background: #4e7b3c;
+}
+
+.map-modal-card {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(860px, 95vw);
+  max-height: 90vh;
+  overflow-y: auto;
+  background: rgba(30, 32, 36, 0.97);
+}
+
+.map-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.map-body-grid {
+  display: grid;
+  grid-template-columns: 540px 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+.map-canvas-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.map-canvas {
+  width: 540px;
+  height: 310px;
+  border: 2px solid var(--amber-deep);
+  background: #262422;
+  image-rendering: pixelated;
+  cursor: crosshair;
+  display: block;
+}
+
+.map-tooltip {
+  font-size: 11px;
+  color: var(--parchment);
+  background: rgba(18, 20, 24, 0.92);
+  border: 1px solid var(--slate-mid);
+  padding: 6px 9px;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.map-side-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 346px;
+}
+
+.map-legend-box {
+  background: rgba(20, 22, 26, 0.9);
+  border: 2px solid var(--slate-mid);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.map-legend-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 8px;
+  font-size: 10.5px;
+  color: var(--parchment);
+}
+
+.map-legend-grid span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.map-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border: 1px solid #1e2024;
+  flex-shrink: 0;
+}
+
+.dot-hero { background: #62f28a; border-radius: 50%; }
+.dot-bld { background: #d6886e; }
+.dot-chest { background: #c09266; }
+.dot-farm { background: #7e644c; }
+.dot-pin { background: #eab444; }
+.dot-danger { background: #c24a44; }
+
+.map-poi-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.map-poi-item {
+  background: rgba(20, 22, 26, 0.92);
+  border: 1px solid var(--slate-mid);
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.map-poi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ivory);
+}
+
+.map-poi-desc {
+  font-size: 10.5px;
+  color: var(--parchment-dim);
+  line-height: 1.35;
+}
+
+.map-poi-undiscovered {
+  font-size: 10.5px;
+  color: var(--slate-light);
+  border: 1px dashed var(--slate-mid);
+  padding: 7px 9px;
+  line-height: 1.35;
+}
+
 .placement-title {
   font-size: 12px;
   font-weight: 700;

@@ -9,6 +9,7 @@ export interface HudCallbacks {
   onWeatherChange: (weather: WeatherKind) => void;
   onZoomChange: (tier: ZoomTier) => void;
   onOpenSystemMenu: () => void;
+  onOpenMap?: () => void;
   onDebugDamage?: (amount: number) => void;
 }
 
@@ -54,6 +55,15 @@ export class PrototypeHud {
       </div>
     `;
     this.subtitleEl = titlePanel.querySelector('.title-sub') as HTMLElement;
+    const mapBtn = document.createElement('button');
+    mapBtn.type = 'button';
+    mapBtn.className = 'pixel-btn hud-map-btn';
+    mapBtn.textContent = 'Map [M]';
+    mapBtn.title = 'Open Highland World Map (M)';
+    mapBtn.addEventListener('click', () => {
+      mapBtn.blur();
+      callbacks.onOpenMap?.();
+    });
     const menuBtn = document.createElement('button');
     menuBtn.type = 'button';
     menuBtn.className = 'pixel-btn hud-menu-btn';
@@ -63,7 +73,7 @@ export class PrototypeHud {
       menuBtn.blur();
       callbacks.onOpenSystemMenu();
     });
-    titlePanel.appendChild(menuBtn);
+    titlePanel.append(mapBtn, menuBtn);
 
     // Hero Vitality (HP) Bar right below Title Badge
     this.hpBarPanelEl = document.createElement('div');
@@ -225,6 +235,7 @@ export class PrototypeHud {
       <span><span class="keycap">1-9</span> Quickbar</span>
       <span><span class="keycap">I</span> Pack</span>
       <span><span class="keycap">B</span> Build</span>
+      <span><span class="keycap">M</span> Map</span>
       <span><span class="keycap">F5</span> Save</span>
       <span><span class="keycap">Esc</span> Menu</span>
     `;

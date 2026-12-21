@@ -20,6 +20,7 @@ import type { ItemId } from '../sim/items';
 import type { DroppedPackRecord } from '../sim/playerStats';
 import type { DynamicPropSaveState, PropOverrideSaveState, WorldSaveState } from '../sim/saveSchema';
 import type { StorageChest, StorageManager } from '../sim/storage';
+import type { WorldMapState } from '../sim/worldMapState';
 import type { ShadowLightState } from './environment';
 import type { WalkableWorld } from './interiorScene';
 import { bakeForestTerrain, classifyForestGroundAt } from './terrainBaker';
@@ -3120,13 +3121,45 @@ export class WorldMap implements WalkableWorld {
       .stroke({ color: 0x62f28a, width: 1, alpha: 1 });
   }
 
-  /** Serializes compact world deltas (removed props, mutated stumps/bushes/damage, planted saplings, farmland, chests, dropped packs, enemies & blended ground) */
+  /** Lightweight read-only world snapshot for the interactive World Map modal */
+  getCartographySnapshot(): {
+    season: Season;
+    bounds: CameraBounds;
+    pondTile: { tx: number; ty: number };
+    sampleGroundAtWorld: (wx: number, wy: number) => GroundKind;
+    trees: Array<{ tx: number; ty: number; isYoung: boolean }>;
+  } {
+    const trees: Array<{ tx: number; ty: number; isYoung: boolean }> = [];
+    for (const sp of this.spawnedProps) {
+      if (sp.removed) continue;
+      const k = sp.def.kind;
+      if (
+        k === 'forestOak' ||
+        k === 'forestWoodland' ||
+        k === 'forestPine' ||
+        k === 'cypressTree' ||
+        k === 'youngTree'
+      ) {
+        trees.push({ tx: sp.def.tx, ty: sp.def.ty, isYoung: k === 'youngTree' });
+      }
+    }
+    return {
+      season: this.currentSeason,
+      bounds: this.cameraBounds,
+      pondTile: this.pondTile,
+      sampleGroundAtWorld: (wx: number, wy: number) => this.sampleGroundKind(wx, wy),
+      trees,
+    };
+  }
+
+  /** Serializes compact world deltas (removed props, mutated stumps/bushes/damage, planted saplings, farmland, chests, dropped packs, enemies, map discovery & blended ground) */
   serializeWorldState(
     buildings: BuildingManager,
     farm?: FarmManager,
     storage?: StorageManager,
     droppedPacks?: readonly DroppedPackRecord[],
     enemies?: EnemyManager,
+    mapState?: WorldMapState,
   ): WorldSaveState {
     const buildingIds = new Set(buildings.getAll().map((b) => b.id));
     const chestIds = new Set(storage ? storage.getOverworldChests().map((c) => c.id) : []);
@@ -3181,6 +3214,7 @@ export class WorldMap implements WalkableWorld {
         items: dp.items.map((s) => ({ itemId: s.itemId, count: s.count })),
       })),
       enemies: enemies?.serialize(),
+      mapDiscovery: mapState?.serialize(),
     };
   }
 

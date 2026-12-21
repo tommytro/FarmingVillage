@@ -1,0 +1,676 @@
+import type { FacingDir } from '../art/playerSprites';
+import type { CameraBounds } from '../engine/camera';
+import { screenToTile, tileToScreen } from '../engine/iso';
+import type { Season } from '../engine/palette';
+import { BUILDING_DEFS, type BuildingManager } from '../sim/buildings';
+import { getCropStage, type FarmManager } from '../sim/farming';
+import type { DroppedPackRecord } from '../sim/playerStats';
+import {
+  TOWN_BOUNDARY_RADIUS_TILES,
+  TOWN_CENTER_TX,
+  TOWN_CENTER_TY,
+  type StorageManager,
+} from '../sim/storage';
+import {
+  WORLD_POIS,
+  type CustomMapPin,
+  type PoiCategory,
+  type WorldMapState,
+  type WorldPoiDef,
+} from '../sim/worldMapState';
+import type { GroundKind } from '../world/worldMap';
+
+export interface MapSnapshot {
+  season: Season;
+  bounds: CameraBounds;
+  pondTile: { tx: number; ty: number };
+  sampleGroundAtWorld: (wx: number, wy: number) => GroundKind;
+  trees: Array<{ tx: number; ty: number; isYoung: boolean }>;
+  playerTx: number;
+  playerTy: number;
+  playerFacing: FacingDir;
+  activeScene: 'overworld' | 'interior';
+  locationLabel: string;
+  buildings: BuildingManager;
+  farm: FarmManager;
+  storage: StorageManager;
+  droppedPacks: readonly DroppedPackRecord[];
+}
+
+export interface MapUiCallbacks {
+  onToggleOpen: (open: boolean) => void;
+  getSnapshot: () => MapSnapshot;
+  onToast: (message: string) => void;
+}
+
+interface HitTarget {
+  x: number;
+  y: number;
+  radius: number;
+  title: string;
+  detail: string;
+}
+
+const POI_COLORS: Record<PoiCategory, string> = {
+  settlement: '#72A44C',
+  landmark: '#528C94',
+  danger: '#C24A44',
+  resource: '#9E9C8E',
+  wildlife: '#EAB444',
+};
+
+const POI_BADGE_LABELS: Record<PoiCategory, string> = {
+  settlement: 'Camp',
+  landmark: 'Landmark',
+  danger: 'Bandits',
+  resource: 'Ore',
+  wildlife: 'Wilds',
+};
+
+/**
+ * Charming Clear-Sky Highland 40 Interactive World Map Modal (`M` key or HUD `Map [M]` button).
+ * Uses screen-aligned 2:1 isometric projection (W = Up, D = Right, S = Down, A = Left)
+ * with Exploration Fog of War, live discovered POIs, Town Boundary ring, buildings,
+ * farms, chests, Dropped Travel Packs, and clickable Custom Waypoint Pins!
+ */
+export class MapUi {
+  isOpen = false;
+
+  private readonly mapState: WorldMapState;
+  private readonly callbacks: MapUiCallbacks;
+
+  private readonly backdropEl: HTMLElement;
+  private readonly metaEl: HTMLElement;
+  private readonly canvas: HTMLCanvasElement;
+  private readonly ctx: CanvasRenderingContext2D;
+  private readonly tooltipEl: HTMLElement;
+  private readonly poiListEl: HTMLElement;
+  private readonly townToggleBtn: HTMLButtonElement;
+  private readonly clearPinsBtn: HTMLButtonElement;
+
+  private showTownRing = true;
+  private hitTargets: HitTarget[] = [];
+  private lastBounds: CameraBounds = { minX: -740, maxX: 740, minY: 290, maxY: 1050 };
+
+  private readonly canvasW = 540;
+  private readonly canvasH = 310;
+
+  constructor(root: HTMLElement, mapState: WorldMapState, callbacks: MapUiCallbacks) {
+    this.mapState = mapState;
+    this.callbacks = callbacks;
+
+    this.backdropEl = document.createElement('div');
+    this.backdropEl.className = 'inv-modal-backdrop hidden';
+    this.backdropEl.addEventListener('click', (e) => {
+      if (e.target === this.backdropEl) this.setOpen(false);
+    });
+
+    const card = document.createElement('div');
+    card.className = 'pixel-panel map-modal-card';
+
+    // Header
+    const header = document.createElement('div');
+    header.className = 'inv-modal-header';
+    const titleWrap = document.createElement('div');
+    titleWrap.innerHTML = `<div class="inv-modal-title">Highland World Map</div>`;
+    this.metaEl = document.createElement('div');
+    this.metaEl.className = 'inv-capacity-badge';
+    titleWrap.appendChild(this.metaEl);
+
+    const headerActions = document.createElement('div');
+    headerActions.className = 'map-header-actions';
+
+    this.townToggleBtn = document.createElement('button');
+    this.townToggleBtn.type = 'button';
+    this.townToggleBtn.className = 'pixel-btn active';
+    this.townToggleBtn.textContent = 'Town Ring';
+    this.townToggleBtn.addEventListener('click', () => {
+      this.showTownRing = !this.showTownRing;
+      this.townToggleBtn.classList.toggle('active', this.showTownRing);
+      this.render();
+    });
+
+    this.clearPinsBtn = document.createElement('button');
+    this.clearPinsBtn.type = 'button';
+    this.clearPinsBtn.className = 'pixel-btn';
+    this.clearPinsBtn.textContent = 'Clear Pins';
+    this.clearPinsBtn.addEventListener('click', () => {
+      if (this.mapState.getCustomPins().length === 0) return;
+      this.mapState.clearAllPins();
+      this.callbacks.onToast('Cleared all custom map waypoint pins.');
+      this.render();
+    });
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'pixel-btn';
+    closeBtn.textContent = 'Close [M / Esc]';
+    closeBtn.addEventListener('click', () => this.setOpen(false));
+
+    headerActions.append(this.townToggleBtn, this.clearPinsBtn, closeBtn);
+    header.append(titleWrap, headerActions);
+
+    // Body: Map Canvas (Left) + Discovered POIs & Legend (Right)
+    const body = document.createElement('div');
+    body.className = 'map-body-grid';
+
+    const canvasWrap = document.createElement('div');
+    canvasWrap.className = 'map-canvas-wrap';
+
+    this.canvas = document.createElement('canvas');
+    this.canvas.width = this.canvasW;
+    this.canvas.height = this.canvasH;
+    this.canvas.className = 'map-canvas';
+    const ctx = this.canvas.getContext('2d');
+    if (!ctx) throw new Error('Map 2D context unavailable');
+    ctx.imageSmoothingEnabled = false;
+    this.ctx = ctx;
+
+    this.tooltipEl = document.createElement('div');
+    this.tooltipEl.className = 'map-tooltip';
+    this.tooltipEl.textContent = 'Left-click map to place/remove a Waypoint Pin · Right-click to remove pin · Hover markers to inspect';
+
+    canvasWrap.append(this.canvas, this.tooltipEl);
+
+    // Side Panel: Legend + Discovered POIs
+    const sideCol = document.createElement('div');
+    sideCol.className = 'map-side-col';
+
+    const legend = document.createElement('div');
+    legend.className = 'map-legend-box';
+    legend.innerHTML = `
+      <div class="inv-section-label">Map Key</div>
+      <div class="map-legend-grid">
+        <span><i class="map-dot dot-hero"></i> You</span>
+        <span><i class="map-dot dot-bld"></i> Building</span>
+        <span><i class="map-dot dot-chest"></i> Chest</span>
+        <span><i class="map-dot dot-farm"></i> Farmland</span>
+        <span><i class="map-dot dot-pin"></i> Custom Pin</span>
+        <span><i class="map-dot dot-danger"></i> Bandits</span>
+      </div>
+    `;
+
+    const poiHeader = document.createElement('div');
+    poiHeader.className = 'inv-section-label';
+    poiHeader.textContent = 'Discovered Landmarks';
+
+    this.poiListEl = document.createElement('div');
+    this.poiListEl.className = 'map-poi-list';
+
+    sideCol.append(legend, poiHeader, this.poiListEl);
+    body.append(canvasWrap, sideCol);
+
+    card.append(header, body);
+    this.backdropEl.appendChild(card);
+    root.appendChild(this.backdropEl);
+
+    // Mouse Hover & Pin Click Interactions
+    this.canvas.addEventListener('mousemove', (e) => this.handlePointerMove(e));
+    this.canvas.addEventListener('mouseleave', () => {
+      this.tooltipEl.textContent =
+        'Left-click map to place/remove a Waypoint Pin · Right-click to remove pin · Hover markers to inspect';
+    });
+    this.canvas.addEventListener('click', (e) => this.handleLeftClick(e));
+    this.canvas.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      this.handleRightClick(e);
+    });
+  }
+
+  toggle(): void {
+    this.setOpen(!this.isOpen);
+  }
+
+  setOpen(open: boolean): void {
+    if (this.isOpen === open) return;
+    this.isOpen = open;
+    this.backdropEl.classList.toggle('hidden', !open);
+    if (open) this.render();
+    this.callbacks.onToggleOpen(open);
+  }
+
+  private worldToCanvas(wx: number, wy: number): { x: number; y: number } {
+    const b = this.lastBounds;
+    const spanX = Math.max(1, b.maxX - b.minX);
+    const spanY = Math.max(1, b.maxY - b.minY);
+    return {
+      x: ((wx - b.minX) / spanX) * this.canvasW,
+      y: ((wy - b.minY) / spanY) * this.canvasH,
+    };
+  }
+
+  private canvasToTile(cx: number, cy: number): { tx: number; ty: number } {
+    const b = this.lastBounds;
+    const wx = b.minX + (cx / this.canvasW) * (b.maxX - b.minX);
+    const wy = b.minY + (cy / this.canvasH) * (b.maxY - b.minY);
+    const t = screenToTile(wx, wy, 0);
+    return { tx: t.x, ty: t.y };
+  }
+
+  private getCanvasCoords(ev: MouseEvent): { x: number; y: number } {
+    const rect = this.canvas.getBoundingClientRect();
+    return {
+      x: ((ev.clientX - rect.left) / Math.max(1, rect.width)) * this.canvasW,
+      y: ((ev.clientY - rect.top) / Math.max(1, rect.height)) * this.canvasH,
+    };
+  }
+
+  private handlePointerMove(ev: MouseEvent): void {
+    const pt = this.getCanvasCoords(ev);
+    let best: HitTarget | null = null;
+    let bestDist = Infinity;
+    for (const t of this.hitTargets) {
+      const d = Math.hypot(pt.x - t.x, pt.y - t.y);
+      if (d <= t.radius && d < bestDist) {
+        bestDist = d;
+        best = t;
+      }
+    }
+    if (best) {
+      this.tooltipEl.innerHTML = `<strong>${best.title}</strong> · ${best.detail}`;
+    } else {
+      const tile = this.canvasToTile(pt.x, pt.y);
+      const seen = this.mapState.isTileRevealed(tile.tx, tile.ty);
+      this.tooltipEl.textContent = seen
+        ? `Tile ${Math.floor(tile.tx)}, ${Math.floor(tile.ty)} · Left-click to place Waypoint Pin`
+        : `Unexplored Wilds (Tile ${Math.floor(tile.tx)}, ${Math.floor(tile.ty)}) · Left-click to mark Waypoint Pin`;
+    }
+  }
+
+  private handleLeftClick(ev: MouseEvent): void {
+    const pt = this.getCanvasCoords(ev);
+    const tile = this.canvasToTile(pt.x, pt.y);
+    const res = this.mapState.toggleOrAddPin(tile.tx, tile.ty);
+    if (res.action === 'added' && res.pin) {
+      this.callbacks.onToast(`Placed ${res.pin.label} at Tile ${Math.floor(res.pin.tx)}, ${Math.floor(res.pin.ty)}.`);
+    } else if (res.action === 'removed' && res.pin) {
+      this.callbacks.onToast(`Removed ${res.pin.label}.`);
+    } else {
+      this.callbacks.onToast('Maximum 12 custom pins reached — click an existing pin or Clear Pins.');
+    }
+    this.render();
+  }
+
+  private handleRightClick(ev: MouseEvent): void {
+    const pt = this.getCanvasCoords(ev);
+    const tile = this.canvasToTile(pt.x, pt.y);
+    const removed = this.mapState.removePinNear(tile.tx, tile.ty, 2.4);
+    if (removed) {
+      this.callbacks.onToast(`Removed ${removed.label}.`);
+      this.render();
+    }
+  }
+
+  render(): void {
+    const snap = this.callbacks.getSnapshot();
+    this.lastBounds = snap.bounds;
+    const ctx = this.ctx;
+    this.hitTargets = [];
+
+    const exploredPct = this.mapState.getExploredPercent();
+    const discoveredList = this.mapState.getDiscoveredPois();
+    const pinCount = this.mapState.getCustomPins().length;
+    this.metaEl.textContent = `Explored ${exploredPct}% · Landmarks ${discoveredList.length}/${WORLD_POIS.length} · Pins ${pinCount} · ${snap.locationLabel}`;
+    this.clearPinsBtn.disabled = pinCount === 0;
+
+    // 1. Paint Crisp 2x2 Cartographic Terrain + Exploration Fog of War
+    const step = 3;
+    const pondScr = tileToScreen(snap.pondTile.tx, snap.pondTile.ty, 0);
+    const isWinter = snap.season === 'winter';
+    const isAutumn = snap.season === 'autumn';
+    const isSpring = snap.season === 'spring';
+
+    const groundColors: Record<GroundKind, string> = {
+      grass: isWinter ? '#C8D6DF' : isAutumn ? '#9E9648' : isSpring ? '#7AB052' : '#72A44C',
+      moss: isWinter ? '#8EA4B4' : isAutumn ? '#6E6636' : '#3E6A3A',
+      dirt: isWinter ? '#AAB2B8' : '#B4A078',
+      stones: isWinter ? '#B8C2C8' : '#9E9C8E',
+    };
+
+    for (let cy = 0; cy < this.canvasH; cy += step) {
+      const wy = snap.bounds.minY + ((cy + step * 0.5) / this.canvasH) * (snap.bounds.maxY - snap.bounds.minY);
+      for (let cx = 0; cx < this.canvasW; cx += step) {
+        const wx = snap.bounds.minX + ((cx + step * 0.5) / this.canvasW) * (snap.bounds.maxX - snap.bounds.minX);
+        const tile = screenToTile(wx, wy, 0);
+        if (!this.mapState.isTileRevealed(tile.x, tile.y)) {
+          // Highland cartographic parchment-slate fog with subtle woven grid dither
+          const checker = (((cx / step) | 0) + ((cy / step) | 0)) % 2 === 0;
+          ctx.fillStyle = checker ? '#262422' : '#2C2A27';
+          ctx.fillRect(cx, cy, step, step);
+          continue;
+        }
+        // Check crystalline forest pond inside revealed region
+        if (Math.hypot((wx - pondScr.x) / 100, (wy - (pondScr.y - 2)) / 44) < 1.0) {
+          ctx.fillStyle = isWinter ? '#BFD4E0' : '#528C94';
+        } else {
+          const gKind = snap.sampleGroundAtWorld(wx, wy);
+          ctx.fillStyle = groundColors[gKind];
+        }
+        ctx.fillRect(cx, cy, step, step);
+      }
+    }
+
+    // 2. Revealed Forest Canopy Dots (live: clears when trees are chopped, grows when saplings mature!)
+    for (const tr of snap.trees) {
+      if (!this.mapState.isTileRevealed(tr.tx, tr.ty)) continue;
+      const scr = tileToScreen(tr.tx, tr.ty, 0);
+      const pt = this.worldToCanvas(scr.x, scr.y);
+      ctx.fillStyle = isWinter
+        ? '#647C8C'
+        : isAutumn
+          ? tr.isYoung
+            ? '#B87834'
+            : '#8E5228'
+          : tr.isYoung
+            ? '#4E7B3C'
+            : '#224030';
+      const r = tr.isYoung ? 2 : 3;
+      ctx.fillRect(Math.round(pt.x - r), Math.round(pt.y - r), r * 2, r * 2);
+    }
+
+    // 3. Live Tilled Farmland Beds
+    for (const plot of snap.farm.getAllPlots()) {
+      if (!this.mapState.isTileRevealed(plot.tileTx + 0.5, plot.tileTy + 0.5)) continue;
+      const scr = tileToScreen(plot.tileTx + 0.5, plot.tileTy + 0.5, 0);
+      const pt = this.worldToCanvas(scr.x, scr.y);
+      ctx.fillStyle = plot.wateredTimer > 0 ? '#463226' : '#7E644C';
+      ctx.fillRect(Math.round(pt.x - 3), Math.round(pt.y - 2), 6, 4);
+      if (plot.cropId) {
+        const stage = getCropStage(plot);
+        ctx.fillStyle = stage >= 3 ? '#F6D878' : '#98C462';
+        ctx.fillRect(Math.round(pt.x - 1), Math.round(pt.y - 1), 2, 2);
+      }
+    }
+
+    // 4. Optional Town Boundary Ring (shows exact radius for Town-Boundary Storage Pulling!)
+    if (this.showTownRing) {
+      const cScr = tileToScreen(TOWN_CENTER_TX, TOWN_CENTER_TY, 0);
+      const eScr = tileToScreen(TOWN_CENTER_TX + TOWN_BOUNDARY_RADIUS_TILES, TOWN_CENTER_TY - TOWN_BOUNDARY_RADIUS_TILES, 0);
+      const sScr = tileToScreen(TOWN_CENTER_TX + TOWN_BOUNDARY_RADIUS_TILES, TOWN_CENTER_TY + TOWN_BOUNDARY_RADIUS_TILES, 0);
+      const cPt = this.worldToCanvas(cScr.x, cScr.y);
+      const rx = Math.abs(this.worldToCanvas(eScr.x, eScr.y).x - cPt.x) * 0.72;
+      const ry = Math.abs(this.worldToCanvas(sScr.x, sScr.y).y - cPt.y) * 0.72;
+      ctx.save();
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = 'rgba(246, 216, 120, 0.75)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(cPt.x, cPt.y, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 5. Buildings & Staked Plans
+    for (const inst of snap.buildings.getAll()) {
+      const def = BUILDING_DEFS[inst.defId];
+      const tier = snap.buildings.getCurrentTierDef(inst);
+      const centerTx = def.placeableOnGrid ? inst.tx + tier.footprintTiles.w / 2 : inst.tx;
+      const centerTy = def.placeableOnGrid ? inst.ty + tier.footprintTiles.h / 2 : inst.ty;
+      const scr = tileToScreen(centerTx, centerTy, 0);
+      const pt = this.worldToCanvas(scr.x, scr.y);
+      const x = Math.round(pt.x);
+      const y = Math.round(pt.y);
+
+      ctx.fillStyle = '#1E2024';
+      ctx.fillRect(x - 5, y - 5, 10, 10);
+      ctx.fillStyle = inst.state === 'active' ? '#D6886E' : '#EAB444';
+      ctx.fillRect(x - 4, y - 4, 8, 8);
+      ctx.fillStyle = '#F5F2E0';
+      ctx.fillRect(x - 2, y - 2, 4, 3);
+
+      this.hitTargets.push({
+        x,
+        y,
+        radius: 9,
+        title: tier.name,
+        detail: `${inst.state === 'active' ? 'Active Building' : inst.state === 'building' ? 'Under Construction' : 'Staked Plan'} (Tile ${Math.floor(centerTx)}, ${Math.floor(centerTy)})`,
+      });
+    }
+
+    // 6. Placed Overworld Wooden Storage Chests
+    for (const chest of snap.storage.getOverworldChests()) {
+      const scr = tileToScreen(chest.tx, chest.ty, 0);
+      const pt = this.worldToCanvas(scr.x, scr.y);
+      const x = Math.round(pt.x);
+      const y = Math.round(pt.y);
+      ctx.fillStyle = '#1E2024';
+      ctx.fillRect(x - 4, y - 3, 8, 7);
+      ctx.fillStyle = '#C09266';
+      ctx.fillRect(x - 3, y - 2, 6, 5);
+      ctx.fillStyle = '#EAB444';
+      ctx.fillRect(x - 1, y - 1, 2, 2);
+
+      this.hitTargets.push({
+        x,
+        y,
+        radius: 8,
+        title: chest.label,
+        detail: `18-Slot Storage Chest (Tile ${Math.floor(chest.tx)}, ${Math.floor(chest.ty)})`,
+      });
+    }
+
+    // 7. Discovered Points of Interest (POIs) — markers first, then de-overlapped labels after Hero marker
+    const placedLabels: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+    const pScrPreview = tileToScreen(snap.playerTx, snap.playerTy, 0);
+    const pPtPreview = this.worldToCanvas(pScrPreview.x, pScrPreview.y);
+    // Reserve Hero dot bounding box so POI text labels never sit underneath the green Hero marker
+    placedLabels.push({
+      x1: pPtPreview.x - 10,
+      y1: pPtPreview.y - 10,
+      x2: pPtPreview.x + 10,
+      y2: pPtPreview.y + 10,
+    });
+    for (const poi of discoveredList) {
+      this.drawPoiMarker(ctx, poi);
+    }
+
+    // 8. Persistent Dropped Travel Packs (Corpse-Run Recovery Beacon!)
+    for (const pack of snap.droppedPacks) {
+      const scr = tileToScreen(pack.tx, pack.ty, 0);
+      const pt = this.worldToCanvas(scr.x, scr.y);
+      const x = Math.round(pt.x);
+      const y = Math.round(pt.y);
+      const totalItems = pack.items.reduce((s, st) => s + st.count, 0);
+
+      ctx.strokeStyle = '#F6D878';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(x, y, 7, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#1E2024';
+      ctx.fillRect(x - 4, y - 4, 8, 8);
+      ctx.fillStyle = '#C24A44';
+      ctx.fillRect(x - 3, y - 3, 6, 6);
+      ctx.fillStyle = '#F6D878';
+      ctx.fillRect(x - 1, y - 1, 2, 2);
+
+      this.hitTargets.push({
+        x,
+        y,
+        radius: 10,
+        title: `Dropped Travel Pack (${totalItems} items)`,
+        detail: `Return here and press E to reclaim your dropped resources (Tile ${Math.floor(pack.tx)}, ${Math.floor(pack.ty)})`,
+      });
+    }
+
+    // 9. Custom Player Waypoint Pins
+    for (const pin of this.mapState.getCustomPins()) {
+      this.drawCustomPin(ctx, pin);
+    }
+
+    // 10. Live Player Location Marker & Directional Pointer
+    const pScr = tileToScreen(snap.playerTx, snap.playerTy, 0);
+    const pPt = this.worldToCanvas(pScr.x, pScr.y);
+    const px = Math.round(pPt.x);
+    const py = Math.round(pPt.y);
+
+    ctx.fillStyle = '#1E2024';
+    ctx.beginPath();
+    ctx.arc(px, py, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#62F28A';
+    ctx.beginPath();
+    ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#F5F2E0';
+    ctx.fillRect(px - 1, py - 1, 2, 2);
+
+    this.hitTargets.push({
+      x: px,
+      y: py,
+      radius: 10,
+      title: 'Your Hero',
+      detail: `${snap.locationLabel} · Tile ${snap.playerTx.toFixed(1)}, ${snap.playerTy.toFixed(1)} · Facing ${snap.playerFacing}`,
+    });
+
+    // 10b. Crisp de-overlapped POI text labels (drawn after pins/hero so labels stay crisp and never collide)
+    for (const poi of discoveredList) {
+      this.drawPoiLabel(ctx, poi, placedLabels);
+    }
+
+    // 11. Subtle Compass Rose in Top-Right of Map Canvas
+    ctx.fillStyle = 'rgba(24, 26, 30, 0.8)';
+    ctx.fillRect(this.canvasW - 44, 8, 36, 36);
+    ctx.strokeStyle = '#585856';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(this.canvasW - 44, 8, 36, 36);
+    ctx.fillStyle = '#F6D878';
+    ctx.font = 'bold 10px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('N', this.canvasW - 26, 20);
+    ctx.fillStyle = '#CFCBB6';
+    ctx.font = '9px monospace';
+    ctx.fillText('S', this.canvasW - 26, 40);
+    ctx.fillText('W', this.canvasW - 37, 30);
+    ctx.fillText('E', this.canvasW - 15, 30);
+
+    // 12. Side Panel Discovered Landmarks List
+    this.renderPoiSidebar(discoveredList);
+  }
+
+  private drawPoiMarker(ctx: CanvasRenderingContext2D, poi: WorldPoiDef): void {
+    const scr = tileToScreen(poi.tx, poi.ty, 0);
+    const pt = this.worldToCanvas(scr.x, scr.y);
+    const x = Math.round(pt.x);
+    const y = Math.round(pt.y);
+    const col = POI_COLORS[poi.category];
+
+    // Crisp diamond POI emblem
+    ctx.fillStyle = '#1E2024';
+    ctx.beginPath();
+    ctx.moveTo(x, y - 6);
+    ctx.lineTo(x + 6, y);
+    ctx.lineTo(x, y + 6);
+    ctx.lineTo(x - 6, y);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 4);
+    ctx.lineTo(x + 4, y);
+    ctx.lineTo(x, y + 4);
+    ctx.lineTo(x - 4, y);
+    ctx.closePath();
+    ctx.fill();
+
+    this.hitTargets.push({
+      x,
+      y,
+      radius: 11,
+      title: poi.name,
+      detail: `${poi.description} (Tile ${Math.floor(poi.tx)}, ${Math.floor(poi.ty)})`,
+    });
+  }
+
+  private drawPoiLabel(
+    ctx: CanvasRenderingContext2D,
+    poi: WorldPoiDef,
+    placedBoxes: Array<{ x1: number; y1: number; x2: number; y2: number }>,
+  ): void {
+    const scr = tileToScreen(poi.tx, poi.ty, 0);
+    const pt = this.worldToCanvas(scr.x, scr.y);
+    const x = Math.round(pt.x);
+    const y = Math.round(pt.y);
+
+    ctx.font = 'bold 9px monospace';
+    ctx.textAlign = 'center';
+    const textW = ctx.measureText(poi.name).width;
+    const boxW = Math.round(textW + 6);
+    const boxH = 11;
+    const lx = Math.round(Math.max(boxW / 2 + 4, Math.min(this.canvasW - boxW / 2 - 4, x)));
+
+    // Try candidate vertical offsets (prefer below pond or above other POIs) until collision-free
+    const preferBelow = poi.id === 'forest_pond';
+    const candidates = preferBelow ? [y + 16, y - 9, y + 28, y - 21] : [y - 9, y + 16, y - 21, y + 28];
+    let ly = candidates[0];
+    for (const cy of candidates) {
+      if (cy < 12 || cy > this.canvasH - 4) continue;
+      const box = { x1: lx - boxW / 2, y1: cy - 8, x2: lx + boxW / 2, y2: cy - 8 + boxH };
+      const collides = placedBoxes.some(
+        (b) => !(box.x2 + 2 < b.x1 || box.x1 - 2 > b.x2 || box.y2 + 1 < b.y1 || box.y1 - 1 > b.y2),
+      );
+      if (!collides) {
+        ly = cy;
+        break;
+      }
+    }
+
+    const finalBox = { x1: lx - boxW / 2, y1: ly - 8, x2: lx + boxW / 2, y2: ly - 8 + boxH };
+    placedBoxes.push(finalBox);
+
+    ctx.fillStyle = 'rgba(20, 22, 26, 0.84)';
+    ctx.fillRect(Math.round(finalBox.x1), Math.round(finalBox.y1), boxW, boxH);
+    ctx.fillStyle = '#F5F2E0';
+    ctx.fillText(poi.name, lx, Math.round(ly));
+  }
+
+  private drawCustomPin(ctx: CanvasRenderingContext2D, pin: CustomMapPin): void {
+    const scr = tileToScreen(pin.tx, pin.ty, 0);
+    const pt = this.worldToCanvas(scr.x, scr.y);
+    const x = Math.round(pt.x);
+    const y = Math.round(pt.y);
+
+    // Crisp pixel pennant flag pin
+    ctx.fillStyle = '#1E2024';
+    ctx.fillRect(x - 1, y - 11, 3, 12);
+    ctx.fillRect(x + 1, y - 11, 9, 7);
+    ctx.fillStyle = '#F5F2E0';
+    ctx.fillRect(x, y - 10, 1, 10);
+    ctx.fillStyle = '#EAB444';
+    ctx.fillRect(x + 1, y - 10, 8, 5);
+    ctx.fillStyle = '#C24A44';
+    ctx.fillRect(x + 2, y - 9, 5, 3);
+
+    this.hitTargets.push({
+      x: x + 2,
+      y: y - 5,
+      radius: 10,
+      title: pin.label,
+      detail: `Custom Waypoint (Tile ${Math.floor(pin.tx)}, ${Math.floor(pin.ty)}) · Click to remove`,
+    });
+  }
+
+  private renderPoiSidebar(discovered: WorldPoiDef[]): void {
+    this.poiListEl.innerHTML = '';
+    for (const poi of discovered) {
+      const row = document.createElement('div');
+      row.className = 'map-poi-item';
+      row.innerHTML = `
+        <div class="map-poi-head">
+          <strong>${poi.name}</strong>
+          <span class="inv-cat-tag" style="border-color:${POI_COLORS[poi.category]}">${POI_BADGE_LABELS[poi.category]}</span>
+        </div>
+        <div class="map-poi-desc">${poi.description}</div>
+      `;
+      this.poiListEl.appendChild(row);
+    }
+    const undiscoveredCount = WORLD_POIS.length - discovered.length;
+    if (undiscoveredCount > 0) {
+      const hint = document.createElement('div');
+      hint.className = 'map-poi-undiscovered';
+      hint.textContent = `+ ${undiscoveredCount} undiscovered landmark${undiscoveredCount === 1 ? '' : 's'} veiled in fog — explore the outer trails to uncover them!`;
+      this.poiListEl.appendChild(hint);
+    }
+  }
+}

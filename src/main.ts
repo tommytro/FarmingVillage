@@ -18,11 +18,13 @@ import {
 } from './sim/playerStats';
 import { SAVE_SCHEMA_VERSION, type SaveGameData, type SaveSlotId } from './sim/saveSchema';
 import { isInsideTownBoundary, StorageManager } from './sim/storage';
+import { WorldMapState } from './sim/worldMapState';
 import { BuildingUi } from './ui/buildingUi';
 import { BuildMenuUi } from './ui/buildMenuUi';
 import { CraftingUi } from './ui/craftingUi';
 import { PrototypeHud } from './ui/hud';
 import { InventoryUi } from './ui/inventoryUi';
+import { MapUi } from './ui/mapUi';
 import { SaveMenuUi } from './ui/saveMenuUi';
 import { StorageUi } from './ui/storageUi';
 import { EnemyRenderer } from './world/enemyRenderer';
@@ -105,6 +107,7 @@ async function bootstrap(): Promise<void> {
   const buildings = new BuildingManager();
   const farm = new FarmManager();
   const storage = new StorageManager();
+  const mapState = new WorldMapState(world.width, world.height);
   const saveStorage = new SaveStorage();
   const registerStarterBuildings = () => {
     buildings.registerBuilding({
@@ -221,6 +224,7 @@ async function bootstrap(): Promise<void> {
 
   // Mount PrototypeHud BEFORE InventoryUi so hudEl.innerHTML='' never clears the Quickbar/Backpack!
   let saveMenuUi!: SaveMenuUi;
+  let mapUi!: MapUi;
   hud = new PrototypeHud(hudEl, {
     onSeasonChange: setSeason,
     onTimePreset: setTimePreset,
@@ -231,6 +235,7 @@ async function bootstrap(): Promise<void> {
     onWeatherChange: setWeather,
     onZoomChange: setZoom,
     onOpenSystemMenu: () => saveMenuUi.toggle(),
+    onOpenMap: () => mapUi.toggle(),
     onDebugDamage: (amt) => applyPlayerDamage(amt, true),
   });
 
@@ -268,7 +273,8 @@ async function bootstrap(): Promise<void> {
       buildMenuUi.isMenuOpen ||
       saveMenuUi.isOpen ||
       storageUi.isOpen ||
-      craftingUi.isOpen;
+      craftingUi.isOpen ||
+      mapUi.isOpen;
     input.placementMode = placementDefId !== null && !input.uiBlocking && activeScene === 'overworld';
   };
 
@@ -322,6 +328,7 @@ async function bootstrap(): Promise<void> {
         if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
         if (storageUi.isOpen) storageUi.close();
         if (craftingUi.isOpen) craftingUi.close();
+        if (mapUi.isOpen) mapUi.setOpen(false);
         if (placementDefId) exitPlacementMode();
       }
       syncUiBlocking();
@@ -348,6 +355,7 @@ async function bootstrap(): Promise<void> {
         if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
         if (storageUi.isOpen) storageUi.close();
         if (craftingUi.isOpen) craftingUi.close();
+        if (mapUi.isOpen) mapUi.setOpen(false);
         if (placementDefId) exitPlacementMode();
       }
       syncUiBlocking();
@@ -372,6 +380,7 @@ async function bootstrap(): Promise<void> {
           if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
           if (storageUi.isOpen) storageUi.close();
           if (craftingUi.isOpen) craftingUi.close();
+          if (mapUi.isOpen) mapUi.setOpen(false);
           if (placementDefId) exitPlacementMode();
         }
         syncUiBlocking();
@@ -413,6 +422,7 @@ async function bootstrap(): Promise<void> {
         if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
         if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
         if (craftingUi.isOpen) craftingUi.close();
+        if (mapUi.isOpen) mapUi.setOpen(false);
         if (placementDefId) exitPlacementMode();
       }
       syncUiBlocking();
@@ -435,12 +445,46 @@ async function bootstrap(): Promise<void> {
         if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
         if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
         if (storageUi.isOpen) storageUi.close();
+        if (mapUi.isOpen) mapUi.setOpen(false);
         if (placementDefId) exitPlacementMode();
       }
       syncUiBlocking();
     },
     isInTown: isPlayerInTown,
     onCrafted: (msg) => inventoryUi.showToast(msg),
+  });
+
+  mapUi = new MapUi(hudEl, mapState, {
+    onToggleOpen: (open) => {
+      if (open) {
+        if (inventoryUi.isOpen) inventoryUi.setOpen(false);
+        if (buildingUi.isOpen) buildingUi.close();
+        if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
+        if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
+        if (storageUi.isOpen) storageUi.close();
+        if (craftingUi.isOpen) craftingUi.close();
+        if (placementDefId) exitPlacementMode();
+      }
+      syncUiBlocking();
+    },
+    getSnapshot: () => {
+      const cart = world.getCartographySnapshot();
+      const overworldTx = activeScene === 'interior' && activeDoorway ? activeDoorway.returnTx : player.tx;
+      const overworldTy = activeScene === 'interior' && activeDoorway ? activeDoorway.returnTy : player.ty;
+      return {
+        ...cart,
+        playerTx: overworldTx,
+        playerTy: overworldTy,
+        playerFacing: player.facing,
+        activeScene,
+        locationLabel: activeScene === 'interior' ? activeInterior.def.name : 'Forest Camp',
+        buildings,
+        farm,
+        storage,
+        droppedPacks,
+      };
+    },
+    onToast: (msg) => inventoryUi.showToast(msg),
   });
 
   let totalPlayTimeSec = 0;
@@ -479,7 +523,7 @@ async function bootstrap(): Promise<void> {
       autoCycle: env.autoCycle,
       weather: env.weather,
     },
-    world: world.serializeWorldState(buildings, farm, storage, droppedPacks, enemies),
+    world: world.serializeWorldState(buildings, farm, storage, droppedPacks, enemies, mapState),
     buildings: buildings.serialize(),
     players: {
       'local-player': {
@@ -520,6 +564,7 @@ async function bootstrap(): Promise<void> {
     if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
     if (storageUi.isOpen) storageUi.close();
     if (craftingUi.isOpen) craftingUi.close();
+    if (mapUi.isOpen) mapUi.setOpen(false);
     lastSaplingCheck = null;
     lastChestCheck = null;
     lastFarmCheck = null;
@@ -550,6 +595,11 @@ async function bootstrap(): Promise<void> {
     pickups.restore(data.pickups);
 
     const pState = data.players['local-player'] ?? Object.values(data.players)[0];
+    mapState.deserialize(
+      data.world.mapDiscovery,
+      pState.scene === 'overworld' ? pState.tx : 27.2,
+      pState.scene === 'overworld' ? pState.ty : 28.2,
+    );
     playerStats.restore(
       pState.hp,
       pState.maxHp,
@@ -628,6 +678,7 @@ async function bootstrap(): Promise<void> {
     if (placementDefId) exitPlacementMode();
     if (storageUi.isOpen) storageUi.close();
     if (craftingUi.isOpen) craftingUi.close();
+    if (mapUi.isOpen) mapUi.setOpen(false);
     lastSaplingCheck = null;
     lastChestCheck = null;
     lastFarmCheck = null;
@@ -650,6 +701,7 @@ async function bootstrap(): Promise<void> {
     registerStarterBuildings();
     farm.clearAll();
     storage.clearAll();
+    mapState.reset(27.2, 28.2);
     pickups.clearAll();
     world.resetAndRestoreWorld(null, 'summer', buildings, farm, storage, droppedPacks);
     enemyRenderer.reattachToLayer(world.objectLayer);
@@ -689,6 +741,7 @@ async function bootstrap(): Promise<void> {
         if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
         if (storageUi.isOpen) storageUi.close();
         if (craftingUi.isOpen) craftingUi.close();
+        if (mapUi.isOpen) mapUi.setOpen(false);
         if (placementDefId) exitPlacementMode();
       }
       syncUiBlocking();
@@ -830,6 +883,7 @@ async function bootstrap(): Promise<void> {
       if (storageUi.isOpen) storageUi.close();
       if (craftingUi.isOpen) craftingUi.close();
       if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
+      if (mapUi.isOpen) mapUi.setOpen(false);
 
       const dropTx = activeScene === 'interior' && activeDoorway ? activeDoorway.returnTx : player.tx;
       const dropTy = activeScene === 'interior' && activeDoorway ? activeDoorway.returnTy : player.ty;
@@ -926,7 +980,7 @@ async function bootstrap(): Promise<void> {
   }
 
   const handleContextInteract = () => {
-    if (isTransitioning || buildingUi.isOpen || storageUi.isOpen || craftingUi.isOpen) return;
+    if (isTransitioning || buildingUi.isOpen || storageUi.isOpen || craftingUi.isOpen || mapUi.isOpen || saveMenuUi.isOpen) return;
     if (activeScene === 'overworld') {
       const nearPack = world.findNearbyDroppedPack(player.tx, player.ty, droppedPacks);
       if (nearPack) {
@@ -1221,7 +1275,7 @@ async function bootstrap(): Promise<void> {
   });
 
   input.onPress('KeyU', () => {
-    if (activeScene !== 'overworld' || isTransitioning || saveMenuUi.isOpen || buildMenuUi.isMenuOpen || storageUi.isOpen || craftingUi.isOpen) return;
+    if (activeScene !== 'overworld' || isTransitioning || saveMenuUi.isOpen || buildMenuUi.isMenuOpen || storageUi.isOpen || craftingUi.isOpen || mapUi.isOpen) return;
     if (buildingUi.isOpen) {
       buildingUi.close();
       return;
@@ -1400,18 +1454,38 @@ async function bootstrap(): Promise<void> {
   // Minecraft-style Quickbar selection (Keys 1-9 & Scroll Wheel) + Pack (I / Tab) + Build Menu (B) + Esc System Menu + F5/F9 Quick Save/Load
   for (let i = 0; i < QUICKBAR_SIZE; i++) {
     input.onPress(`Digit${i + 1}`, () => {
-      if (!inventoryUi.isOpen && !buildingUi.isOpen && !buildMenuUi.isMenuOpen && !saveMenuUi.isOpen && !storageUi.isOpen && !craftingUi.isOpen) {
+      if (
+        !inventoryUi.isOpen &&
+        !buildingUi.isOpen &&
+        !buildMenuUi.isMenuOpen &&
+        !saveMenuUi.isOpen &&
+        !storageUi.isOpen &&
+        !craftingUi.isOpen &&
+        !mapUi.isOpen
+      ) {
         inventory.selectQuickbar(i);
       }
     });
   }
   input.onScroll((dir) => {
-    if (!buildingUi.isOpen && !buildMenuUi.isMenuOpen && !saveMenuUi.isOpen && !storageUi.isOpen && !craftingUi.isOpen) {
+    if (
+      !buildingUi.isOpen &&
+      !buildMenuUi.isMenuOpen &&
+      !saveMenuUi.isOpen &&
+      !storageUi.isOpen &&
+      !craftingUi.isOpen &&
+      !mapUi.isOpen
+    ) {
       inventory.cycleQuickbar(dir);
     }
   });
+  input.onPress('KeyM', () => {
+    if (isTransitioning) return;
+    mapUi.toggle();
+  });
   input.onPress('KeyI', () => {
     if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
+    else if (mapUi.isOpen) mapUi.setOpen(false);
     else if (storageUi.isOpen) storageUi.close();
     else if (craftingUi.isOpen) craftingUi.close();
     else if (buildingUi.isOpen) buildingUi.close();
@@ -1420,6 +1494,7 @@ async function bootstrap(): Promise<void> {
   });
   input.onPress('Tab', () => {
     if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
+    else if (mapUi.isOpen) mapUi.setOpen(false);
     else if (storageUi.isOpen) storageUi.close();
     else if (craftingUi.isOpen) craftingUi.close();
     else if (buildingUi.isOpen) buildingUi.close();
@@ -1427,7 +1502,7 @@ async function bootstrap(): Promise<void> {
     else inventoryUi.toggle();
   });
   input.onPress('KeyB', () => {
-    if (activeScene !== 'overworld' || isTransitioning || saveMenuUi.isOpen || storageUi.isOpen || craftingUi.isOpen) return;
+    if (activeScene !== 'overworld' || isTransitioning || saveMenuUi.isOpen || storageUi.isOpen || craftingUi.isOpen || mapUi.isOpen) return;
     if (placementDefId) {
       exitPlacementMode();
       return;
@@ -1436,6 +1511,7 @@ async function bootstrap(): Promise<void> {
   });
   input.onPress('Escape', () => {
     if (placementDefId) exitPlacementMode();
+    else if (mapUi.isOpen) mapUi.setOpen(false);
     else if (storageUi.isOpen) storageUi.close();
     else if (craftingUi.isOpen) craftingUi.close();
     else if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
@@ -1530,23 +1606,31 @@ async function bootstrap(): Promise<void> {
     );
 
     if (activeScene === 'overworld') {
+      const newlyDiscovered = mapState.updateExploration(player.tx, player.ty);
+      for (const poi of newlyDiscovered) {
+        inventoryUi.showToast(`Discovered: ${poi.name}! (Press M to view on World Map)`);
+      }
+
       if (farm.update(dt, currentSeason, env.weather)) {
         world.syncFarmVisuals(farm);
       }
 
-      // Advance Wild Animals & Bandit Scouts AI and resolve incoming strikes (Parry -> Dodge i-frames -> Player Damage!)
-      const strikes = enemies.update(dt, player.tx, player.ty, !playerStats.isDead, (tx, ty) =>
-        world.resolveMovement(tx, ty),
-      );
-      for (const strike of strikes) {
-        if (player.isParrying()) {
-          enemies.applyParryStagger(strike.enemy, player.tx, player.ty);
-          player.triggerParrySuccessFeedback();
-          inventoryUi.showToast('PARRIED! Strike now for a 1.75× Counter-Crit!');
-        } else if (player.isDodgeInvulnerable()) {
-          player.spawnWorldNumber(pPos.x, pPos.y - 44, 'DODGE!', 0x92c8c8);
-        } else {
-          applyPlayerDamage(strike.damage);
+      // Advance Wild Animals & Bandit Scouts AI and resolve incoming strikes (paused while System Menu or World Map is open)
+      const combatPaused = isTransitioning || saveMenuUi.isOpen || mapUi.isOpen;
+      if (!combatPaused) {
+        const strikes = enemies.update(dt, player.tx, player.ty, !playerStats.isDead, (tx, ty) =>
+          world.resolveMovement(tx, ty),
+        );
+        for (const strike of strikes) {
+          if (player.isParrying()) {
+            enemies.applyParryStagger(strike.enemy, player.tx, player.ty);
+            player.triggerParrySuccessFeedback();
+            inventoryUi.showToast('PARRIED! Strike now for a 1.75× Counter-Crit!');
+          } else if (player.isDodgeInvulnerable()) {
+            player.spawnWorldNumber(pPos.x, pPos.y - 44, 'DODGE!', 0x92c8c8);
+          } else {
+            applyPlayerDamage(strike.damage);
+          }
         }
       }
       enemyRenderer.sync(enemies.enemies, elapsedSec, world.showDebugHitboxes);
@@ -1564,7 +1648,8 @@ async function bootstrap(): Promise<void> {
         buildMenuUi.isMenuOpen ||
         saveMenuUi.isOpen ||
         storageUi.isOpen ||
-        craftingUi.isOpen;
+        craftingUi.isOpen ||
+        mapUi.isOpen;
       if (placementDefId && !blocked) {
         const worldMouse = input.hasMouse
           ? camera.clientToWorld(input.mouseClientX, input.mouseClientY)

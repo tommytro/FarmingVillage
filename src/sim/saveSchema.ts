@@ -101,6 +101,13 @@ export interface EnemySaveState {
   respawnTimer: number;
 }
 
+export interface MapDiscoverySaveState {
+  revealedRle: string;
+  discoveredPoiIds: string[];
+  customPins: Array<{ id: string; tx: number; ty: number; label: string }>;
+  nextPinCounter: number;
+}
+
 export interface WorldSaveState {
   /** Base map props permanently cleared (trees/stumps/rocks/ore/logs/bushes/mushrooms/ferns) */
   removedPropIds: string[];
@@ -119,6 +126,8 @@ export interface WorldSaveState {
   droppedPacks?: DroppedPackSaveState[];
   /** Wild animal & Bandit Scout HP/positions/respawn timers */
   enemies?: EnemySaveState[];
+  /** Fog-of-war exploration mask, discovered POIs & player custom Waypoint Pins */
+  mapDiscovery?: MapDiscoverySaveState;
 }
 
 export interface BuildingsSaveState {
@@ -422,6 +431,34 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
         }))
     : [];
 
+  let mapDiscovery: MapDiscoverySaveState | undefined;
+  if (isRecord(raw.world.mapDiscovery)) {
+    const md = raw.world.mapDiscovery;
+    const discoveredPoiIds = Array.isArray(md.discoveredPoiIds)
+      ? md.discoveredPoiIds.filter((id): id is string => typeof id === 'string')
+      : [];
+    const customPins = Array.isArray(md.customPins)
+      ? md.customPins
+          .filter(
+            (p): p is Record<string, unknown> =>
+              isRecord(p) && typeof p.id === 'string' && typeof p.tx === 'number' && typeof p.ty === 'number',
+          )
+          .map((p) => ({
+            id: p.id as string,
+            tx: p.tx as number,
+            ty: p.ty as number,
+            label: typeof p.label === 'string' ? p.label : 'Waypoint',
+          }))
+      : [];
+    mapDiscovery = {
+      revealedRle: typeof md.revealedRle === 'string' ? md.revealedRle : '',
+      discoveredPoiIds,
+      customPins,
+      nextPinCounter:
+        typeof md.nextPinCounter === 'number' ? Math.max(1, Math.floor(md.nextPinCounter)) : customPins.length + 1,
+    };
+  }
+
   return {
     version: SAVE_SCHEMA_VERSION,
     meta: {
@@ -451,6 +488,7 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
       storage,
       droppedPacks,
       enemies,
+      mapDiscovery,
     },
     buildings: {
       instances,
