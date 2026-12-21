@@ -70,6 +70,20 @@ export interface FarmingSaveState {
   waterCharges: number;
 }
 
+export interface StorageChestSaveState {
+  id: string;
+  label: string;
+  scene: 'overworld' | 'interior';
+  tx: number;
+  ty: number;
+  slots: Array<ItemStack | null>;
+}
+
+export interface StorageSaveState {
+  chests: StorageChestSaveState[];
+  nextChestCounter: number;
+}
+
 export interface WorldSaveState {
   /** Base map props permanently cleared (trees/stumps/rocks/ore/logs/bushes/mushrooms/ferns) */
   removedPropIds: string[];
@@ -82,6 +96,8 @@ export interface WorldSaveState {
   blendedBuildingIds: string[];
   /** Tilled farmland plots, soil moisture timers, crop growth stages & watering can charges */
   farming?: FarmingSaveState;
+  /** Independent 18-slot Wooden Storage Chests (placed overworld chests & interior chests) */
+  storage?: StorageSaveState;
 }
 
 export interface BuildingsSaveState {
@@ -295,6 +311,40 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
     };
   }
 
+  let storage: StorageSaveState | undefined;
+  if (isRecord(raw.world.storage)) {
+    const chestsRaw = Array.isArray(raw.world.storage.chests) ? raw.world.storage.chests : [];
+    const chests: StorageChestSaveState[] = chestsRaw
+      .filter(
+        (c): c is Record<string, unknown> =>
+          isRecord(c) && typeof c.id === 'string' && typeof c.tx === 'number' && typeof c.ty === 'number',
+      )
+      .map((c) => {
+        const slotsRaw = Array.isArray(c.slots) ? c.slots : [];
+        const slots: Array<ItemStack | null> = slotsRaw.map((entry) => {
+          if (isRecord(entry) && typeof entry.itemId === 'string' && typeof entry.count === 'number' && entry.count > 0) {
+            return { itemId: entry.itemId as ItemId, count: Math.floor(entry.count) };
+          }
+          return null;
+        });
+        return {
+          id: c.id as string,
+          label: typeof c.label === 'string' ? c.label : 'Wooden Chest',
+          scene: c.scene === 'interior' ? 'interior' : 'overworld',
+          tx: c.tx as number,
+          ty: c.ty as number,
+          slots,
+        };
+      });
+    storage = {
+      chests,
+      nextChestCounter:
+        typeof raw.world.storage.nextChestCounter === 'number'
+          ? Math.max(1, Math.floor(raw.world.storage.nextChestCounter))
+          : 1,
+    };
+  }
+
   return {
     version: SAVE_SCHEMA_VERSION,
     meta: {
@@ -321,6 +371,7 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
       nextSaplingId: typeof raw.world.nextSaplingId === 'number' ? Math.max(1, Math.floor(raw.world.nextSaplingId)) : 1,
       blendedBuildingIds,
       farming,
+      storage,
     },
     buildings: {
       instances,

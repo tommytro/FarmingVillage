@@ -3,7 +3,7 @@
  * Every item icon originates from our palette-locked Clear-Sky Highland 40 PNG sprite pipeline.
  */
 
-export type ItemCategory = 'tool' | 'weapon' | 'resource' | 'consumable' | 'seed';
+export type ItemCategory = 'tool' | 'weapon' | 'resource' | 'consumable' | 'seed' | 'placeable' | 'upgrade';
 export type ToolKind = 'axe' | 'pickaxe' | 'hammer' | 'sword' | 'hoe' | 'watering_can';
 
 export interface ItemDef {
@@ -28,9 +28,15 @@ export type ItemId =
   | 'wooden_hammer'
   | 'iron_hoe'
   | 'watering_can'
+  | 'iron_hammer'
+  | 'iron_axe'
+  | 'steel_pickaxe'
   | 'timber_log'
   | 'rough_stone'
   | 'iron_ore'
+  | 'iron_ingot'
+  | 'storage_chest'
+  | 'pack_satchel'
   | 'tree_sapling'
   | 'turnip_seed'
   | 'wheat_seed'
@@ -39,7 +45,9 @@ export type ItemId =
   | 'wheat'
   | 'carrot'
   | 'wild_berries'
-  | 'red_mushroom';
+  | 'red_mushroom'
+  | 'root_stew'
+  | 'berry_tart';
 
 export const ITEM_DEFS: Record<ItemId, ItemDef> = {
   hand_axe: {
@@ -100,6 +108,36 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     iconPath: '/assets/icons/icon_watering_can.png',
     description: 'Rustic tin watering can. Water tilled crops to speed growth; refill anytime at the forest pond.',
   },
+  iron_hammer: {
+    id: 'iron_hammer',
+    name: "Iron Builder's Hammer",
+    category: 'tool',
+    toolKind: 'hammer',
+    maxStack: 1,
+    iconPath: '/assets/icons/icon_iron_hammer.png',
+    description: 'Heavy iron-headed carpenter hammer with brass bands. Builds and upgrades structures 2× faster.',
+    buildPower: 2,
+  },
+  iron_axe: {
+    id: 'iron_axe',
+    name: 'Tempered Iron Axe',
+    category: 'tool',
+    toolKind: 'axe',
+    maxStack: 1,
+    iconPath: '/assets/icons/icon_iron_axe.png',
+    description: 'Keen forged iron axe that fells trees, stumps, and fallen logs twice as fast.',
+    chopPower: 2,
+  },
+  steel_pickaxe: {
+    id: 'steel_pickaxe',
+    name: 'Reinforced Pickaxe',
+    category: 'tool',
+    toolKind: 'pickaxe',
+    maxStack: 1,
+    iconPath: '/assets/icons/icon_steel_pickaxe.png',
+    description: 'Heavy double-pointed iron pick that shatters highland stone and iron ore deposits 2× faster.',
+    minePower: 2,
+  },
   timber_log: {
     id: 'timber_log',
     name: 'Timber Log',
@@ -122,7 +160,31 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     category: 'resource',
     maxStack: 99,
     iconPath: '/assets/icons/icon_iron_ore.png',
-    description: 'Dense hematite-veined ironstone mined from highland outcrops. Smelt into iron bars at a forge.',
+    description: 'Dense hematite-veined ironstone mined from highland outcrops. Smelt into iron bars at a campfire or workbench.',
+  },
+  iron_ingot: {
+    id: 'iron_ingot',
+    name: 'Iron Ingot',
+    category: 'resource',
+    maxStack: 99,
+    iconPath: '/assets/icons/icon_iron_ingot.png',
+    description: 'Refined highland iron bar forged for upgraded tools, reinforced chests, and sturdy hardware.',
+  },
+  storage_chest: {
+    id: 'storage_chest',
+    name: 'Wooden Storage Chest',
+    category: 'placeable',
+    maxStack: 10,
+    iconPath: '/assets/icons/icon_storage_chest.png',
+    description: 'Select on Quickbar and click open ground to place an 18-slot storage chest. Chests inside town feed crafting & building!',
+  },
+  pack_satchel: {
+    id: 'pack_satchel',
+    name: 'Leather Travel Satchel',
+    category: 'upgrade',
+    maxStack: 1,
+    iconPath: '/assets/icons/icon_pack_satchel.png',
+    description: 'Sturdy stitched expansion pouch that permanently unlocks an extra row (+9 slots) in your Backpack.',
   },
   tree_sapling: {
     id: 'tree_sapling',
@@ -199,6 +261,24 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     iconPath: '/assets/icons/icon_mushroom.png',
     description: 'Earthy forest cap found beside mossy logs. Useful for campfire stews and tonics.',
     healAmount: 8,
+  },
+  root_stew: {
+    id: 'root_stew',
+    name: 'Hearty Campfire Stew',
+    category: 'consumable',
+    maxStack: 20,
+    iconPath: '/assets/icons/icon_root_stew.png',
+    description: 'Warm highland turnip, carrot, and mushroom stew simmered over oak coals. Restores generous health.',
+    healAmount: 35,
+  },
+  berry_tart: {
+    id: 'berry_tart',
+    name: 'Highland Berry Tart',
+    category: 'consumable',
+    maxStack: 20,
+    iconPath: '/assets/icons/icon_berry_tart.png',
+    description: 'Flaky golden wheat pastry filled with sweet wild berries. A frontier favorite.',
+    healAmount: 30,
   },
 };
 

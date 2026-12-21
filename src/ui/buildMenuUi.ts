@@ -10,6 +10,7 @@ export interface BuildMenuCallbacks {
 
 const BLUEPRINT_THUMBNAILS: Partial<Record<BuildingDefId, string>> = {
   small_house: '/assets/sprites/cottage_tier1.png',
+  workbench: '/assets/sprites/workbench.png',
 };
 
 /**

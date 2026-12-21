@@ -1,6 +1,7 @@
 import type { PlayerInventory } from './inventory';
 import type { ItemId } from './items';
 import type { BuildingsSaveState } from './saveSchema';
+import type { StorageManager } from './storage';
 
 /**
  * Pure TypeScript Building Catalog & 3-Stage Construction / Upgrade State Machine (`src/sim/`).
@@ -14,7 +15,7 @@ import type { BuildingsSaveState } from './saveSchema';
  *                    Player Hammer `buildPower` (scales with hammer upgrades) & future Builder villagers advance `workDone`.
  */
 
-export type BuildingDefId = 'camp_tent' | 'small_house';
+export type BuildingDefId = 'camp_tent' | 'small_house' | 'workbench';
 export type BuildingLifecycleState = 'active' | 'supplying' | 'building' | 'damaged';
 /** 2 front-facing isometric doorway orientations (always clearly visible in 2:1 isometric view!) */
 export type BuildingFacing = 'SE' | 'SW';
@@ -30,7 +31,7 @@ export interface BuildingTierDef {
   readonly description: string;
   /** Exterior isometric tile footprint (used by Grid Placement & expansion checks) */
   readonly footprintTiles: { readonly w: number; readonly h: number };
-  readonly exteriorPropKind: 'campTent' | 'largeTent' | 'smallHouse';
+  readonly exteriorPropKind: 'campTent' | 'largeTent' | 'smallHouse' | 'workbench';
   readonly interiorId?: 'camp-tent' | 'large-tent' | 'small-house';
   readonly perks: readonly string[];
   /** Materials needed to construct / upgrade INTO this tier */
@@ -114,6 +115,39 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
           'Permanent timber & stone home for player or villagers',
           'Spacious cottage interior for furniture & storage',
           'Upgradeable into larger town & city tiers later',
+        ],
+      },
+    ],
+  },
+  workbench: {
+    id: 'workbench',
+    category: 'workstation',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: "Craftsman's Workbench Plan",
+        description: 'Staked spot for an outdoor carpenter & toolmaking bench.',
+        footprintTiles: { w: 2, h: 1 },
+        exteriorPropKind: 'workbench',
+        perks: ['Ready for timber & stone delivery'],
+      },
+      {
+        tier: 1,
+        name: "Craftsman's Workbench",
+        description:
+          'Sturdy oak workstation for crafting Storage Chests, upgraded Iron Tools (2× speed), Iron Ingots, and Backpack Satchels.',
+        footprintTiles: { w: 2, h: 1 },
+        exteriorPropKind: 'workbench',
+        upgradeCost: [
+          { itemId: 'timber_log', count: 8 },
+          { itemId: 'rough_stone', count: 4 },
+        ],
+        buildWorkRequired: 6,
+        perks: [
+          'Craft placeable 18-slot Wooden Storage Chests',
+          'Forge Iron Hammer, Iron Axe & Reinforced Pickaxe (2× speed)',
+          'Craft Leather Travel Satchels to unlock extra Backpack rows',
         ],
       },
     ],
@@ -233,14 +267,26 @@ export class BuildingManager {
     return next.upgradeCost.every((r) => this.getDeliveredCount(inst, r.itemId) >= r.count);
   }
 
-  /** Deposits up to `amount` of `itemId` from PlayerInventory toward the building's next tier */
-  quickDepositMaterial(instId: string, itemId: ItemId, inventory: PlayerInventory, maxAmount?: number): number {
+  /**
+   * Deposits up to `amount` of `itemId` toward the building's next tier.
+   * Respects Town Boundaries: pulls from PlayerInventory first, then Town Storage Chests when `inTown === true`!
+   */
+  quickDepositMaterial(
+    instId: string,
+    itemId: ItemId,
+    inventory: PlayerInventory,
+    maxAmount?: number,
+    storage?: StorageManager,
+    inTown = false,
+  ): number {
     const inst = this.instances.get(instId);
     if (!inst || inst.state === 'building') return 0;
     const needed = this.getRemainingCount(inst, itemId);
     if (needed <= 0) return 0;
     const want = maxAmount !== undefined ? Math.min(needed, maxAmount) : needed;
-    const removed = inventory.removeItem(itemId, want);
+    const removed = storage
+      ? storage.consumeAvailable(itemId, want, inventory, inTown)
+      : inventory.removeItem(itemId, want);
     if (removed <= 0) return 0;
     inst.delivered[itemId] = (inst.delivered[itemId] ?? 0) + removed;
     this.emit();

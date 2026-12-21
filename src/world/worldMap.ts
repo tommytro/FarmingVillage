@@ -17,6 +17,7 @@ import {
 import { CROP_DEFS, getCropStage, type FarmManager, type FarmPlotState } from '../sim/farming';
 import type { ItemId } from '../sim/items';
 import type { DynamicPropSaveState, PropOverrideSaveState, WorldSaveState } from '../sim/saveSchema';
+import type { StorageChest, StorageManager } from '../sim/storage';
 import type { ShadowLightState } from './environment';
 import type { WalkableWorld } from './interiorScene';
 import { bakeForestTerrain, classifyForestGroundAt } from './terrainBaker';
@@ -61,6 +62,8 @@ const SPRITE_COLLIDERS: Partial<Record<PropDef['kind'], RawColliderSpec>> = {
   campfire: { cx: 21, cy: 45, rx: 17, ry: 8 },
   campBench: { cx: 34, cy: 31, rx: 28, ry: 13 },
   campSupplies: { cx: 28, cy: 32, rx: 21, ry: 11 },
+  storageChest: { cx: 16, cy: 23, rx: 14, ry: 7 },
+  workbench: { cx: 32, cy: 38, rx: 29, ry: 13 },
   boulderCluster: { cx: 28, cy: 31, rx: 21, ry: 10 },
   ironOreNode: { cx: 28, cy: 31, rx: 21, ry: 10 },
   fallenLog: { cx: 29, cy: 31, rx: 24, ry: 11 },
@@ -82,6 +85,8 @@ export interface PropDef {
     | 'campfire'
     | 'campBench'
     | 'campSupplies'
+    | 'storageChest'
+    | 'workbench'
     | 'boulderCluster'
     | 'ironOreNode'
     | 'fallenLog'
@@ -549,7 +554,7 @@ export class WorldMap implements WalkableWorld {
         ? 1.45
         : k === 'campTent' || k === 'largeTent'
           ? 1.05
-          : k === 'campBench' || k === 'campSupplies' || k === 'constructionScaffolding'
+          : k === 'campBench' || k === 'campSupplies' || k === 'constructionScaffolding' || k === 'storageChest' || k === 'workbench'
             ? 0.9
             : 1.18;
     const fringeTex = buildPropGrassFringeTexture(
@@ -1952,6 +1957,187 @@ export class WorldMap implements WalkableWorld {
     }
   }
 
+  /** Validates placing a crafted Wooden Storage Chest (1×1 tile, near player, grass/moss/dirt/stones OK!) */
+  validateChestPlacement(
+    worldX: number,
+    worldY: number,
+    playerTx: number,
+    playerTy: number,
+    buildings: BuildingManager,
+    farm: FarmManager,
+  ): SaplingValidation {
+    const rawTile = screenToTile(worldX, worldY, 0);
+    const tileTx = Math.floor(rawTile.x);
+    const tileTy = Math.floor(rawTile.y);
+    const centerTx = tileTx + 0.5;
+    const centerTy = tileTy + 0.5;
+
+    const fail = (reason: string): SaplingValidation => ({
+      valid: false,
+      reason,
+      tileTx,
+      tileTy,
+      centerTx,
+      centerTy,
+    });
+
+    if (Math.hypot(centerTx - playerTx, centerTy - playerTy) > 4.2) {
+      return fail('Move closer to place chest');
+    }
+
+    const centerPos = tileToScreen(centerTx, centerTy, 0);
+    if (
+      tileTx < 10 ||
+      tileTy < 10 ||
+      tileTx >= this.width - 10 ||
+      tileTy >= this.height - 10 ||
+      centerPos.x < this.cameraBounds.minX + 80 ||
+      centerPos.x > this.cameraBounds.maxX - 80 ||
+      centerPos.y < this.cameraBounds.minY + 80 ||
+      centerPos.y > this.cameraBounds.maxY - 80
+    ) {
+      return fail('Out of placeable bounds');
+    }
+
+    if (this.isPointOverPond(centerPos.x, centerPos.y)) {
+      return fail('Cannot place in the pond');
+    }
+
+    if (farm.hasPlot(tileTx, tileTy)) {
+      return fail('Blocked by tilled farmland');
+    }
+
+    for (const inst of buildings.getAll()) {
+      const bDef = BUILDING_DEFS[inst.defId];
+      const bTier = bDef.tiers[Math.min(inst.tier, bDef.tiers.length - 1)];
+      const bw = bTier.footprintTiles.w;
+      const bh = bTier.footprintTiles.h;
+      const bx0 = bDef.placeableOnGrid ? inst.tx : inst.tx - bw / 2;
+      const by0 = bDef.placeableOnGrid ? inst.ty : inst.ty - bh / 2;
+      if (centerTx >= bx0 - 0.2 && centerTx <= bx0 + bw + 0.2 && centerTy >= by0 - 0.2 && centerTy <= by0 + bh + 0.2) {
+        return fail('Blocked by building or plan');
+      }
+    }
+
+    for (const sp of this.spawnedProps) {
+      if (sp.removed || sp.def.kind === 'fernFlowers') continue;
+      const pt = sp.colRx > 0 ? screenToTile(sp.colX, sp.colY, 0) : { x: sp.def.tx, y: sp.def.ty };
+      const minDist = sp.colRx > 0 ? Math.max(0.7, sp.colRx / 34) : 0.65;
+      if (Math.hypot(centerTx - pt.x, centerTy - pt.y) < minDist) {
+        return fail('Space occupied by obstacle');
+      }
+    }
+
+    return { valid: true, reason: 'Ready to Place Chest', tileTx, tileTy, centerTx, centerTy };
+  }
+
+  /** Renders live 1-tile isometric preview when holding a crafted Wooden Storage Chest */
+  updateChestPreview(
+    active: boolean,
+    worldX: number,
+    worldY: number,
+    playerTx: number,
+    playerTy: number,
+    buildings: BuildingManager,
+    farm: FarmManager,
+  ): SaplingValidation | null {
+    this.placementGridGfx.clear();
+    if (!active) {
+      this.placementGhostSprite.visible = false;
+      return null;
+    }
+
+    const check = this.validateChestPlacement(worldX, worldY, playerTx, playerTy, buildings, farm);
+    const fillCol = check.valid ? 0x72a44c : 0xc24a44;
+    const strokeCol = check.valid ? 0xb0d676 : 0xf08878;
+
+    const a = tileToScreen(check.tileTx, check.tileTy, 0);
+    const b = tileToScreen(check.tileTx + 1, check.tileTy, 0);
+    const c = tileToScreen(check.tileTx + 1, check.tileTy + 1, 0);
+    const d = tileToScreen(check.tileTx, check.tileTy + 1, 0);
+    this.placementGridGfx
+      .poly([a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y])
+      .fill({ color: fillCol, alpha: 0.3 })
+      .stroke({ color: strokeCol, width: 1, alpha: 0.88 });
+
+    const centerPos = tileToScreen(check.centerTx, check.centerTy, 0);
+    this.placementGhostSprite.texture = this.envTextures.storageChest;
+    this.placementGhostSprite.anchor.set(0.5, 0.92);
+    this.placementGhostSprite.scale.set(1, 1);
+    this.placementGhostSprite.x = Math.round(centerPos.x);
+    this.placementGhostSprite.y = Math.round(centerPos.y);
+    this.placementGhostSprite.tint = check.valid ? 0xd8f8c4 : 0xff9a8a;
+    this.placementGhostSprite.alpha = 0.72;
+    this.placementGhostSprite.visible = true;
+
+    return check;
+  }
+
+  /** Synchronizes all placed overworld Wooden Storage Chests (sprites, colliders, shadows & grass fringes!) */
+  syncStorageVisuals(storage: StorageManager): void {
+    const chests = storage.getOverworldChests();
+    const activeIds = new Set(chests.map((c) => c.id));
+
+    // Remove picked-up / deleted chests cleanly
+    for (let i = this.spawnedProps.length - 1; i >= 0; i--) {
+      const sp = this.spawnedProps[i];
+      if (sp.def.kind !== 'storageChest') continue;
+      if (!activeIds.has(sp.def.id)) {
+        this.objectLayer.removeChild(sp.sprite);
+        if (sp.contactShadowSprite) this.shadowLayer.removeChild(sp.contactShadowSprite);
+        if (sp.castShadowSprite) this.shadowLayer.removeChild(sp.castShadowSprite);
+        if (sp.grassFringeSprite) {
+          this.objectLayer.removeChild(sp.grassFringeSprite);
+          sp.grassFringeSprite.destroy();
+        }
+        this.spawnedProps.splice(i, 1);
+        const pIdx = this.props.findIndex((p) => p.id === sp.def.id);
+        if (pIdx >= 0) this.props.splice(pIdx, 1);
+      }
+    }
+
+    // Spawn any newly placed overworld chests
+    for (const chest of chests) {
+      if (this.spawnedProps.some((sp) => sp.def.id === chest.id && !sp.removed)) continue;
+      this.clearCosmeticFoliageInFootprint(Math.floor(chest.tx), Math.floor(chest.ty), 1, 1);
+      this.spawnDynamicBuildingProp({
+        id: chest.id,
+        kind: 'storageChest',
+        tx: chest.tx,
+        ty: chest.ty,
+        anchorX: 0.5,
+        anchorY: 0.92,
+        depthBias: 16,
+      });
+    }
+  }
+
+  /** Finds the nearest placed overworld Wooden Storage Chest within `[E]` interact reach */
+  findNearbyStorageChest(playerTx: number, playerTy: number, storage: StorageManager): StorageChest | null {
+    const pPos = tileToScreen(playerTx, playerTy, 0);
+    let best: StorageChest | null = null;
+    let bestDist = Infinity;
+    for (const chest of storage.getOverworldChests()) {
+      const sp = this.spawnedProps.find((p) => p.def.id === chest.id && !p.removed);
+      const cx = sp ? sp.colX : tileToScreen(chest.tx, chest.ty, 0).x;
+      const cy = sp ? sp.colY : tileToScreen(chest.tx, chest.ty, 0).y;
+      const dist = Math.hypot(cx - pPos.x, (cy - pPos.y) * 2);
+      if (dist <= 52 && dist < bestDist) {
+        bestDist = dist;
+        best = chest;
+      }
+    }
+    return best;
+  }
+
+  /** Checks whether the hero is standing right beside the Campfire for `[E] Campfire Cooking & Smelting` */
+  findNearbyCampfire(playerTx: number, playerTy: number): boolean {
+    const sp = this.spawnedProps.find((p) => p.def.id === 'camp-fire' && !p.removed);
+    if (!sp) return false;
+    const pPos = tileToScreen(playerTx, playerTy, 0);
+    return Math.hypot(sp.colX - pPos.x, (sp.colY - pPos.y) * 2) <= 58;
+  }
+
   /** Helper returning the display name of a crop for HUD prompts/toasts */
   getCropDisplayName(plot: FarmPlotState): string {
     return plot.cropId ? CROP_DEFS[plot.cropId].name : 'Crop';
@@ -2316,7 +2502,7 @@ export class WorldMap implements WalkableWorld {
 
     const desiredKind: PropDef['kind'] =
       inst.state === 'building' ? 'constructionScaffolding' : curTier.exteriorPropKind;
-    const wantFlipX = desiredKind === 'smallHouse' && inst.facing === 'SW';
+    const wantFlipX = (desiredKind === 'smallHouse' || desiredKind === 'workbench') && inst.facing === 'SW';
     const wantAnchorX = desiredKind === 'campTent' ? 0.48 : 0.5;
     const wantAnchorY = desiredKind === 'smallHouse' ? 0.86 : 0.92;
 
@@ -2837,14 +3023,15 @@ export class WorldMap implements WalkableWorld {
       .stroke({ color: 0x62f28a, width: 1, alpha: 1 });
   }
 
-  /** Serializes compact world deltas (removed props, mutated stumps/bushes/damage, planted saplings, farmland & blended ground) */
-  serializeWorldState(buildings: BuildingManager, farm?: FarmManager): WorldSaveState {
+  /** Serializes compact world deltas (removed props, mutated stumps/bushes/damage, planted saplings, farmland, chests & blended ground) */
+  serializeWorldState(buildings: BuildingManager, farm?: FarmManager, storage?: StorageManager): WorldSaveState {
     const buildingIds = new Set(buildings.getAll().map((b) => b.id));
+    const chestIds = new Set(storage ? storage.getOverworldChests().map((c) => c.id) : []);
     const propOverrides: PropOverrideSaveState[] = [];
     const dynamicProps: DynamicPropSaveState[] = [];
 
     for (const sp of this.spawnedProps) {
-      if (sp.removed || buildingIds.has(sp.def.id)) continue;
+      if (sp.removed || buildingIds.has(sp.def.id) || chestIds.has(sp.def.id)) continue;
       if (sp.def.id.startsWith('planted-sapling-')) {
         dynamicProps.push({
           id: sp.def.id,
@@ -2883,6 +3070,7 @@ export class WorldMap implements WalkableWorld {
       nextSaplingId: this.nextSaplingId,
       blendedBuildingIds: Array.from(this.blendedBuildings),
       farming: farm?.serialize(),
+      storage: storage?.serialize(),
     };
   }
 
@@ -2919,7 +3107,13 @@ export class WorldMap implements WalkableWorld {
   }
 
   /** Resets map completely and restores either a saved world state or a brand-new starting forest clearing */
-  resetAndRestoreWorld(worldState: WorldSaveState | null, season: Season, buildings: BuildingManager, farm?: FarmManager): void {
+  resetAndRestoreWorld(
+    worldState: WorldSaveState | null,
+    season: Season,
+    buildings: BuildingManager,
+    farm?: FarmManager,
+    storage?: StorageManager,
+  ): void {
     // Clear existing live visual layers before regenerating base world
     for (const sp of this.spawnedProps) {
       this.objectLayer.removeChild(sp.sprite);
@@ -3019,12 +3213,15 @@ export class WorldMap implements WalkableWorld {
 
     this.rebuildTextures(season, overrideMap);
 
-    // Synchronize all buildings (camp tent tier, staked plans, scaffolding, completed houses, doorways!) & farmland plots
+    // Synchronize all buildings (camp tent tier, staked plans, scaffolding, completed houses, doorways!), farmland & storage chests
     for (const inst of buildings.getAll()) {
       this.syncBuildingVisual(inst, buildings);
     }
     if (farm) {
       this.syncFarmVisuals(farm);
+    }
+    if (storage) {
+      this.syncStorageVisuals(storage);
     }
   }
 }

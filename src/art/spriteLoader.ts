@@ -16,6 +16,8 @@ export const SPRITE_PATHS = {
   campfire: '/assets/sprites/campfire.png',
   campBench: '/assets/sprites/camp_bench.png',
   campSupplies: '/assets/sprites/camp_supplies.png',
+  storageChest: '/assets/sprites/storage_chest.png',
+  workbench: '/assets/sprites/workbench.png',
   forestPond: '/assets/sprites/forest_pond.png',
   boulderCluster: '/assets/sprites/boulder_cluster.png',
   ironOreNode: '/assets/sprites/iron_ore_node.png',

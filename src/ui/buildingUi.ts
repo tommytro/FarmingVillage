@@ -1,6 +1,7 @@
 import { BUILDING_DEFS, type BuildingInstance, type BuildingManager } from '../sim/buildings';
 import { BACKPACK_COLS, QUICKBAR_SIZE, type PlayerInventory } from '../sim/inventory';
 import { getItemDef, type ItemId } from '../sim/items';
+import type { StorageManager } from '../sim/storage';
 
 export interface BuildingUiCallbacks {
   onToggleOpen: (open: boolean) => void;
@@ -8,6 +9,7 @@ export interface BuildingUiCallbacks {
   onCancelRefund: (buildingId: string) => void;
   onRemovePlan: (buildingId: string) => void;
   onToast: (message: string) => void;
+  isInTown?: () => boolean;
 }
 
 /**
@@ -24,6 +26,7 @@ export class BuildingUi {
 
   private readonly buildings: BuildingManager;
   private readonly inventory: PlayerInventory;
+  private readonly storage: StorageManager | undefined;
   private readonly callbacks: BuildingUiCallbacks;
 
   private readonly backdropEl: HTMLElement;
@@ -39,9 +42,11 @@ export class BuildingUi {
     buildings: BuildingManager,
     inventory: PlayerInventory,
     callbacks: BuildingUiCallbacks,
+    storage?: StorageManager,
   ) {
     this.buildings = buildings;
     this.inventory = inventory;
+    this.storage = storage;
     this.callbacks = callbacks;
 
     this.backdropEl = document.createElement('div');
@@ -89,6 +94,9 @@ export class BuildingUi {
       if (this.isOpen) this.render();
     });
     this.inventory.subscribe(() => {
+      if (this.isOpen) this.render();
+    });
+    this.storage?.subscribe(() => {
       if (this.isOpen) this.render();
     });
   }
@@ -226,9 +234,13 @@ export class BuildingUi {
       actionRow.append(resumeBtn, cancelBtn);
       this.leftBodyEl.appendChild(actionRow);
     } else if (next && next.upgradeCost) {
+      const inTown = this.callbacks.isInTown?.() ?? false;
       const reqHeader = document.createElement('div');
       reqHeader.className = 'inv-section-label';
-      reqHeader.textContent = `Required Resources (Click item in Inventory or press Quick Add)`;
+      reqHeader.textContent =
+        this.storage && inTown
+          ? 'Required Resources (Quick Add pulls from Pack + Town Chests)'
+          : 'Required Resources (Click item in Inventory or press Quick Add)';
       this.leftBodyEl.appendChild(reqHeader);
 
       const listEl = document.createElement('div');
@@ -239,13 +251,15 @@ export class BuildingUi {
         const def = getItemDef(req.itemId);
         const added = this.buildings.getDeliveredCount(inst, req.itemId);
         const remaining = Math.max(0, req.count - added);
-        const owned = this.inventory.getTotalCount(req.itemId);
+        const owned = this.storage
+          ? this.storage.getAvailableCount(req.itemId, this.inventory, inTown)
+          : this.inventory.getTotalCount(req.itemId);
         const pct = Math.min(100, Math.round((added / req.count) * 100));
         if (added > 0) hasAnyDelivered = true;
 
         const row = document.createElement('div');
         row.className = `bld-req-row${remaining === 0 ? ' complete' : ''}`;
-        row.title = remaining > 0 ? `Click to deposit ${def.name} from your inventory` : `${def.name} requirement met`;
+        row.title = remaining > 0 ? `Click to deposit ${def.name}` : `${def.name} requirement met`;
 
         // Allow dropping/clicking a selected inventory item straight onto the row
         row.addEventListener('click', (e) => {
@@ -262,7 +276,14 @@ export class BuildingUi {
               }
             }
           }
-          const moved = this.buildings.quickDepositMaterial(inst.id, req.itemId, this.inventory);
+          const moved = this.buildings.quickDepositMaterial(
+            inst.id,
+            req.itemId,
+            this.inventory,
+            undefined,
+            this.storage,
+            inTown,
+          );
           if (moved > 0) {
             this.callbacks.onToast(`Added +${moved} ${def.name}`);
           } else {
@@ -295,7 +316,14 @@ export class BuildingUi {
           quickBtn.disabled = owned <= 0;
           quickBtn.addEventListener('click', (e) => {
             e.stopPropagation();
-            const moved = this.buildings.quickDepositMaterial(inst.id, req.itemId, this.inventory);
+            const moved = this.buildings.quickDepositMaterial(
+              inst.id,
+              req.itemId,
+              this.inventory,
+              undefined,
+              this.storage,
+              inTown,
+            );
             if (moved > 0) {
               this.callbacks.onToast(`Added +${moved} ${def.name} to build site.`);
             }

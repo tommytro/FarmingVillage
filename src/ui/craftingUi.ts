@@ -1,0 +1,178 @@
+import {
+  canCraftRecipe,
+  executeCraftRecipe,
+  getRecipesForStation,
+  type CraftingStationKind,
+} from '../sim/crafting';
+import type { PlayerInventory } from '../sim/inventory';
+import { getItemDef } from '../sim/items';
+import type { StorageManager } from '../sim/storage';
+
+export interface CraftingUiCallbacks {
+  onToggleOpen: (open: boolean) => void;
+  isInTown: () => boolean;
+  onCrafted: (message: string) => void;
+}
+
+/**
+ * Charming Clear-Sky Highland 40 Pixel-Art Crafting & Campfire Cooking Modal.
+ * Displays recipes for the active station (Campfire vs. Craftsman's Workbench)
+ * and shows live resource counts respecting Town Boundaries (`In Pack + Town Chests` vs. `Pack Only`).
+ */
+export class CraftingUi {
+  isOpen = false;
+  activeStation: CraftingStationKind | null = null;
+
+  private readonly inventory: PlayerInventory;
+  private readonly storage: StorageManager;
+  private readonly callbacks: CraftingUiCallbacks;
+
+  private readonly backdropEl: HTMLElement;
+  private readonly titleEl: HTMLElement;
+  private readonly subEl: HTMLElement;
+  private readonly listEl: HTMLElement;
+
+  constructor(
+    root: HTMLElement,
+    inventory: PlayerInventory,
+    storage: StorageManager,
+    callbacks: CraftingUiCallbacks,
+  ) {
+    this.inventory = inventory;
+    this.storage = storage;
+    this.callbacks = callbacks;
+
+    this.backdropEl = document.createElement('div');
+    this.backdropEl.className = 'inv-modal-backdrop hidden';
+    this.backdropEl.addEventListener('click', (e) => {
+      if (e.target === this.backdropEl) this.close();
+    });
+
+    const card = document.createElement('div');
+    card.className = 'pixel-panel craft-modal-card';
+
+    const header = document.createElement('div');
+    header.className = 'inv-modal-header';
+    const titleWrap = document.createElement('div');
+    this.titleEl = document.createElement('div');
+    this.titleEl.className = 'inv-modal-title';
+    this.subEl = document.createElement('div');
+    this.subEl.className = 'inv-capacity-badge';
+    titleWrap.append(this.titleEl, this.subEl);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'pixel-btn';
+    closeBtn.textContent = 'Close [Esc]';
+    closeBtn.addEventListener('click', () => this.close());
+    header.append(titleWrap, closeBtn);
+
+    this.listEl = document.createElement('div');
+    this.listEl.className = 'craft-recipe-list';
+
+    card.append(header, this.listEl);
+    this.backdropEl.appendChild(card);
+    root.appendChild(this.backdropEl);
+
+    this.inventory.subscribe(() => {
+      if (this.isOpen) this.render();
+    });
+    this.storage.subscribe(() => {
+      if (this.isOpen) this.render();
+    });
+  }
+
+  openStation(station: CraftingStationKind): void {
+    this.activeStation = station;
+    this.isOpen = true;
+    this.backdropEl.classList.remove('hidden');
+    this.callbacks.onToggleOpen(true);
+    this.render();
+  }
+
+  close(): void {
+    if (!this.isOpen) return;
+    this.isOpen = false;
+    this.activeStation = null;
+    this.backdropEl.classList.add('hidden');
+    this.callbacks.onToggleOpen(false);
+  }
+
+  private render(): void {
+    if (!this.activeStation) return;
+    const inTown = this.callbacks.isInTown();
+    this.titleEl.textContent =
+      this.activeStation === 'campfire' ? 'Campfire Cooking & Coal Smelting' : "Craftsman's Workbench";
+    this.subEl.textContent = inTown
+      ? 'Inside Town Boundary · Pulls materials from Pack + Town Storage Chests'
+      : 'Outside Town Boundary · Using items carried in your Pack only';
+
+    const recipes = getRecipesForStation(this.activeStation);
+    this.listEl.innerHTML = '';
+
+    for (const recipe of recipes) {
+      const outDef = getItemDef(recipe.outputItemId);
+      const check = canCraftRecipe(recipe, this.inventory, this.storage, inTown);
+
+      const row = document.createElement('div');
+      row.className = `craft-recipe-row${check.ok ? ' craftable' : ''}`;
+
+      const iconWrap = document.createElement('div');
+      iconWrap.className = 'craft-out-icon';
+      iconWrap.innerHTML = `<img src="${outDef.iconPath}" alt="${outDef.name}" />`;
+
+      const body = document.createElement('div');
+      body.className = 'craft-recipe-body';
+
+      const head = document.createElement('div');
+      head.className = 'craft-recipe-head';
+      head.innerHTML = `
+        <strong>${outDef.name}${recipe.outputCount > 1 ? ` ×${recipe.outputCount}` : ''}</strong>
+        <span class="inv-cat-tag">${outDef.category}</span>
+      `;
+
+      const desc = document.createElement('div');
+      desc.className = 'bld-desc';
+      desc.textContent = recipe.summary;
+
+      const ingRow = document.createElement('div');
+      ingRow.className = 'bld-cost-row';
+      for (const ing of recipe.ingredients) {
+        const iDef = getItemDef(ing.itemId);
+        const have = this.storage.getAvailableCount(ing.itemId, this.inventory, inTown);
+        const met = have >= ing.count;
+        const pill = document.createElement('span');
+        pill.className = `bld-cost-pill ${met ? 'ing-met' : 'ing-missing'}`;
+        pill.innerHTML = `<img src="${iDef.iconPath}" alt="" /> ${have}/${ing.count} ${iDef.name}`;
+        ingRow.appendChild(pill);
+      }
+
+      body.append(head, desc, ingRow);
+
+      const craftBtn = document.createElement('button');
+      craftBtn.type = 'button';
+      craftBtn.className = `pixel-btn bld-btn-primary craft-action-btn${check.ok ? ' ready' : ''}`;
+      craftBtn.disabled = !check.ok;
+      craftBtn.textContent =
+        recipe.specialAction === 'upgrade_backpack'
+          ? check.ok
+            ? 'Unlock Row'
+            : check.reason === 'Backpack already at maximum capacity!'
+              ? 'Maxed'
+              : 'Need Mats'
+          : check.ok
+            ? this.activeStation === 'campfire'
+              ? 'Cook / Smelt'
+              : 'Craft'
+            : 'Need Mats';
+      craftBtn.addEventListener('click', () => {
+        const res = executeCraftRecipe(recipe, this.inventory, this.storage, inTown);
+        this.callbacks.onCrafted(res.message);
+        this.render();
+      });
+
+      row.append(iconWrap, body, craftBtn);
+      this.listEl.appendChild(row);
+    }
+  }
+}

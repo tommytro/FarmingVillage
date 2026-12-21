@@ -1,0 +1,194 @@
+import { MAX_BACKPACK_ROWS, type PlayerInventory } from './inventory';
+import { getItemDef, type ItemId } from './items';
+import type { StorageManager } from './storage';
+
+/**
+ * Pure TypeScript Workstation Crafting & Campfire Cooking Catalog (`src/sim/`).
+ * Respects Town-Boundary Storage Pulling: pulls from Pack + Town Chests when inside town,
+ * and strictly from Pack when crafting outside town boundaries!
+ */
+
+export type CraftingStationKind = 'campfire' | 'workbench';
+
+export interface RecipeIngredient {
+  readonly itemId: ItemId;
+  readonly count: number;
+}
+
+export interface CraftingRecipe {
+  readonly id: string;
+  readonly station: CraftingStationKind;
+  readonly outputItemId: ItemId;
+  readonly outputCount: number;
+  readonly ingredients: readonly RecipeIngredient[];
+  readonly summary: string;
+  /** Special instant-apply upgrade recipe (e.g. Leather Travel Satchel unlocks Backpack Row 3/4!) */
+  readonly specialAction?: 'upgrade_backpack';
+}
+
+export const CRAFTING_RECIPES: readonly CraftingRecipe[] = [
+  // Campfire Cooking & Starter Coal Smelting
+  {
+    id: 'cook_root_stew',
+    station: 'campfire',
+    outputItemId: 'root_stew',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'turnip', count: 1 },
+      { itemId: 'carrot', count: 1 },
+      { itemId: 'red_mushroom', count: 1 },
+    ],
+    summary: 'Hearty highland vegetable stew (+35 HP when consumed).',
+  },
+  {
+    id: 'cook_berry_tart',
+    station: 'campfire',
+    outputItemId: 'berry_tart',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'wheat', count: 2 },
+      { itemId: 'wild_berries', count: 3 },
+    ],
+    summary: 'Warm golden berry pastry (+30 HP when consumed).',
+  },
+  {
+    id: 'smelt_iron_campfire',
+    station: 'campfire',
+    outputItemId: 'iron_ingot',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'iron_ore', count: 2 },
+      { itemId: 'timber_log', count: 1 },
+    ],
+    summary: 'Smelt raw hematite ironstone over hot oak embers into a usable Iron Ingot.',
+  },
+
+  // Craftsman's Workbench Recipes (Storage, Iron Tool Upgrades, Backpack Expansion)
+  {
+    id: 'craft_storage_chest',
+    station: 'workbench',
+    outputItemId: 'storage_chest',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'timber_log', count: 6 },
+      { itemId: 'rough_stone', count: 1 },
+    ],
+    summary: 'Placeable 18-slot wooden storage chest. Chests inside town feed crafting & building!',
+  },
+  {
+    id: 'smelt_iron_workbench',
+    station: 'workbench',
+    outputItemId: 'iron_ingot',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'iron_ore', count: 2 },
+      { itemId: 'timber_log', count: 1 },
+    ],
+    summary: 'Refine raw iron ore into a solid Iron Ingot for upgraded tools.',
+  },
+  {
+    id: 'craft_iron_hammer',
+    station: 'workbench',
+    outputItemId: 'iron_hammer',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'timber_log', count: 3 },
+      { itemId: 'iron_ingot', count: 2 },
+    ],
+    summary: 'Upgraded Hammer with 2× build speed (+2 progress per strike!).',
+  },
+  {
+    id: 'craft_iron_axe',
+    station: 'workbench',
+    outputItemId: 'iron_axe',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'timber_log', count: 3 },
+      { itemId: 'iron_ingot', count: 2 },
+    ],
+    summary: 'Upgraded Axe with 2× woodcutting power (fells trees & logs twice as fast!).',
+  },
+  {
+    id: 'craft_steel_pickaxe',
+    station: 'workbench',
+    outputItemId: 'steel_pickaxe',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'timber_log', count: 3 },
+      { itemId: 'iron_ingot', count: 2 },
+    ],
+    summary: 'Upgraded Pickaxe with 2× mining power (shatters boulders & iron ore in half the hits!).',
+  },
+  {
+    id: 'craft_pack_satchel',
+    station: 'workbench',
+    outputItemId: 'pack_satchel',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'timber_log', count: 4 },
+      { itemId: 'wheat', count: 4 },
+      { itemId: 'iron_ingot', count: 2 },
+    ],
+    summary: 'Immediately unlocks the next locked Backpack row (+9 permanent inventory slots)!',
+    specialAction: 'upgrade_backpack',
+  },
+];
+
+export function getRecipesForStation(station: CraftingStationKind): CraftingRecipe[] {
+  return CRAFTING_RECIPES.filter((r) => r.station === station);
+}
+
+export function canCraftRecipe(
+  recipe: CraftingRecipe,
+  inventory: PlayerInventory,
+  storage: StorageManager,
+  inTown: boolean,
+): { ok: boolean; reason?: string } {
+  if (recipe.specialAction === 'upgrade_backpack' && inventory.unlockedBackpackRows >= MAX_BACKPACK_ROWS) {
+    return { ok: false, reason: 'Backpack already at maximum capacity!' };
+  }
+  for (const ing of recipe.ingredients) {
+    const have = storage.getAvailableCount(ing.itemId, inventory, inTown);
+    if (have < ing.count) {
+      return { ok: false, reason: `Need ${ing.count} ${getItemDef(ing.itemId).name}` };
+    }
+  }
+  return { ok: true };
+}
+
+export function executeCraftRecipe(
+  recipe: CraftingRecipe,
+  inventory: PlayerInventory,
+  storage: StorageManager,
+  inTown: boolean,
+): { crafted: boolean; message: string } {
+  const check = canCraftRecipe(recipe, inventory, storage, inTown);
+  if (!check.ok) {
+    return { crafted: false, message: check.reason ?? 'Missing ingredients.' };
+  }
+
+  for (const ing of recipe.ingredients) {
+    storage.consumeAvailable(ing.itemId, ing.count, inventory, inTown);
+  }
+
+  if (recipe.specialAction === 'upgrade_backpack') {
+    inventory.upgradeBackpackRow();
+    return {
+      crafted: true,
+      message: `Crafted Leather Travel Satchel! Unlocked Backpack Row ${inventory.unlockedBackpackRows} (+9 slots)!`,
+    };
+  }
+
+  const leftover = inventory.addItem(recipe.outputItemId, recipe.outputCount);
+  const outName = getItemDef(recipe.outputItemId).name;
+  if (leftover > 0) {
+    return {
+      crafted: true,
+      message: `Crafted ${outName} (Pack full — make space before crafting more!).`,
+    };
+  }
+  return {
+    crafted: true,
+    message: `Crafted ${recipe.outputCount > 1 ? `${recipe.outputCount}× ` : ''}${outName}!`,
+  };
+}

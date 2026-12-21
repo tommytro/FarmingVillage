@@ -17,6 +17,8 @@ export type EnvPropKind =
   | 'campfire'
   | 'campBench'
   | 'campSupplies'
+  | 'storageChest'
+  | 'workbench'
   | 'boulderCluster'
   | 'ironOreNode'
   | 'fallenLog'
@@ -44,6 +46,8 @@ export interface EnvTextureSet {
   campfireGlow: Texture;
   campBench: Texture;
   campSupplies: Texture;
+  storageChest: Texture;
+  workbench: Texture;
   forestPond: Texture;
   boulderCluster: Texture;
   ironOreNode: Texture;
@@ -205,6 +209,16 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
   });
 
   const campSupplies = buildSpriteTextureFromImage(atlas.campSupplies, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
+  const storageChest = buildSpriteTextureFromImage(atlas.storageChest, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
+  const workbench = buildSpriteTextureFromImage(atlas.workbench, {
     winterRoofSnow: isWinter,
     groundContactAO: true,
   });
@@ -466,6 +480,31 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
       maxCastHeight: 36,
       southShadowDepth: 5,
     }),
+    storageChest: buildGroundShadowAsset(atlas.storageChest, 0.5, 0.92, {
+      mode: 'grounded',
+      sunDx: 0.4,
+      sunDy: 0.2,
+      maxCastHeight: 30,
+      southShadowDepth: 5,
+    }),
+    workbench: buildGroundShadowAsset(atlas.workbench, 0.5, 0.92, {
+      mode: 'grounded',
+      sunDx: 0.42,
+      sunDy: 0.21,
+      maxCastHeight: 42,
+      footprints: [
+        {
+          kind: 'poly',
+          pts: [
+            [6, 36],
+            [42, 52],
+            [58, 42],
+            [22, 26],
+          ],
+          fillAlpha: 148,
+        },
+      ],
+    }),
     boulderCluster: buildGroundShadowAsset(atlas.boulderCluster, 0.5, 0.92, {
       mode: 'grounded',
       sunDx: 0.42,
@@ -613,6 +652,8 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     campfireGlow: buildCampfireGlow(campfire.width, campfire.height),
     campBench,
     campSupplies,
+    storageChest,
+    workbench,
     forestPond,
     boulderCluster,
     ironOreNode,
