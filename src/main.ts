@@ -7,6 +7,7 @@ import { tileToScreen } from './engine/iso';
 import type { Season } from './engine/palette';
 import { SaveStorage } from './engine/saveStorage';
 import { BUILDING_DEFS, BuildingManager, type BuildingDefId, type BuildingFacing } from './sim/buildings';
+import { FarmManager, isCropSeedItem, WATERING_CAN_MAX_CHARGES } from './sim/farming';
 import { PlayerInventory, QUICKBAR_SIZE } from './sim/inventory';
 import { SAVE_SCHEMA_VERSION, type SaveGameData, type SaveSlotId } from './sim/saveSchema';
 import { BuildingUi } from './ui/buildingUi';
@@ -23,7 +24,13 @@ import {
 } from './world/interiorScene';
 import { PickupSystem } from './world/pickups';
 import { Player } from './world/player';
-import { WorldMap, type BuildingDoorway, type PlacementValidation, type SaplingValidation } from './world/worldMap';
+import {
+  WorldMap,
+  type BuildingDoorway,
+  type FarmActionValidation,
+  type PlacementValidation,
+  type SaplingValidation,
+} from './world/worldMap';
 
 async function bootstrap(): Promise<void> {
   // Art Bible v1.0: enforce nearest-neighbor scaling on EVERY texture (zero mixels!)
@@ -80,6 +87,7 @@ async function bootstrap(): Promise<void> {
   const player = new Player(atlas);
   const inventory = new PlayerInventory();
   const buildings = new BuildingManager();
+  const farm = new FarmManager();
   const saveStorage = new SaveStorage();
   const registerStarterBuildings = () => {
     buildings.registerBuilding({
@@ -164,6 +172,7 @@ async function bootstrap(): Promise<void> {
     for (const inst of buildings.getAll()) {
       world.syncBuildingVisual(inst, buildings);
     }
+    world.syncFarmVisuals(farm);
     if (activeScene === 'overworld') {
       camera.setWorldBounds(world.cameraBounds);
       if (!world.shadowLayer.children.includes(player.shadowSprite)) {
@@ -216,6 +225,8 @@ async function bootstrap(): Promise<void> {
   let placementFacing: BuildingFacing = 'SE';
   let lastPlacementCheck: PlacementValidation | null = null;
   let lastSaplingCheck: SaplingValidation | null = null;
+  let lastFarmCheck: FarmActionValidation | null = null;
+  let lastFarmMode: 'till' | 'water' | 'seed' | null = null;
 
   const syncUiBlocking = () => {
     input.uiBlocking =
@@ -239,6 +250,8 @@ async function bootstrap(): Promise<void> {
     placementDefId = defId;
     placementFacing = 'SE';
     lastSaplingCheck = null;
+    lastFarmCheck = null;
+    lastFarmMode = null;
     syncUiBlocking();
     inventoryUi.showToast('Move cursor to choose a spot · Press R to rotate · Left-click to place plan.');
   };
@@ -262,7 +275,9 @@ async function bootstrap(): Promise<void> {
       }
       buildMenuUi.toggleMenu();
     },
+    () => ({ current: farm.waterCharges, max: WATERING_CAN_MAX_CHARGES }),
   );
+  farm.subscribe(() => inventoryUi.render());
 
   buildMenuUi = new BuildMenuUi(hudEl, {
     onToggleMenuOpen: (open) => {
@@ -354,7 +369,7 @@ async function bootstrap(): Promise<void> {
       autoCycle: env.autoCycle,
       weather: env.weather,
     },
-    world: world.serializeWorldState(buildings),
+    world: world.serializeWorldState(buildings, farm),
     buildings: buildings.serialize(),
     players: {
       'local-player': {
@@ -388,6 +403,8 @@ async function bootstrap(): Promise<void> {
     if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
     if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
     lastSaplingCheck = null;
+    lastFarmCheck = null;
+    lastFarmMode = null;
 
     currentSeason = data.environment.season;
     totalPlayTimeSec = data.meta.playTimeSec;
@@ -399,11 +416,13 @@ async function bootstrap(): Promise<void> {
     hud?.setActiveWeather(env.weather);
 
     buildings.deserialize(data.buildings);
-    world.resetAndRestoreWorld(data.world, currentSeason, buildings);
+    farm.deserialize(data.world.farming);
+    world.resetAndRestoreWorld(data.world, currentSeason, buildings, farm);
     pickups.restore(data.pickups);
 
     const pState = data.players['local-player'] ?? Object.values(data.players)[0];
     inventory.deserialize(pState.inventory);
+    const grantedFarmGear = inventory.ensureStarterFarmingGear();
 
     // Restore scene cleanly (supports resuming directly inside an interior OR in the overworld!)
     const targetDoor =
@@ -442,6 +461,7 @@ async function bootstrap(): Promise<void> {
       overworldRoot.visible = true;
       world.glowLayer.visible = true;
       weatherLayer.visible = true;
+      world.syncFarmVisuals(farm);
       app.renderer.background.color = 0x1e322c;
       player.shadowSprite.visible = true;
       if (!world.shadowLayer.children.includes(player.shadowSprite)) {
@@ -456,12 +476,20 @@ async function bootstrap(): Promise<void> {
     const pPos = player.screenPos;
     camera.follow(pPos.x, pPos.y - 10, 1, true);
     inventoryUi.setInteractPrompt(null);
-    if (toastMsg) inventoryUi.showToast(toastMsg);
+    if (grantedFarmGear) {
+      inventoryUi.showToast(
+        toastMsg ? `${toastMsg} · Added starter Garden Hoe, Watering Can & Seeds!` : 'Added starter farming tools & seeds!',
+      );
+    } else if (toastMsg) {
+      inventoryUi.showToast(toastMsg);
+    }
   };
 
   const resetToNewWorld = (): void => {
     if (placementDefId) exitPlacementMode();
     lastSaplingCheck = null;
+    lastFarmCheck = null;
+    lastFarmMode = null;
     saveStorage.clearMostRecentPointer();
     totalPlayTimeSec = 0;
     autoSaveTimer = 0;
@@ -474,8 +502,9 @@ async function bootstrap(): Promise<void> {
     inventory.resetToStarterLoadout();
     buildings.clearAll();
     registerStarterBuildings();
+    farm.clearAll();
     pickups.clearAll();
-    world.resetAndRestoreWorld(null, 'summer', buildings);
+    world.resetAndRestoreWorld(null, 'summer', buildings, farm);
 
     activeScene = 'overworld';
     activeDoorway = null;
@@ -615,6 +644,7 @@ async function bootstrap(): Promise<void> {
       overworldRoot.visible = true;
       world.glowLayer.visible = true;
       weatherLayer.visible = true;
+      world.syncFarmVisuals(farm);
 
       app.renderer.background.color = 0x1e322c;
       player.shadowSprite.visible = true;
@@ -645,6 +675,33 @@ async function bootstrap(): Promise<void> {
       if (nearBld) {
         buildingUi.openFor(nearBld.id);
         return;
+      }
+      const ripeCrop = world.findHarvestableCropNearby(player.tx, player.ty, farm);
+      if (ripeCrop) {
+        const res = farm.harvestPlot(ripeCrop.tileTx, ripeCrop.tileTy);
+        if (res.harvested && res.cropDef) {
+          world.syncFarmVisuals(farm);
+          const pos = tileToScreen(ripeCrop.tileTx + 0.5, ripeCrop.tileTy + 0.5, 0);
+          player.spawnFarmBurst(pos.x, pos.y - 6, 'harvest');
+          for (const drop of res.drops) {
+            pickups.spawnDrop(drop.itemId, drop.count, ripeCrop.tileTx + 0.5, ripeCrop.tileTy + 0.5);
+          }
+          inventoryUi.showToast(`Harvested ${res.cropDef.name}! Collect your produce & seeds.`);
+          return;
+        }
+      }
+      const selEntry = inventory.getSelectedEntry();
+      if (
+        selEntry?.def.toolKind === 'watering_can' &&
+        farm.waterCharges < WATERING_CAN_MAX_CHARGES &&
+        world.isNearPondShore(player.tx, player.ty)
+      ) {
+        if (farm.refillWateringCan()) {
+          const pPos = player.screenPos;
+          player.spawnFarmBurst(pPos.x, pPos.y - 4, 'water');
+          inventoryUi.showToast(`Refilled Watering Can (${WATERING_CAN_MAX_CHARGES}/${WATERING_CAN_MAX_CHARGES})!`);
+          return;
+        }
       }
       const forage = world.findForageableNearby(player.tx, player.ty);
       if (forage) {
@@ -758,8 +815,73 @@ async function bootstrap(): Promise<void> {
         inventoryUi.showToast("Equip Builder's Hammer (Key 4) to build!");
       } else if (world.findChoppableInFront(player.tx, player.ty, player.facing)) {
         inventoryUi.showToast("Equip Woodsman's Axe (Key 1) to chop trees!");
+      } else {
+        const emptyPlot = world.findEmptyFarmPlotInFront(player.tx, player.ty, player.facing, farm);
+        if (emptyPlot && farm.untillTile(emptyPlot.tileTx, emptyPlot.tileTy)) {
+          world.syncFarmVisuals(farm);
+          const pos = tileToScreen(emptyPlot.tileTx + 0.5, emptyPlot.tileTy + 0.5, 0);
+          player.spawnFarmBurst(pos.x, pos.y, 'till');
+          inventoryUi.showToast('Cleared empty farmland plot back to meadow.');
+        }
+      }
+      return;
+    }
+
+    if (sel?.def.toolKind === 'hoe') {
+      const check = lastFarmCheck ?? computeFarmTarget('till');
+      if (check.valid) {
+        world.clearCosmeticAtTile(check.tileTx, check.tileTy);
+        farm.tillTile(check.tileTx, check.tileTy, env.weather === 'rain');
+        world.syncFarmVisuals(farm);
+        const pos = tileToScreen(check.centerTx, check.centerTy, 0);
+        player.spawnFarmBurst(pos.x, pos.y, 'till');
+        inventoryUi.showToast('Tilled soil! Plant seeds (Keys 7–9) & water to grow faster.');
+      } else {
+        inventoryUi.showToast(`Cannot till here: ${check.reason}`);
+      }
+      return;
+    }
+
+    if (sel?.def.toolKind === 'watering_can') {
+      const check = lastFarmCheck ?? computeFarmTarget('water');
+      if (check.isPondRefill) {
+        if (farm.refillWateringCan()) {
+          const pPos = player.screenPos;
+          player.spawnFarmBurst(pPos.x, pPos.y - 4, 'water');
+          inventoryUi.showToast(`Refilled Watering Can (${WATERING_CAN_MAX_CHARGES}/${WATERING_CAN_MAX_CHARGES})!`);
+        } else {
+          inventoryUi.showToast(`Watering Can is already full (${WATERING_CAN_MAX_CHARGES}/${WATERING_CAN_MAX_CHARGES}).`);
+        }
+        return;
+      }
+      if (check.valid) {
+        const res = farm.waterTile(check.tileTx, check.tileTy);
+        if (res.watered) {
+          world.syncFarmVisuals(farm);
+          const pos = tileToScreen(check.centerTx, check.centerTy, 0);
+          player.spawnFarmBurst(pos.x, pos.y - 2, 'water');
+          inventoryUi.showToast(`Watered soil (${farm.waterCharges}/${WATERING_CAN_MAX_CHARGES} water left)`);
+        } else if (res.outOfWater) {
+          inventoryUi.showToast('Watering Can empty — walk to the Forest Pond to refill!');
+        }
+      } else {
+        inventoryUi.showToast(check.reason);
       }
     }
+  };
+
+  const computeFarmTarget = (mode: 'till' | 'water' | 'seed'): FarmActionValidation => {
+    const facingVec =
+      player.facing === 'SE'
+        ? { dx: 1.05, dy: 0 }
+        : player.facing === 'SW'
+          ? { dx: 0, dy: 1.05 }
+          : player.facing === 'NE'
+            ? { dx: 0, dy: -1.05 }
+            : { dx: -1.05, dy: 0 };
+    const fallbackPos = tileToScreen(player.tx + facingVec.dx, player.ty + facingVec.dy, 0);
+    const targetWorld = input.hasMouse ? camera.clientToWorld(input.mouseClientX, input.mouseClientY) : fallbackPos;
+    return world.validateFarmAction(mode, targetWorld.x, targetWorld.y, player.tx, player.ty, buildings, farm);
   };
 
   input.onAction('interact', () => {
@@ -781,7 +903,13 @@ async function bootstrap(): Promise<void> {
   input.onAction('use', () => {
     if (activeScene !== 'overworld') return;
     const sel = inventory.getSelectedEntry();
-    if (sel?.def.toolKind === 'axe' || sel?.def.toolKind === 'pickaxe' || sel?.def.toolKind === 'hammer') {
+    if (
+      sel?.def.toolKind === 'axe' ||
+      sel?.def.toolKind === 'pickaxe' ||
+      sel?.def.toolKind === 'hammer' ||
+      sel?.def.toolKind === 'hoe' ||
+      sel?.def.toolKind === 'watering_can'
+    ) {
       player.triggerAction('tool', input);
       return;
     }
@@ -794,6 +922,31 @@ async function bootstrap(): Promise<void> {
         inventoryUi.showToast('Equip Iron Pickaxe (Key 2) to mine rocks & iron ore!');
       }
       player.triggerAction('attack', input);
+      return;
+    }
+    if (sel && isCropSeedItem(sel.stack.itemId)) {
+      const check = lastFarmCheck ?? computeFarmTarget('seed');
+      if (check.valid) {
+        const res = farm.plantSeed(check.tileTx, check.tileTy, sel.stack.itemId);
+        if (res.planted && res.cropDef) {
+          inventory.removeFromSlot(inventory.selectedQuickbarIndex, 1);
+          world.syncFarmVisuals(farm);
+          const pos = tileToScreen(check.centerTx, check.centerTy, 0);
+          player.spawnFarmBurst(pos.x, pos.y, 'seed');
+          inventoryUi.showToast(
+            currentSeason === 'winter'
+              ? `Planted ${res.cropDef.name} (dormant until Spring!).`
+              : `Planted ${res.cropDef.name}! Water it to speed up growth.`,
+          );
+          if (!inventory.getSelectedEntry()) {
+            lastFarmCheck = null;
+            lastFarmMode = null;
+            world.updateFarmPreview(false, 'seed', 0, 0, player.tx, player.ty, buildings, farm);
+          }
+        }
+      } else {
+        inventoryUi.showToast(`Cannot plant here: ${check.reason}`);
+      }
       return;
     }
     if (sel?.stack.itemId === 'tree_sapling') {
@@ -991,6 +1144,9 @@ async function bootstrap(): Promise<void> {
     );
 
     if (activeScene === 'overworld') {
+      if (farm.update(dt, currentSeason, env.weather)) {
+        world.syncFarmVisuals(farm);
+      }
       pickups.update(dt, player.tx, player.ty, inventory, (label) => inventoryUi.showToast(label));
       player.updateShadowLight(env.shadowState);
       world.updateOcclusion(pPos.x, pPos.y, player.sprite.zIndex, dt);
@@ -1012,6 +1168,7 @@ async function bootstrap(): Promise<void> {
           player.tx,
           player.ty,
           buildings,
+          farm,
         );
         const tLabel = (BUILDING_DEFS[placementDefId].tiers[1] ?? BUILDING_DEFS[placementDefId].tiers[0]).name;
         buildMenuUi.setPlacementBanner(
@@ -1028,7 +1185,18 @@ async function bootstrap(): Promise<void> {
           world.updatePlacementPreview(false, null, placementFacing, 0, 0, player.tx, player.ty, buildings);
         }
         const selEntry = !blocked ? inventory.getSelectedEntry() : null;
+        const desiredFarmMode: 'till' | 'water' | 'seed' | null =
+          selEntry?.def.toolKind === 'hoe'
+            ? 'till'
+            : selEntry?.def.toolKind === 'watering_can'
+              ? 'water'
+              : selEntry && isCropSeedItem(selEntry.stack.itemId)
+                ? 'seed'
+                : null;
+
         if (selEntry?.stack.itemId === 'tree_sapling') {
+          lastFarmCheck = null;
+          lastFarmMode = null;
           const facingVec =
             player.facing === 'SE'
               ? { dx: 1.25, dy: 0 }
@@ -1049,14 +1217,54 @@ async function bootstrap(): Promise<void> {
             player.ty,
             buildings,
           );
-        } else if (lastSaplingCheck) {
+        } else if (desiredFarmMode) {
           lastSaplingCheck = null;
+          lastFarmMode = desiredFarmMode;
+          const facingVec =
+            player.facing === 'SE'
+              ? { dx: 1.05, dy: 0 }
+              : player.facing === 'SW'
+                ? { dx: 0, dy: 1.05 }
+                : player.facing === 'NE'
+                  ? { dx: 0, dy: -1.05 }
+                  : { dx: -1.05, dy: 0 };
+          const fallbackPos = tileToScreen(player.tx + facingVec.dx, player.ty + facingVec.dy, 0);
+          const worldTarget = input.hasMouse
+            ? camera.clientToWorld(input.mouseClientX, input.mouseClientY)
+            : fallbackPos;
+          lastFarmCheck = world.updateFarmPreview(
+            true,
+            desiredFarmMode,
+            worldTarget.x,
+            worldTarget.y,
+            player.tx,
+            player.ty,
+            buildings,
+            farm,
+          );
+        } else if (lastSaplingCheck || lastFarmCheck || lastFarmMode) {
+          lastSaplingCheck = null;
+          lastFarmCheck = null;
+          lastFarmMode = null;
           world.updateSaplingPreview(false, 0, 0, player.tx, player.ty, buildings);
         }
         const nearDoor = !blocked ? world.findNearbyDoorway(player.tx, player.ty) : null;
         const nearBld = !blocked ? world.findNearbyBuilding(player.tx, player.ty, buildings) : null;
         const nearInst = nearBld ? buildings.get(nearBld.id) : undefined;
-        const nearForage = !blocked && !nearDoor && !nearInst ? world.findForageableNearby(player.tx, player.ty) : null;
+        const nearHarvest =
+          !blocked && !nearDoor && !nearInst ? world.findHarvestableCropNearby(player.tx, player.ty, farm) : null;
+        const canRefillPond =
+          !blocked &&
+          !nearDoor &&
+          !nearInst &&
+          !nearHarvest &&
+          selEntry?.def.toolKind === 'watering_can' &&
+          farm.waterCharges < WATERING_CAN_MAX_CHARGES &&
+          world.isNearPondShore(player.tx, player.ty);
+        const nearForage =
+          !blocked && !nearDoor && !nearInst && !nearHarvest && !canRefillPond
+            ? world.findForageableNearby(player.tx, player.ty)
+            : null;
 
         if (nearDoor && nearInst) {
           const nextTier = buildings.getNextTierDef(nearInst);
@@ -1086,6 +1294,10 @@ async function bootstrap(): Promise<void> {
               () => buildingUi.openFor(nearInst.id),
             );
           }
+        } else if (nearHarvest) {
+          inventoryUi.setInteractPrompt(`Harvest ${world.getCropDisplayName(nearHarvest)}`, () => handleContextInteract());
+        } else if (canRefillPond) {
+          inventoryUi.setInteractPrompt('Refill Watering Can', () => handleContextInteract());
         } else if (nearForage) {
           inventoryUi.setInteractPrompt(
             nearForage.def.kind === 'berryBush' ? 'Forage Wild Berries' : 'Forage Mushrooms',
@@ -1096,6 +1308,8 @@ async function bootstrap(): Promise<void> {
         }
       }
     } else {
+      // Keep crops growing gently even while you step inside your tent or house!
+      farm.update(dt, currentSeason, env.weather);
       activeInterior.update(env.emissiveStrength, elapsedSec, pPos.x, pPos.y);
 
       // Explicit Interact (E) required to exit as well as enter (no accidental walk-out!)

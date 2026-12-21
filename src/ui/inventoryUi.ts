@@ -20,6 +20,7 @@ export class InventoryUi {
   private readonly inventory: PlayerInventory;
   private readonly onToggleCallback: (open: boolean) => void;
   private readonly onOpenBuildMenu?: () => void;
+  private readonly getWaterLevel?: () => { current: number; max: number };
 
   private readonly quickbarDock: HTMLElement;
   private readonly activeLabelEl: HTMLElement;
@@ -44,10 +45,12 @@ export class InventoryUi {
     inventory: PlayerInventory,
     onToggle: (open: boolean) => void,
     onOpenBuildMenu?: () => void,
+    getWaterLevel?: () => { current: number; max: number },
   ) {
     this.inventory = inventory;
     this.onToggleCallback = onToggle;
     this.onOpenBuildMenu = onOpenBuildMenu;
+    this.getWaterLevel = getWaterLevel;
 
     // 1. Bottom-center Minecraft-style Quickbar Dock
     this.quickbarDock = document.createElement('div');
@@ -225,6 +228,13 @@ export class InventoryUi {
     count.className = 'slot-count';
     btn.appendChild(count);
 
+    const meter = document.createElement('div');
+    meter.className = 'slot-water-meter hidden';
+    const meterFill = document.createElement('div');
+    meterFill.className = 'slot-water-fill';
+    meter.appendChild(meterFill);
+    btn.appendChild(meter);
+
     const lock = document.createElement('span');
     lock.className = 'slot-lock';
     lock.textContent = 'LOCK';
@@ -360,6 +370,8 @@ export class InventoryUi {
 
     const icon = el.querySelector('.slot-icon') as HTMLImageElement;
     const count = el.querySelector('.slot-count') as HTMLElement;
+    const meter = el.querySelector('.slot-water-meter') as HTMLElement | null;
+    const meterFill = el.querySelector('.slot-water-fill') as HTMLElement | null;
 
     if (unlocked && stack) {
       const def = getItemDef(stack.itemId);
@@ -368,9 +380,19 @@ export class InventoryUi {
       }
       icon.style.display = 'block';
       count.textContent = stack.count > 1 ? String(stack.count) : '';
+      if (meter && meterFill && stack.itemId === 'watering_can' && this.getWaterLevel) {
+        const wl = this.getWaterLevel();
+        const pct = Math.max(0, Math.min(100, Math.round((wl.current / Math.max(1, wl.max)) * 100)));
+        meter.classList.remove('hidden');
+        meterFill.style.width = `${pct}%`;
+        meterFill.classList.toggle('empty', wl.current <= 0);
+      } else if (meter) {
+        meter.classList.add('hidden');
+      }
     } else {
       icon.style.display = 'none';
       count.textContent = '';
+      if (meter) meter.classList.add('hidden');
     }
   }
 
@@ -384,8 +406,16 @@ export class InventoryUi {
 
     const sel = this.inventory.getSelectedEntry();
     if (sel) {
-      const qty = sel.stack.count > 1 ? ` ×${sel.stack.count}` : '';
-      this.activeLabelEl.textContent = `${sel.def.name}${qty}`;
+      if (sel.stack.itemId === 'watering_can' && this.getWaterLevel) {
+        const wl = this.getWaterLevel();
+        this.activeLabelEl.textContent =
+          wl.current > 0
+            ? `${sel.def.name} (${wl.current}/${wl.max} Water)`
+            : `${sel.def.name} (Empty — Refill at Pond)`;
+      } else {
+        const qty = sel.stack.count > 1 ? ` ×${sel.stack.count}` : '';
+        this.activeLabelEl.textContent = `${sel.def.name}${qty}`;
+      }
       this.activeLabelEl.style.opacity = '1';
     } else {
       this.activeLabelEl.textContent = 'Empty Hand';

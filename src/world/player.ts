@@ -252,6 +252,39 @@ export class Player {
     }
   }
 
+  /** Burst crisp earth clods, sparkling water droplets, seed flecks, or harvest leaves for farming actions */
+  spawnFarmBurst(worldX: number, worldY: number, kind: 'till' | 'water' | 'seed' | 'harvest'): void {
+    const count = kind === 'harvest' ? 16 : kind === 'water' ? 14 : 11;
+    for (let i = 0; i < count; i++) {
+      let col: string;
+      let gravity = 105;
+      if (kind === 'till') {
+        col = i % 3 === 0 ? PALETTE.grassBase : i % 2 === 0 ? PALETTE.dirtBase : PALETTE.woodBase;
+        gravity = 128;
+      } else if (kind === 'water') {
+        col = i % 3 === 0 ? PALETTE.ivory : i % 2 === 0 ? PALETTE.waterLight : PALETTE.waterBase;
+        gravity = 92;
+      } else if (kind === 'seed') {
+        col = i % 2 === 0 ? PALETTE.amberBase : PALETTE.dirtLight;
+        gravity = 88;
+      } else {
+        col = i % 3 === 0 ? PALETTE.amberBase : i % 2 === 0 ? PALETTE.grassLight : PALETTE.ivory;
+        gravity = 58;
+      }
+      this.particles.push({
+        x: worldX + (Math.random() - 0.5) * 18,
+        y: worldY + (Math.random() - 0.5) * 8,
+        vx: (Math.random() - 0.5) * (kind === 'harvest' ? 68 : 48),
+        vy: -(16 + Math.random() * (kind === 'water' ? 24 : 32)),
+        gravity,
+        age: 0,
+        life: (kind === 'harvest' ? 0.42 : 0.3) + Math.random() * 0.2,
+        size: Math.random() > 0.48 ? 2 : 1,
+        color: col,
+      });
+    }
+  }
+
   /** Burst berries/leaves, mushroom caps, or rich planting soil right at a foraged or planted spot */
   spawnForageBurst(worldX: number, worldY: number, kind: 'berries' | 'mushroom' | 'plant'): void {
     const count = kind === 'mushroom' ? 10 : 12;

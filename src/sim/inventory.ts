@@ -29,12 +29,7 @@ export class PlayerInventory {
   private readonly listeners = new Set<InventoryListener>();
 
   constructor() {
-    // Starter loadout: Axe (1), Pickaxe (2), Short Sword (3), Builder's Hammer (4), Wild Berries (5)
-    this.slots[0] = { itemId: 'hand_axe', count: 1 };
-    this.slots[1] = { itemId: 'stone_pickaxe', count: 1 };
-    this.slots[2] = { itemId: 'rustic_sword', count: 1 };
-    this.slots[3] = { itemId: 'wooden_hammer', count: 1 };
-    this.slots[4] = { itemId: 'wild_berries', count: 4 };
+    this.resetToStarterLoadout();
   }
 
   get unlockedSlotCount(): number {
@@ -71,7 +66,7 @@ export class PlayerInventory {
     return { stack, def: getItemDef(stack.itemId) };
   }
 
-  hasSelectedTool(toolKind: 'axe' | 'pickaxe' | 'hammer' | 'sword'): boolean {
+  hasSelectedTool(toolKind: 'axe' | 'pickaxe' | 'hammer' | 'sword' | 'hoe' | 'watering_can'): boolean {
     const sel = this.getSelectedEntry();
     return sel?.def.toolKind === toolKind;
   }
@@ -228,14 +223,34 @@ export class PlayerInventory {
 
   resetToStarterLoadout(): void {
     this.slots.fill(null);
+    // Starter Quickbar: Axe(1), Pickaxe(2), Sword(3), Hammer(4), Hoe(5), Watering Can(6), Turnip/Wheat/Carrot Seeds(7-9)
     this.slots[0] = { itemId: 'hand_axe', count: 1 };
     this.slots[1] = { itemId: 'stone_pickaxe', count: 1 };
     this.slots[2] = { itemId: 'rustic_sword', count: 1 };
     this.slots[3] = { itemId: 'wooden_hammer', count: 1 };
-    this.slots[4] = { itemId: 'wild_berries', count: 4 };
+    this.slots[4] = { itemId: 'iron_hoe', count: 1 };
+    this.slots[5] = { itemId: 'watering_can', count: 1 };
+    this.slots[6] = { itemId: 'turnip_seed', count: 6 };
+    this.slots[7] = { itemId: 'wheat_seed', count: 6 };
+    this.slots[8] = { itemId: 'carrot_seed', count: 6 };
+    // Starter snack tucked in Backpack Row 1 Col 1
+    this.slots[9] = { itemId: 'wild_berries', count: 4 };
     this.selectedQuickbarIndex = 0;
     this.unlockedBackpackRows = INITIAL_BACKPACK_ROWS;
     this.emit();
+  }
+
+  /** Grants starter farming gear + seed packs when resuming an older pre-farming save */
+  ensureStarterFarmingGear(): boolean {
+    if (this.getTotalCount('iron_hoe') > 0 || this.getTotalCount('watering_can') > 0) {
+      return false;
+    }
+    this.addItem('iron_hoe', 1);
+    this.addItem('watering_can', 1);
+    this.addItem('turnip_seed', 6);
+    this.addItem('wheat_seed', 6);
+    this.addItem('carrot_seed', 6);
+    return true;
   }
 
   serialize(): InventorySaveState {

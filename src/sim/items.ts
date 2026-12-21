@@ -4,7 +4,7 @@
  */
 
 export type ItemCategory = 'tool' | 'weapon' | 'resource' | 'consumable' | 'seed';
-export type ToolKind = 'axe' | 'pickaxe' | 'hammer' | 'sword';
+export type ToolKind = 'axe' | 'pickaxe' | 'hammer' | 'sword' | 'hoe' | 'watering_can';
 
 export interface ItemDef {
   readonly id: ItemId;
@@ -26,10 +26,18 @@ export type ItemId =
   | 'rustic_sword'
   | 'stone_pickaxe'
   | 'wooden_hammer'
+  | 'iron_hoe'
+  | 'watering_can'
   | 'timber_log'
   | 'rough_stone'
   | 'iron_ore'
   | 'tree_sapling'
+  | 'turnip_seed'
+  | 'wheat_seed'
+  | 'carrot_seed'
+  | 'turnip'
+  | 'wheat'
+  | 'carrot'
   | 'wild_berries'
   | 'red_mushroom';
 
@@ -74,6 +82,24 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     description: 'Sturdy carpenter hammer for constructing and upgrading buildings. Upgraded hammers build faster.',
     buildPower: 1,
   },
+  iron_hoe: {
+    id: 'iron_hoe',
+    name: 'Garden Hoe',
+    category: 'tool',
+    toolKind: 'hoe',
+    maxStack: 1,
+    iconPath: '/assets/icons/icon_hoe.png',
+    description: 'Forged highland hoe for tilling open grass and moss into rich farmland beds.',
+  },
+  watering_can: {
+    id: 'watering_can',
+    name: 'Watering Can',
+    category: 'tool',
+    toolKind: 'watering_can',
+    maxStack: 1,
+    iconPath: '/assets/icons/icon_watering_can.png',
+    description: 'Rustic tin watering can. Water tilled crops to speed growth; refill anytime at the forest pond.',
+  },
   timber_log: {
     id: 'timber_log',
     name: 'Timber Log',
@@ -105,6 +131,56 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     maxStack: 50,
     iconPath: '/assets/icons/icon_sapling.png',
     description: 'A hardy woodland sprout. Can be replanted to regrow the surrounding forest.',
+  },
+  turnip_seed: {
+    id: 'turnip_seed',
+    name: 'Turnip Seeds',
+    category: 'seed',
+    maxStack: 50,
+    iconPath: '/assets/icons/icon_turnip_seed.png',
+    description: 'Fast-growing highland turnip seeds. Plant on tilled soil; grows fastest when watered.',
+  },
+  wheat_seed: {
+    id: 'wheat_seed',
+    name: 'Wheat Seeds',
+    category: 'seed',
+    maxStack: 50,
+    iconPath: '/assets/icons/icon_wheat_seed.png',
+    description: 'Hardy golden highland wheat grain. Thrives in tilled plots for future milling & baking.',
+  },
+  carrot_seed: {
+    id: 'carrot_seed',
+    name: 'Carrot Seeds',
+    category: 'seed',
+    maxStack: 50,
+    iconPath: '/assets/icons/icon_carrot_seed.png',
+    description: 'Crisp wild highland carrot seeds. Plant on tilled soil and water for a sweet harvest.',
+  },
+  turnip: {
+    id: 'turnip',
+    name: 'Highland Turnip',
+    category: 'consumable',
+    maxStack: 50,
+    iconPath: '/assets/icons/icon_turnip.png',
+    description: 'Plump, earthy highland turnip freshly pulled from tilled soil.',
+    healAmount: 14,
+  },
+  wheat: {
+    id: 'wheat',
+    name: 'Golden Wheat',
+    category: 'resource',
+    maxStack: 99,
+    iconPath: '/assets/icons/icon_wheat.png',
+    description: 'Sun-ripened highland wheat sheaf. Essential staple for village bakeries & livestock.',
+  },
+  carrot: {
+    id: 'carrot',
+    name: 'Wild Carrot',
+    category: 'consumable',
+    maxStack: 50,
+    iconPath: '/assets/icons/icon_carrot.png',
+    description: 'Sweet, crisp highland carrots harvested straight from the garden.',
+    healAmount: 12,
   },
   wild_berries: {
     id: 'wild_berries',

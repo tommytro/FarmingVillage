@@ -57,6 +57,19 @@ export interface DynamicPropSaveState {
   growthTimer: number;
 }
 
+export interface FarmPlotSaveState {
+  tileTx: number;
+  tileTy: number;
+  wateredTimer: number;
+  cropId: string | null;
+  growthProgress: number;
+}
+
+export interface FarmingSaveState {
+  plots: FarmPlotSaveState[];
+  waterCharges: number;
+}
+
 export interface WorldSaveState {
   /** Base map props permanently cleared (trees/stumps/rocks/ore/logs/bushes/mushrooms/ferns) */
   removedPropIds: string[];
@@ -67,6 +80,8 @@ export interface WorldSaveState {
   nextSaplingId: number;
   /** Completed permanent buildings whose dirt/cobble doorstep pads are blended into terrain */
   blendedBuildingIds: string[];
+  /** Tilled farmland plots, soil moisture timers, crop growth stages & watering can charges */
+  farming?: FarmingSaveState;
 }
 
 export interface BuildingsSaveState {
@@ -258,6 +273,28 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
     ? raw.world.blendedBuildingIds.filter((id): id is string => typeof id === 'string')
     : [];
 
+  let farming: FarmingSaveState | undefined;
+  if (isRecord(raw.world.farming)) {
+    const plotsRaw = Array.isArray(raw.world.farming.plots) ? raw.world.farming.plots : [];
+    const plots: FarmPlotSaveState[] = plotsRaw
+      .filter(
+        (p): p is Record<string, unknown> =>
+          isRecord(p) && typeof p.tileTx === 'number' && typeof p.tileTy === 'number',
+      )
+      .map((p) => ({
+        tileTx: Math.floor(p.tileTx as number),
+        tileTy: Math.floor(p.tileTy as number),
+        wateredTimer: typeof p.wateredTimer === 'number' ? Math.max(0, p.wateredTimer) : 0,
+        cropId: typeof p.cropId === 'string' ? p.cropId : null,
+        growthProgress: typeof p.growthProgress === 'number' ? Math.max(0, Math.min(1, p.growthProgress)) : 0,
+      }));
+    farming = {
+      plots,
+      waterCharges:
+        typeof raw.world.farming.waterCharges === 'number' ? Math.max(0, Math.floor(raw.world.farming.waterCharges)) : 12,
+    };
+  }
+
   return {
     version: SAVE_SCHEMA_VERSION,
     meta: {
@@ -283,6 +320,7 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
       dynamicProps,
       nextSaplingId: typeof raw.world.nextSaplingId === 'number' ? Math.max(1, Math.floor(raw.world.nextSaplingId)) : 1,
       blendedBuildingIds,
+      farming,
     },
     buildings: {
       instances,

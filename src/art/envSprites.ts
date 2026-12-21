@@ -59,6 +59,12 @@ export interface EnvTextureSet {
   youngTree: Texture;
   fernFlowers: Texture;
   mushrooms: Texture;
+  soilDry: Texture;
+  soilWet: Texture;
+  cropSeeded: Texture;
+  cropTurnip: [Texture, Texture, Texture];
+  cropWheat: [Texture, Texture, Texture];
+  cropCarrot: [Texture, Texture, Texture];
   groundLightPool: Texture;
   canopyDapple: Texture;
   meadowGrassTufts: Texture[];
@@ -293,6 +299,30 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     isEvergreen: false,
     groundContactAO: 'strong',
   });
+
+  // Palette-locked farming beds & 4-stage starter crops (frost-dusted gently during Winter dormancy!)
+  const soilDry = buildSpriteTextureFromImage(atlas.soilDry, {
+    winterRoofSnow: isWinter,
+  });
+  const soilWet = buildSpriteTextureFromImage(atlas.soilWet, {});
+  const cropSeeded = buildSpriteTextureFromImage(atlas.cropSeeded, {
+    winterRoofSnow: isWinter,
+  });
+  const cropTurnip: [Texture, Texture, Texture] = [
+    buildSpriteTextureFromImage(atlas.cropTurnip1, { winterRoofSnow: isWinter, groundContactAO: true }),
+    buildSpriteTextureFromImage(atlas.cropTurnip2, { winterRoofSnow: isWinter, groundContactAO: true }),
+    buildSpriteTextureFromImage(atlas.cropTurnip3, { winterRoofSnow: isWinter, groundContactAO: true }),
+  ];
+  const cropWheat: [Texture, Texture, Texture] = [
+    buildSpriteTextureFromImage(atlas.cropWheat1, { winterRoofSnow: isWinter, groundContactAO: true }),
+    buildSpriteTextureFromImage(atlas.cropWheat2, { winterRoofSnow: isWinter, groundContactAO: true }),
+    buildSpriteTextureFromImage(atlas.cropWheat3, { winterRoofSnow: isWinter, groundContactAO: true }),
+  ];
+  const cropCarrot: [Texture, Texture, Texture] = [
+    buildSpriteTextureFromImage(atlas.cropCarrot1, { winterRoofSnow: isWinter, groundContactAO: true }),
+    buildSpriteTextureFromImage(atlas.cropCarrot2, { winterRoofSnow: isWinter, groundContactAO: true }),
+    buildSpriteTextureFromImage(atlas.cropCarrot3, { winterRoofSnow: isWinter, groundContactAO: true }),
+  ];
 
   // Dedicated dual-layer 2.5D ground shadows (rigid Contact AO / under-object occlusion + unified 2:1 Sun Cast!)
   const shadows: Record<EnvPropKind, GroundShadowAsset> = {
@@ -598,6 +628,12 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     youngTree,
     fernFlowers,
     mushrooms,
+    soilDry,
+    soilWet,
+    cropSeeded,
+    cropTurnip,
+    cropWheat,
+    cropCarrot,
     groundLightPool: buildGroundLightPool(),
     canopyDapple: buildCanopyDappleTexture(),
     meadowGrassTufts: buildMeadowGrassTuftTextures(season, false),

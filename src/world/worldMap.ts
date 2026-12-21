@@ -14,6 +14,7 @@ import {
   type BuildingInstance,
   type BuildingManager,
 } from '../sim/buildings';
+import { CROP_DEFS, getCropStage, type FarmManager, type FarmPlotState } from '../sim/farming';
 import type { ItemId } from '../sim/items';
 import type { DynamicPropSaveState, PropOverrideSaveState, WorldSaveState } from '../sim/saveSchema';
 import type { ShadowLightState } from './environment';
@@ -188,6 +189,27 @@ export interface SaplingValidation {
   centerTy: number;
 }
 
+export interface FarmActionValidation {
+  valid: boolean;
+  reason: string;
+  tileTx: number;
+  tileTy: number;
+  centerTx: number;
+  centerTy: number;
+  isPondRefill?: boolean;
+}
+
+interface FarmPlotVisual {
+  tileTx: number;
+  tileTy: number;
+  soilSprite: Sprite;
+  cropSprite?: Sprite;
+  isMature: boolean;
+  baseX: number;
+  baseY: number;
+  phase: number;
+}
+
 export interface MineResult {
   hitWorldX: number;
   hitWorldY: number;
@@ -232,6 +254,8 @@ export class WorldMap implements WalkableWorld {
   private canopyDapples: Array<{ sprite: Sprite; baseX: number; baseY: number; phase: number }> = [];
   private groundGlows: Sprite[] = [];
   private pondRippleLayer = new Graphics();
+  private farmSoilLayer = new Container();
+  private farmPlotVisuals = new Map<string, FarmPlotVisual>();
   private stakedPlanLayer = new Graphics();
   private placementGridGfx = new Graphics();
   private placementGhostSprite = new Sprite();
@@ -638,6 +662,11 @@ export class WorldMap implements WalkableWorld {
     for (const g of this.groundGlows) {
       this.glowLayer.removeChild(g);
     }
+    for (const fv of this.farmPlotVisuals.values()) {
+      this.farmSoilLayer.removeChild(fv.soilSprite);
+      if (fv.cropSprite) this.objectLayer.removeChild(fv.cropSprite);
+    }
+    this.farmPlotVisuals.clear();
     this.spawnedProps = [];
     this.meadowTufts = [];
     this.canopyDapples = [];
@@ -670,8 +699,9 @@ export class WorldMap implements WalkableWorld {
     pondSprite.y = Math.round(pondPos.y);
     this.groundLayer.addChild(pondSprite);
 
-    // Animated water glints overlay inside the forest pond, staked building plans, tree damage cracks & optional F3 hitbox debug layer
+    // Animated water glints overlay inside the forest pond, tilled farm soil beds, staked building plans, tree damage cracks & optional F3 hitbox debug layer
     this.decalLayer.addChild(this.pondRippleLayer);
+    this.decalLayer.addChild(this.farmSoilLayer);
     this.decalLayer.addChild(this.stakedPlanLayer);
     this.damageBarLayer.zIndex = 999999;
     this.objectLayer.addChild(this.damageBarLayer);
@@ -1279,6 +1309,7 @@ export class WorldMap implements WalkableWorld {
     playerTx: number,
     playerTy: number,
     buildings: BuildingManager,
+    farm?: FarmManager,
   ): PlacementValidation {
     const def = BUILDING_DEFS[defId];
     const tTarget = def.tiers[1] ?? def.tiers[0];
@@ -1368,6 +1399,17 @@ export class WorldMap implements WalkableWorld {
       }
     }
 
+    // 6. Tilled farmland plots block building placement until cleared!
+    if (farm) {
+      for (let dy = 0; dy < h; dy++) {
+        for (let dx = 0; dx < w; dx++) {
+          if (farm.hasPlot(gridTx + dx, gridTy + dy)) {
+            return fail('Blocked by Farmland (clear empty plot with Pickaxe)');
+          }
+        }
+      }
+    }
+
     return { valid: true, reason: 'Ready to Place', gridTx, gridTy, centerTx, centerTy };
   }
 
@@ -1381,6 +1423,7 @@ export class WorldMap implements WalkableWorld {
     playerTx: number,
     playerTy: number,
     buildings: BuildingManager,
+    farm?: FarmManager,
   ): PlacementValidation | null {
     this.placementGridGfx.clear();
     if (!active || !defId) {
@@ -1396,7 +1439,7 @@ export class WorldMap implements WalkableWorld {
     const rawTile = screenToTile(mouseWorldX, mouseWorldY, 0);
     const gridTx = Math.floor(rawTile.x - w / 2 + 0.5);
     const gridTy = Math.floor(rawTile.y - h / 2 + 0.5);
-    const check = this.validatePlanPlacement(defId, gridTx, gridTy, playerTx, playerTy, buildings);
+    const check = this.validatePlanPlacement(defId, gridTx, gridTy, playerTx, playerTy, buildings, farm);
 
     // 1. Subtle near-player 6-tile placement range ellipse around hero
     const pScr = tileToScreen(playerTx, playerTy, 0);
@@ -1602,6 +1645,316 @@ export class WorldMap implements WalkableWorld {
     this.placementGhostSprite.visible = true;
 
     return check;
+  }
+
+  /** Checks whether the hero is standing right beside the Forest Pond shoreline to refill their Watering Can */
+  isNearPondShore(playerTx: number, playerTy: number): boolean {
+    const pPos = tileToScreen(playerTx, playerTy, 0);
+    const pondPos = tileToScreen(this.pondTile.tx, this.pondTile.ty, 0);
+    return Math.hypot((pPos.x - pondPos.x) / 138, (pPos.y - (pondPos.y - 2)) / 70) <= 1.0;
+  }
+
+  /** Checks if a world point lies over the Forest Pond water */
+  private isPointOverPond(wx: number, wy: number): boolean {
+    const pondPos = tileToScreen(this.pondTile.tx, this.pondTile.ty, 0);
+    return Math.hypot((wx - pondPos.x) / 106, (wy - (pondPos.y - 2)) / 50) < 1.0;
+  }
+
+  /** Validates Garden Hoe tilling, Watering Can watering/refill, or Crop Seed planting on a 1x1 isometric tile */
+  validateFarmAction(
+    mode: 'till' | 'water' | 'seed',
+    worldX: number,
+    worldY: number,
+    playerTx: number,
+    playerTy: number,
+    buildings: BuildingManager,
+    farm: FarmManager,
+  ): FarmActionValidation {
+    const rawTile = screenToTile(worldX, worldY, 0);
+    const tileTx = Math.floor(rawTile.x);
+    const tileTy = Math.floor(rawTile.y);
+    const centerTx = tileTx + 0.5;
+    const centerTy = tileTy + 0.5;
+    const centerPos = tileToScreen(centerTx, centerTy, 0);
+
+    const fail = (reason: string): FarmActionValidation => ({
+      valid: false,
+      reason,
+      tileTx,
+      tileTy,
+      centerTx,
+      centerTy,
+    });
+
+    // Pond refill check takes priority when holding Watering Can near the Forest Pond!
+    if (mode === 'water' && (this.isPointOverPond(worldX, worldY) || this.isNearPondShore(playerTx, playerTy))) {
+      if (this.isNearPondShore(playerTx, playerTy) && !farm.hasPlot(tileTx, tileTy)) {
+        return {
+          valid: true,
+          reason: 'Refill Watering Can at Pond',
+          tileTx,
+          tileTy,
+          centerTx,
+          centerTy,
+          isPondRefill: true,
+        };
+      }
+      if (this.isPointOverPond(worldX, worldY)) {
+        return this.isNearPondShore(playerTx, playerTy)
+          ? {
+              valid: true,
+              reason: 'Refill Watering Can at Pond',
+              tileTx,
+              tileTy,
+              centerTx,
+              centerTy,
+              isPondRefill: true,
+            }
+          : fail('Walk closer to the pond to refill');
+      }
+    }
+
+    if (Math.hypot(centerTx - playerTx, centerTy - playerTy) > 3.2) {
+      return fail('Move closer to farm this tile');
+    }
+
+    if (mode === 'water') {
+      if (!farm.hasPlot(tileTx, tileTy)) return fail('Water tilled farmland (or refill at Pond)');
+      if (farm.waterCharges <= 0) return fail('Watering Can empty — refill at the Forest Pond!');
+      return { valid: true, reason: 'Water Farmland', tileTx, tileTy, centerTx, centerTy };
+    }
+
+    if (mode === 'seed') {
+      const plot = farm.getPlot(tileTx, tileTy);
+      if (!plot) return fail('Till open grass with Garden Hoe (Key 5) first');
+      if (plot.cropId) return fail('A crop is already growing here');
+      return { valid: true, reason: 'Plant Crop Seeds', tileTx, tileTy, centerTx, centerTy };
+    }
+
+    // Mode: 'till' (Garden Hoe)
+    if (farm.hasPlot(tileTx, tileTy)) {
+      return fail('Soil already tilled');
+    }
+    if (
+      tileTx < 10 ||
+      tileTy < 10 ||
+      tileTx >= this.width - 10 ||
+      tileTy >= this.height - 10 ||
+      centerPos.x < this.cameraBounds.minX + 80 ||
+      centerPos.x > this.cameraBounds.maxX - 80 ||
+      centerPos.y < this.cameraBounds.minY + 80 ||
+      centerPos.y > this.cameraBounds.maxY - 80
+    ) {
+      return fail('Out of farmable bounds');
+    }
+    if (this.isPointOverPond(centerPos.x, centerPos.y)) {
+      return fail('Cannot till the pond');
+    }
+    const gKind = this.sampleGroundKind(centerPos.x, centerPos.y);
+    if (gKind !== 'grass' && gKind !== 'moss') {
+      return fail('Till open grass or moss');
+    }
+    for (const inst of buildings.getAll()) {
+      const bDef = BUILDING_DEFS[inst.defId];
+      const bTier = bDef.tiers[Math.min(inst.tier, bDef.tiers.length - 1)];
+      const bw = bTier.footprintTiles.w;
+      const bh = bTier.footprintTiles.h;
+      const bx0 = bDef.placeableOnGrid ? inst.tx : inst.tx - bw / 2;
+      const by0 = bDef.placeableOnGrid ? inst.ty : inst.ty - bh / 2;
+      if (centerTx >= bx0 - 0.25 && centerTx <= bx0 + bw + 0.25 && centerTy >= by0 - 0.25 && centerTy <= by0 + bh + 0.25) {
+        return fail('Blocked by building or plan');
+      }
+    }
+    for (const sp of this.spawnedProps) {
+      if (sp.removed || sp.def.kind === 'fernFlowers') continue;
+      const pt = sp.colRx > 0 ? screenToTile(sp.colX, sp.colY, 0) : { x: sp.def.tx, y: sp.def.ty };
+      const minDist = sp.colRx > 0 ? Math.max(0.68, sp.colRx / 34) : 0.65;
+      if (Math.hypot(centerTx - pt.x, centerTy - pt.y) < minDist) {
+        return fail('Clear obstacle first');
+      }
+    }
+
+    return { valid: true, reason: 'Till Soil', tileTx, tileTy, centerTx, centerTy };
+  }
+
+  /** Renders live 1-tile isometric highlight when holding Garden Hoe, Watering Can, or Crop Seeds */
+  updateFarmPreview(
+    active: boolean,
+    mode: 'till' | 'water' | 'seed',
+    worldX: number,
+    worldY: number,
+    playerTx: number,
+    playerTy: number,
+    buildings: BuildingManager,
+    farm: FarmManager,
+  ): FarmActionValidation | null {
+    this.placementGridGfx.clear();
+    if (!active) {
+      this.placementGhostSprite.visible = false;
+      return null;
+    }
+
+    const check = this.validateFarmAction(mode, worldX, worldY, playerTx, playerTy, buildings, farm);
+    const fillCol = check.isPondRefill ? 0x528c94 : check.valid ? 0x72a44c : 0xc24a44;
+    const strokeCol = check.isPondRefill ? 0x92c8c8 : check.valid ? 0xb0d676 : 0xf08878;
+
+    const a = tileToScreen(check.tileTx, check.tileTy, 0);
+    const b = tileToScreen(check.tileTx + 1, check.tileTy, 0);
+    const c = tileToScreen(check.tileTx + 1, check.tileTy + 1, 0);
+    const d = tileToScreen(check.tileTx, check.tileTy + 1, 0);
+    this.placementGridGfx
+      .poly([a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y])
+      .fill({ color: fillCol, alpha: 0.3 })
+      .stroke({ color: strokeCol, width: 1, alpha: 0.88 });
+
+    const centerPos = tileToScreen(check.centerTx, check.centerTy, 0);
+    if (mode === 'till') {
+      this.placementGhostSprite.texture = this.envTextures.soilDry;
+      this.placementGhostSprite.anchor.set(0.5, 0.5);
+      this.placementGhostSprite.scale.set(1, 1);
+      this.placementGhostSprite.x = Math.round(centerPos.x);
+      this.placementGhostSprite.y = Math.round(centerPos.y);
+      this.placementGhostSprite.tint = check.valid ? 0xd8f8c4 : 0xff9a8a;
+      this.placementGhostSprite.alpha = 0.56;
+      this.placementGhostSprite.visible = true;
+    } else if (mode === 'seed' && check.valid) {
+      this.placementGhostSprite.texture = this.envTextures.cropSeeded;
+      this.placementGhostSprite.anchor.set(0.5, 0.65);
+      this.placementGhostSprite.scale.set(1, 1);
+      this.placementGhostSprite.x = Math.round(centerPos.x);
+      this.placementGhostSprite.y = Math.round(centerPos.y);
+      this.placementGhostSprite.tint = 0xd8f8c4;
+      this.placementGhostSprite.alpha = 0.78;
+      this.placementGhostSprite.visible = true;
+    } else {
+      this.placementGhostSprite.visible = false;
+    }
+
+    return check;
+  }
+
+  /** Clears cosmetic ferns/tufts when tilling a new 1x1 farm bed */
+  clearCosmeticAtTile(tileTx: number, tileTy: number): void {
+    this.clearCosmeticFoliageInFootprint(tileTx, tileTy, 1, 1);
+  }
+
+  /** Finds the nearest Mature (Stage 3) crop within `[E]` harvest reach */
+  findHarvestableCropNearby(playerTx: number, playerTy: number, farm: FarmManager): FarmPlotState | null {
+    const pPos = tileToScreen(playerTx, playerTy, 0);
+    let best: FarmPlotState | null = null;
+    let bestDist = Infinity;
+    for (const plot of farm.getAllPlots()) {
+      if (!plot.cropId || getCropStage(plot) < 3) continue;
+      const cPos = tileToScreen(plot.tileTx + 0.5, plot.tileTy + 0.5, 0);
+      const dist = Math.hypot(cPos.x - pPos.x, (cPos.y - pPos.y) * 2);
+      if (dist <= 48 && dist < bestDist) {
+        bestDist = dist;
+        best = plot;
+      }
+    }
+    return best;
+  }
+
+  /** Finds an empty tilled farmland tile right in front of the player (for Pickaxe untilling!) */
+  findEmptyFarmPlotInFront(playerTx: number, playerTy: number, facing: FacingDir, farm: FarmManager): FarmPlotState | null {
+    const dirVec: Record<FacingDir, { dx: number; dy: number }> = {
+      SE: { dx: 1, dy: 0 },
+      SW: { dx: 0, dy: 1 },
+      NE: { dx: 0, dy: -1 },
+      NW: { dx: -1, dy: 0 },
+    };
+    const f = dirVec[facing];
+    const probeTx = Math.floor(playerTx + f.dx * 0.85);
+    const probeTy = Math.floor(playerTy + f.dy * 0.85);
+    const direct = farm.getPlot(probeTx, probeTy);
+    if (direct && !direct.cropId) return direct;
+    const under = farm.getPlot(Math.floor(playerTx), Math.floor(playerTy));
+    if (under && !under.cropId) return under;
+    return null;
+  }
+
+  /** Synchronizes all tilled soil bed sprites & 4-stage Y-sorted crop sprites with `FarmManager` */
+  syncFarmVisuals(farm: FarmManager): void {
+    const activeKeys = new Set<string>();
+
+    for (const plot of farm.getAllPlots()) {
+      const key = `${plot.tileTx},${plot.tileTy}`;
+      activeKeys.add(key);
+
+      const centerTx = plot.tileTx + 0.5;
+      const centerTy = plot.tileTy + 0.5;
+      const pos = tileToScreen(centerTx, centerTy, 0);
+      const bx = Math.round(pos.x);
+      const by = Math.round(pos.y);
+
+      const soilTex = plot.wateredTimer > 0 ? this.envTextures.soilWet : this.envTextures.soilDry;
+      let vis = this.farmPlotVisuals.get(key);
+      if (!vis) {
+        const soilSprite = new Sprite(soilTex);
+        soilSprite.anchor.set(0.5, 0.5);
+        soilSprite.x = bx;
+        soilSprite.y = by;
+        this.farmSoilLayer.addChild(soilSprite);
+        vis = {
+          tileTx: plot.tileTx,
+          tileTy: plot.tileTy,
+          soilSprite,
+          isMature: false,
+          baseX: bx,
+          baseY: by,
+          phase: hash2D(plot.tileTx, plot.tileTy, 733) * Math.PI * 2,
+        };
+        this.farmPlotVisuals.set(key, vis);
+      } else {
+        vis.soilSprite.texture = soilTex;
+      }
+
+      if (plot.cropId) {
+        const stage = getCropStage(plot);
+        const cropTex =
+          stage === 0
+            ? this.envTextures.cropSeeded
+            : plot.cropId === 'turnip'
+              ? this.envTextures.cropTurnip[stage - 1]
+              : plot.cropId === 'wheat'
+                ? this.envTextures.cropWheat[stage - 1]
+                : this.envTextures.cropCarrot[stage - 1];
+        if (!vis.cropSprite) {
+          const cs = new Sprite(cropTex);
+          cs.x = bx;
+          cs.y = by + 3;
+          cs.zIndex = isoDepth(centerTx, centerTy, 0, 14);
+          this.objectLayer.addChild(cs);
+          vis.cropSprite = cs;
+        } else {
+          vis.cropSprite.texture = cropTex;
+        }
+        vis.cropSprite.anchor.set(0.5, stage === 0 ? 0.62 : 0.86);
+        vis.isMature = stage >= 3;
+      } else if (vis.cropSprite) {
+        this.objectLayer.removeChild(vis.cropSprite);
+        vis.cropSprite.destroy();
+        vis.cropSprite = undefined;
+        vis.isMature = false;
+      }
+    }
+
+    for (const [key, vis] of this.farmPlotVisuals) {
+      if (!activeKeys.has(key)) {
+        this.farmSoilLayer.removeChild(vis.soilSprite);
+        vis.soilSprite.destroy();
+        if (vis.cropSprite) {
+          this.objectLayer.removeChild(vis.cropSprite);
+          vis.cropSprite.destroy();
+        }
+        this.farmPlotVisuals.delete(key);
+      }
+    }
+  }
+
+  /** Helper returning the display name of a crop for HUD prompts/toasts */
+  getCropDisplayName(plot: FarmPlotState): string {
+    return plot.cropId ? CROP_DEFS[plot.cropId].name : 'Crop';
   }
 
   /** Plants a live Tree Sapling on the overworld that grows organically into a mature choppable tree! */
@@ -2257,6 +2610,27 @@ export class WorldMap implements WalkableWorld {
 
     // Update tree/rock shake, dynamic Time-of-Day shadows & crisp 1x pixel diegetic damage cracks
     this.damageBarLayer.clear();
+
+    // Gentle Highland breeze sway + crisp golden sparkle glint on Mature Ready-to-Harvest crops!
+    for (const fv of this.farmPlotVisuals.values()) {
+      if (!fv.cropSprite) continue;
+      if (fv.cropSprite.texture !== this.envTextures.cropSeeded) {
+        fv.cropSprite.skew.x = Math.sin(timeSec * 2.1 + fv.phase) * 0.055;
+      } else {
+        fv.cropSprite.skew.x = 0;
+      }
+      if (fv.isMature) {
+        const pulse = Math.sin(timeSec * 4.2 + fv.phase);
+        if (pulse > 0.35) {
+          const sx = fv.baseX + Math.round(Math.cos(timeSec * 1.6 + fv.phase) * 7);
+          const sy = fv.baseY - 18 - Math.round((pulse - 0.35) * 6);
+          this.damageBarLayer.rect(sx, sy, 2, 2).fill({ color: PALETTE.ivory, alpha: 0.9 });
+          this.damageBarLayer.rect(sx - 1, sy, 1, 1).fill({ color: PALETTE.amberBase, alpha: 0.75 });
+          this.damageBarLayer.rect(sx + 2, sy + 1, 1, 1).fill({ color: PALETTE.amberBase, alpha: 0.75 });
+        }
+      }
+    }
+
     const flicker = 0.88 + Math.sin(timeSec * 7.5) * 0.07 + Math.sin(timeSec * 15.3) * 0.05;
     for (const sp of this.spawnedProps) {
       if (sp.removed) continue;
@@ -2463,8 +2837,8 @@ export class WorldMap implements WalkableWorld {
       .stroke({ color: 0x62f28a, width: 1, alpha: 1 });
   }
 
-  /** Serializes compact world deltas (removed props, mutated stumps/bushes/damage, planted saplings & blended ground) */
-  serializeWorldState(buildings: BuildingManager): WorldSaveState {
+  /** Serializes compact world deltas (removed props, mutated stumps/bushes/damage, planted saplings, farmland & blended ground) */
+  serializeWorldState(buildings: BuildingManager, farm?: FarmManager): WorldSaveState {
     const buildingIds = new Set(buildings.getAll().map((b) => b.id));
     const propOverrides: PropOverrideSaveState[] = [];
     const dynamicProps: DynamicPropSaveState[] = [];
@@ -2508,6 +2882,7 @@ export class WorldMap implements WalkableWorld {
       dynamicProps,
       nextSaplingId: this.nextSaplingId,
       blendedBuildingIds: Array.from(this.blendedBuildings),
+      farming: farm?.serialize(),
     };
   }
 
@@ -2544,7 +2919,7 @@ export class WorldMap implements WalkableWorld {
   }
 
   /** Resets map completely and restores either a saved world state or a brand-new starting forest clearing */
-  resetAndRestoreWorld(worldState: WorldSaveState | null, season: Season, buildings: BuildingManager): void {
+  resetAndRestoreWorld(worldState: WorldSaveState | null, season: Season, buildings: BuildingManager, farm?: FarmManager): void {
     // Clear existing live visual layers before regenerating base world
     for (const sp of this.spawnedProps) {
       this.objectLayer.removeChild(sp.sprite);
@@ -2644,9 +3019,12 @@ export class WorldMap implements WalkableWorld {
 
     this.rebuildTextures(season, overrideMap);
 
-    // Synchronize all buildings (camp tent tier, staked plans, scaffolding, completed houses, doorways!)
+    // Synchronize all buildings (camp tent tier, staked plans, scaffolding, completed houses, doorways!) & farmland plots
     for (const inst of buildings.getAll()) {
       this.syncBuildingVisual(inst, buildings);
+    }
+    if (farm) {
+      this.syncFarmVisuals(farm);
     }
   }
 }
