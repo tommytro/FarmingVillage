@@ -11,7 +11,7 @@ import type { RawImageAtlas } from '../art/spriteLoader';
 import type { InputManager } from '../engine/input';
 import { isoDepth, tileToScreen } from '../engine/iso';
 import { PALETTE } from '../engine/palette';
-import type { WorldMap } from './worldMap';
+import type { WalkableWorld } from './interiorScene';
 
 interface PixelParticle {
   x: number;
@@ -68,6 +68,7 @@ export class Player {
   private dodgeCooldown = 0;
   private queuedAction: 'attack' | 'tool' | 'dodge' | null = null;
   private actionDir = { dx: 1, dy: 0 };
+  onToolImpact?: () => void;
 
   private readonly walkSpeed = 3.2; // tiles/sec
   private readonly runSpeed = 5.0; // tiles/sec
@@ -151,15 +152,10 @@ export class Player {
     }
   }
 
-  private moveWithSlide(stepX: number, stepY: number, world: WorldMap): void {
-    const nextTx = this.tx + stepX;
-    if (world.canMoveBetween(this.tx, this.ty, nextTx, this.ty)) {
-      this.tx = nextTx;
-    }
-    const nextTy = this.ty + stepY;
-    if (world.canMoveBetween(this.tx, this.ty, this.tx, nextTy)) {
-      this.ty = nextTy;
-    }
+  private moveWithSlide(stepX: number, stepY: number, world: WalkableWorld): void {
+    const resolved = world.resolveMovement(this.tx + stepX, this.ty + stepY);
+    this.tx = resolved.tx;
+    this.ty = resolved.ty;
     this.z = world.getElevationAt(this.tx, this.ty);
   }
 
@@ -176,6 +172,32 @@ export class Player {
         life: 0.28 + Math.random() * 0.18,
         size: Math.random() > 0.5 ? 2 : 1,
         color: Math.random() > 0.4 ? PALETTE.dirtLight : PALETTE.plasterBase,
+      });
+    }
+  }
+
+  /** Burst wood chips & canopy leaves right at a chopped tree trunk */
+  spawnChopBurst(worldX: number, worldY: number, felled: boolean): void {
+    const count = felled ? 16 : 9;
+    for (let i = 0; i < count; i++) {
+      const isLeaf = i % 3 === 0;
+      const col = isLeaf
+        ? i % 2 === 0
+          ? PALETTE.grassLight
+          : PALETTE.leafMid
+        : i % 2 === 0
+          ? PALETTE.woodLight
+          : PALETTE.dirtLight;
+      this.particles.push({
+        x: worldX + (Math.random() - 0.5) * (felled ? 24 : 12),
+        y: worldY + (Math.random() - 0.5) * (felled ? 18 : 8),
+        vx: (Math.random() - 0.5) * (felled ? 76 : 54),
+        vy: -(18 + Math.random() * (felled ? 44 : 26)),
+        gravity: isLeaf ? 38 : 115,
+        age: 0,
+        life: (isLeaf ? 0.45 : 0.3) + Math.random() * 0.2,
+        size: Math.random() > 0.45 ? 2 : 1,
+        color: col,
       });
     }
   }
@@ -220,7 +242,7 @@ export class Player {
     this.ghosts.push({ sprite: ghost, age: 0, life: 0.2 });
   }
 
-  update(dt: number, input: InputManager, world: WorldMap): void {
+  update(dt: number, input: InputManager, world: WalkableWorld): void {
     if (this.dodgeCooldown > 0) this.dodgeCooldown = Math.max(0, this.dodgeCooldown - dt);
 
     // 1. Handle active one-shot animations (Attack / Tool / Dodge)
@@ -247,6 +269,7 @@ export class Player {
           this.spawnStrikeSparks('slash');
         } else if (this.state === 'tool' && this.animFrame === 2) {
           this.spawnStrikeSparks('tool');
+          this.onToolImpact?.();
         } else if (this.state === 'dodge' && (this.animFrame === 1 || this.animFrame === 2)) {
           this.spawnDashGhost();
           this.spawnDustBurst(2, 0.8);
@@ -378,6 +401,20 @@ export class Player {
         .rect(Math.round(p.x), Math.round(p.y), p.size, p.size)
         .fill({ color: p.color, alpha });
     }
+  }
+
+  /** Instant teleport helper for clean scene transitions (entering/exiting buildings) */
+  teleportTo(tx: number, ty: number, facing?: FacingDir): void {
+    this.tx = tx;
+    this.ty = ty;
+    this.z = 0;
+    if (facing) this.facing = facing;
+    this.state = 'idle';
+    this.animFrame = 0;
+    this.animTimer = 0;
+    this.queuedAction = null;
+    this.sprite.texture = this.textures.idle[this.facing][0];
+    this.syncVisualPosition();
   }
 
   private syncVisualPosition(): void {

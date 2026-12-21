@@ -6,11 +6,14 @@ export class InputManager {
   private readonly down = new Set<string>();
   private readonly pressedListeners = new Map<string, Array<() => void>>();
   private readonly actionListeners = new Map<string, Array<() => void>>();
+  private readonly wheelListeners: Array<(dir: number) => void> = [];
+  uiBlocking = false;
 
   constructor(canvas?: HTMLCanvasElement) {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
+    window.addEventListener('wheel', this.onWheel, { passive: true });
 
     if (canvas) {
       canvas.addEventListener('mousedown', this.onMouseDown);
@@ -25,7 +28,9 @@ export class InputManager {
       code === 'ArrowDown' ||
       code === 'ArrowLeft' ||
       code === 'ArrowRight' ||
-      code === 'Space'
+      code === 'Space' ||
+      code === 'Tab' ||
+      code === 'F3'
     ) {
       e.preventDefault();
     }
@@ -34,9 +39,11 @@ export class InputManager {
       if (callbacks) {
         for (const cb of callbacks) cb();
       }
-      if (code === 'Space') this.emitAction('attack');
-      if (code === 'KeyE' || code === 'KeyF') this.emitAction('tool');
-      if (code === 'KeyQ') this.emitAction('dodge');
+      if (!this.uiBlocking) {
+        if (code === 'Space') this.emitAction('use');
+        if (code === 'KeyE' || code === 'KeyF') this.emitAction('interact');
+        if (code === 'KeyQ') this.emitAction('dodge');
+      }
     }
     this.down.add(code);
   };
@@ -46,11 +53,18 @@ export class InputManager {
   };
 
   private onMouseDown = (e: MouseEvent): void => {
+    if (this.uiBlocking) return;
     if (e.button === 0) {
-      this.emitAction('attack');
+      this.emitAction('use');
     } else if (e.button === 2) {
       this.emitAction('dodge');
     }
+  };
+
+  private onWheel = (e: WheelEvent): void => {
+    if (this.uiBlocking || Math.abs(e.deltaY) < 1) return;
+    const dir = e.deltaY > 0 ? 1 : -1;
+    for (const cb of this.wheelListeners) cb(dir);
   };
 
   private onContextMenu = (e: MouseEvent): void => {
@@ -73,10 +87,14 @@ export class InputManager {
     this.pressedListeners.set(code, list);
   }
 
-  onAction(name: 'attack' | 'tool' | 'dodge', cb: () => void): void {
+  onAction(name: 'use' | 'interact' | 'dodge', cb: () => void): void {
     const list = this.actionListeners.get(name) ?? [];
     list.push(cb);
     this.actionListeners.set(name, list);
+  }
+
+  onScroll(cb: (dir: number) => void): void {
+    this.wheelListeners.push(cb);
   }
 
   isDown(code: string): boolean {
@@ -84,6 +102,7 @@ export class InputManager {
   }
 
   getScreenMoveAxis(): { x: number; y: number } {
+    if (this.uiBlocking) return { x: 0, y: 0 };
     let x = 0;
     let y = 0;
     if (this.isDown('KeyA') || this.isDown('ArrowLeft')) x -= 1;
@@ -100,12 +119,13 @@ export class InputManager {
   }
 
   isSprinting(): boolean {
-    return this.isDown('ShiftLeft') || this.isDown('ShiftRight');
+    return !this.uiBlocking && (this.isDown('ShiftLeft') || this.isDown('ShiftRight'));
   }
 
   destroy(): void {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
+    window.removeEventListener('wheel', this.onWheel);
   }
 }

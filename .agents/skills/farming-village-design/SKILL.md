@@ -29,7 +29,7 @@ Use this skill to keep game design, art parameters, and technical choices consis
     4. **Mandatory 1:1 side-by-side Concept Match QA sheet** against `palette_h2_clear_highland.jpg` before integrating any new asset.
     5. **Honest `TEMP` placeholders** when blocked or greyboxing—never silently improvise off-style programmer art.
 - **Confirmed Core Gameplay Loops (3 Pillars)**:
-  1. **Character Progression & Outer-World Adventuring**: Real-time action RPG combat, inventory, leveling, and skill upgrades; outer-world exploration is the source for **recipes, rare materials, rescuing villagers with unique traits, and unique farm animals**.
+  1. **Character Progression & Outer-World Adventuring**: Real-time action RPG combat, customizable hero, **no hunger/mandatory sleep** (free exploration), **Minecraft-style Quickbar + upgradeable Inventory**, tool-gated gathering (starts with default Axe for chopping trees), leveling, and skill upgrades; outer-world exploration is the source for **recipes, rare materials, rescuing villagers with unique traits, and unique farm animals**.
   2. **Living Village Upgrading & Generational Simulation**: Start in a **forest clearing camp** (tent, campfire, nearby pond) and grow into a bustling city on a **large connected open world** (chunk-streamed) using **hybrid Grid + curated Plots**; **Town Task Board with priorities** (individual NPC assignment later) drives **physical material hauling & scaling `Plan → Haul → Build` construction** (buildings unusable under scaffolding; late upgrades require villagers; footprints stay mostly constant except major milestone expansions), farming, livestock, and **physical escortable/ambushable trade caravans**; essential specialist roles (e.g., Healer required or villagers can die; role-learning TBD); relationships, marriage (NPCs **and** player), children, and aging across **Male & Female** `Baby`, `Child`, `Teenager`, `Adult` (adults live indefinitely for now; old age later).
   3. **Village Defense & Diplomacy**: Rival cities, bandits, and wild animals attack with **advance alarms** and real stakes (villagers wounded/killed, buildings damaged/destroyed, resources looted); player builds **walls, defenses, and artillery** and fights alongside villagers; neighboring cities start **Neutral** and shift **Friendly or Hostile** via player actions.
   - **Optional Multiplayer**: Solo-first build on a multiplayer-ready architecture (pure-TS authoritative sim decoupled from PixiJS) supporting both **2–4 player host/join co-op** and **dedicated Node.js friend-group servers**; shared town progress with **individual player houses**.
@@ -41,8 +41,12 @@ Read these before proposing or implementing features or art:
 - [Game Design Document](../../../docs/game-design.md) — Confirmed pillars, open gameplay questions, and decision log.
 - [Technical Architecture](../../../docs/architecture.md) — Confirmed engine stack, pixel-art rendering architecture, and open technical decisions.
 
-## Maintenance Protocol
+## Maintenance & Verification Protocol
 Whenever the user confirms a new decision (gameplay systems, combat, village mechanics, architecture, naming):
 1. Update the relevant spec (`docs/game-design.md`, `docs/art-style.md`, or `docs/architecture.md`) and append to the **Decision Log** in `docs/game-design.md`.
 2. Update the **Current Snapshot** in this `SKILL.md` so future sessions get an accurate summary immediately.
 3. Update `AGENTS.md` if top-level project facts, commands, or repo conventions change.
+
+Whenever implementing interactive gameplay additions (collisions, doorways, interiors, tools, pickups, UI controls):
+1. **Verify live in-game** before reporting done: walk into every wall, furniture edge, doorway entrance, and exit in the live browser build.
+2. **Inspect with `F3` Hitbox Overlay ON**: visually confirm every walkable polygon, obstacle collider, doorway trigger, and player footprint aligns pixel-for-pixel with the rendered art—never guess isometric axes or assume a trigger sits in the right place without seeing the wireframe live.

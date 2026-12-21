@@ -1,0 +1,152 @@
+import { Container, Sprite, type Texture } from 'pixi.js';
+import { buildSpriteTextureFromImage, type RawImageAtlas } from '../art/spriteLoader';
+import { isoDepth, tileToScreen } from '../engine/iso';
+import type { PlayerInventory } from '../sim/inventory';
+import { getItemDef, type ItemId } from '../sim/items';
+
+interface WorldPickup {
+  itemId: ItemId;
+  count: number;
+  tx: number;
+  ty: number;
+  vx: number;
+  vy: number;
+  hopZ: number;
+  hopVz: number;
+  age: number;
+  sprite: Sprite;
+}
+
+/**
+ * Manages physical 1x pixel-art collectible pickups dropped when chopping trees or foraging.
+ * Items pop out in a crisp parabolic arc, gently bob on the ground, and magnetize smoothly
+ * into the player's Quickbar/Backpack when approached.
+ */
+export class PickupSystem {
+  readonly layer = new Container();
+  private readonly textures: Partial<Record<ItemId, Texture>> = {};
+  private readonly items: WorldPickup[] = [];
+
+  constructor(atlas: RawImageAtlas) {
+    this.layer.sortableChildren = true;
+    const shadow = { rx: 6, ry: 2.5, offsetX: 0, offsetY: -1, alpha: 0.28 };
+    this.textures.timber_log = buildSpriteTextureFromImage(atlas.pickupWood, { shadow });
+    this.textures.tree_sapling = buildSpriteTextureFromImage(atlas.pickupSapling, { shadow });
+    this.textures.rough_stone = buildSpriteTextureFromImage(atlas.pickupStone, { shadow });
+    this.textures.wild_berries = buildSpriteTextureFromImage(atlas.pickupBerries, { shadow });
+    this.textures.red_mushroom = buildSpriteTextureFromImage(atlas.pickupMushroom, { shadow });
+  }
+
+  spawnDrop(itemId: ItemId, count: number, originTx: number, originTy: number): void {
+    const tex = this.textures[itemId];
+    if (!tex) return;
+
+    // Split multi-item drops into distinct playful bouncy pickups (max 4 visual drops per burst)
+    const visualCount = Math.min(count, 4);
+    const basePer = Math.floor(count / visualCount);
+    const extra = count % visualCount;
+
+    for (let i = 0; i < visualCount; i++) {
+      const qty = basePer + (i < extra ? 1 : 0);
+      const angle = (Math.PI * 2 * i) / visualCount + (Math.random() - 0.5) * 0.65;
+      const speed = 1.2 + Math.random() * 0.9;
+
+      const spr = new Sprite(tex);
+      spr.anchor.set(0.5, 0.85);
+      const pos = tileToScreen(originTx, originTy, 0);
+      spr.x = pos.x;
+      spr.y = pos.y;
+      spr.zIndex = isoDepth(originTx, originTy, 0, 12);
+      this.layer.addChild(spr);
+
+      this.items.push({
+        itemId,
+        count: qty,
+        tx: originTx,
+        ty: originTy,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        hopZ: 6,
+        hopVz: 68 + Math.random() * 24,
+        age: 0,
+        sprite: spr,
+      });
+    }
+  }
+
+  update(
+    dt: number,
+    playerTx: number,
+    playerTy: number,
+    inventory: PlayerInventory,
+    onCollected: (label: string) => void,
+  ): void {
+    const collectedBatch = new Map<ItemId, number>();
+
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const p = this.items[i];
+      p.age += dt;
+
+      // Parabolic scatter & bounce physics
+      if (p.hopZ > 0 || p.hopVz > 0) {
+        p.tx += p.vx * dt;
+        p.ty += p.vy * dt;
+        p.hopZ += p.hopVz * dt;
+        p.hopVz -= 260 * dt;
+        if (p.hopZ <= 0) {
+          p.hopZ = 0;
+          if (Math.abs(p.hopVz) > 22) {
+            p.hopVz = -p.hopVz * 0.36;
+            p.vx *= 0.45;
+            p.vy *= 0.45;
+          } else {
+            p.hopVz = 0;
+            p.vx = 0;
+            p.vy = 0;
+          }
+        }
+      }
+
+      // Smooth magnetic pull into the player after a brief 0.32s pop-out grace period
+      const dx = playerTx - p.tx;
+      const dy = playerTy - p.ty;
+      const dist = Math.hypot(dx, dy);
+
+      if (p.age > 0.32 && dist < 1.85) {
+        const pull = (1 - dist / 1.85) * 8.5 + 2.8;
+        p.tx += (dx / Math.max(0.01, dist)) * pull * dt;
+        p.ty += (dy / Math.max(0.01, dist)) * pull * dt;
+
+        if (dist < 0.42) {
+          const leftover = inventory.addItem(p.itemId, p.count);
+          const added = p.count - leftover;
+          if (added > 0) {
+            collectedBatch.set(p.itemId, (collectedBatch.get(p.itemId) ?? 0) + added);
+          }
+          if (leftover <= 0) {
+            this.layer.removeChild(p.sprite);
+            p.sprite.destroy();
+            this.items.splice(i, 1);
+            continue;
+          } else {
+            p.count = leftover;
+          }
+        }
+      }
+
+      const pos = tileToScreen(p.tx, p.ty, 0);
+      const bob = p.hopZ === 0 ? Math.sin(p.age * 4.5 + i) * 1.5 : 0;
+      p.sprite.x = pos.x;
+      p.sprite.y = pos.y - p.hopZ - bob;
+      p.sprite.zIndex = isoDepth(p.tx, p.ty, 0, 14);
+    }
+
+    if (collectedBatch.size > 0) {
+      const parts: string[] = [];
+      for (const [id, qty] of collectedBatch) {
+        parts.push(`+${qty} ${getItemDef(id).name}`);
+      }
+      onCollected(parts.join(' · '));
+    }
+  }
+}

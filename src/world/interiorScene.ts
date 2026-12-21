@@ -1,0 +1,261 @@
+import { Container, Graphics, Sprite } from 'pixi.js';
+import type { FacingDir } from '../art/playerSprites';
+import { buildSpriteTextureFromImage, type RawImageAtlas, type SpriteKey } from '../art/spriteLoader';
+import type { CameraBounds } from '../engine/camera';
+import { isoDepth, tileToScreen } from '../engine/iso';
+import { PALETTE } from '../engine/palette';
+import { PixelBuffer } from '../engine/pixelCanvas';
+
+/** Shared minimal movement/collision contract implemented by both WorldMap and InteriorScene */
+export interface WalkableWorld {
+  getElevationAt(tx: number, ty: number): number;
+  resolveMovement(targetTx: number, targetTy: number): { tx: number; ty: number };
+}
+
+export interface InteriorObstacleRect {
+  minTx: number;
+  maxTx: number;
+  minTy: number;
+  maxTy: number;
+}
+
+export interface InteriorInteractable {
+  id: string;
+  label: string;
+  tx: number;
+  ty: number;
+  radius: number;
+  action: 'exit' | 'open_pack' | 'inspect_bed';
+}
+
+export interface InteriorRoomDef {
+  id: string;
+  name: string;
+  textureKey: SpriteKey;
+  /** Offset placing tile (0, 0) cleanly onto the interior room's North floor corner */
+  originOffsetX: number;
+  originOffsetY: number;
+  /** Walkable isometric tile bounds inside the room walls */
+  minTx: number;
+  maxTx: number;
+  minTy: number;
+  maxTy: number;
+  /** Where the player spawns upon entering */
+  spawnTx: number;
+  spawnTy: number;
+  spawnFacing: FacingDir;
+  /** Solid furniture rectangles in interior tile coordinates */
+  obstacles: InteriorObstacleRect[];
+  /** Interactive furniture & exit points (all require pressing E / Interact!) */
+  interactables: InteriorInteractable[];
+}
+
+/**
+ * Adventurer's Camp Tent Interior (`tent_interior.png`, 247x214):
+ * Pixel-measured directly from tent_interior_ruler.png with North corner at (116, 94)
+ * and verified live against the F3 hitbox wireframe overlay.
+ * - Walkable floor: tx in [0.35..4.70] (NW wall -> SE parted exit curtains), ty in [0.35..3.05] (NE pole -> SW wall)
+ * - Sleeping bag + pillow: snug along NW wall (tx <= 1.52)
+ * - Hanging backpack: along NE pole at (1.95, 0.48)
+ * - Exit Tent doorway: centered dead-center between the parted SE curtains above the doormat (4.55, 1.35) — requires pressing E!
+ */
+export const TENT_INTERIOR_DEF: InteriorRoomDef = {
+  id: 'camp-tent',
+  name: "Adventurer's Tent",
+  textureKey: 'tentInterior',
+  originOffsetX: -116,
+  originOffsetY: -94,
+  minTx: 0.35,
+  maxTx: 4.7,
+  minTy: 0.35,
+  maxTy: 3.05,
+  spawnTx: 3.55,
+  spawnTy: 1.5,
+  spawnFacing: 'NW',
+  obstacles: [
+    // Brick-red wool sleeping bag & ivory pillow neatly along the NW wall
+    { minTx: 0.0, maxTx: 1.52, minTy: 0.2, maxTy: 3.05 },
+  ],
+  interactables: [
+    {
+      id: 'tent-exit',
+      label: 'Exit Tent',
+      tx: 4.55,
+      ty: 1.35,
+      radius: 0.85,
+      action: 'exit',
+    },
+    {
+      id: 'tent-pack',
+      label: 'Open Hanging Pack',
+      tx: 1.95,
+      ty: 0.48,
+      radius: 0.72,
+      action: 'open_pack',
+    },
+    {
+      id: 'tent-bedroll',
+      label: 'Inspect Sleeping Bag',
+      tx: 1.65,
+      ty: 1.8,
+      radius: 0.72,
+      action: 'inspect_bed',
+    },
+  ],
+};
+
+function buildInteriorWarmGlow(): Sprite {
+  const w = 220;
+  const h = 130;
+  const buf = new PixelBuffer(w, h);
+  const cx = w / 2;
+  const cy = h / 2;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const d = Math.hypot((x - cx) / 104, (y - cy) / 58);
+      if (d >= 1) continue;
+      buf.px(x, y, PALETTE.amberBase, Math.pow(1 - d, 1.8) * 0.34);
+    }
+  }
+  const spr = new Sprite(buf.toTexture());
+  spr.anchor.set(0.5, 0.5);
+  spr.blendMode = 'add';
+  return spr;
+}
+
+/**
+ * Reusable Separate Interior Room Scene (`interior:<buildingId>`).
+ * Every building in the game (tent, cottages, workshops, healer's hut, tavern, manor)
+ * plugs directly into this scene class so exteriors stay compact while interiors feel roomy!
+ */
+export class InteriorScene implements WalkableWorld {
+  readonly def: InteriorRoomDef;
+  readonly root = new Container();
+  readonly objectLayer = new Container();
+  readonly glowLayer = new Container();
+  readonly cameraBounds: CameraBounds;
+
+  private readonly debugLayer = new Graphics();
+  private readonly warmGlow: Sprite;
+  showDebugHitboxes = false;
+
+  constructor(atlas: RawImageAtlas, def: InteriorRoomDef) {
+    this.def = def;
+    this.objectLayer.sortableChildren = true;
+
+    const roomTex = buildSpriteTextureFromImage(atlas[def.textureKey]);
+    const roomSprite = new Sprite(roomTex);
+    roomSprite.anchor.set(0, 0);
+    roomSprite.x = def.originOffsetX;
+    roomSprite.y = def.originOffsetY;
+
+    const centerPos = tileToScreen((def.minTx + def.maxTx) / 2, (def.minTy + def.maxTy) / 2, 0);
+    this.warmGlow = buildInteriorWarmGlow();
+    this.warmGlow.x = centerPos.x;
+    this.warmGlow.y = centerPos.y - 6;
+    this.warmGlow.alpha = 0;
+    this.glowLayer.addChild(this.warmGlow);
+
+    this.root.addChild(roomSprite);
+    this.root.addChild(this.objectLayer);
+    this.debugLayer.zIndex = 1000000;
+    this.objectLayer.addChild(this.debugLayer);
+
+    // Center camera snugly on the isometric interior cutaway (shifted slightly up to clear the bottom Quickbar!)
+    const roomCenterX = def.originOffsetX + roomTex.width / 2;
+    const roomCenterY = def.originOffsetY + roomTex.height / 2 + 16;
+    this.cameraBounds = {
+      minX: roomCenterX,
+      maxX: roomCenterX,
+      minY: roomCenterY,
+      maxY: roomCenterY,
+    };
+  }
+
+  getElevationAt(_tx: number, _ty: number): number {
+    return 0;
+  }
+
+  resolveMovement(targetTx: number, targetTy: number): { tx: number; ty: number } {
+    let tx = Math.max(this.def.minTx, Math.min(this.def.maxTx, targetTx));
+    let ty = Math.max(this.def.minTy, Math.min(this.def.maxTy, targetTy));
+
+    // Resolve smooth push-out against interior furniture (e.g. sleeping bag along NW wall)
+    for (const obs of this.def.obstacles) {
+      if (tx > obs.minTx && tx < obs.maxTx && ty > obs.minTy && ty < obs.maxTy) {
+        const dLeft = tx - obs.minTx;
+        const dRight = obs.maxTx - tx;
+        const dTop = ty - obs.minTy;
+        const dBot = obs.maxTy - ty;
+        const m = Math.min(dLeft, dRight, dTop, dBot);
+        if (m === dRight) tx = obs.maxTx;
+        else if (m === dBot) ty = obs.maxTy;
+        else if (m === dLeft) tx = obs.minTx;
+        else ty = obs.minTy;
+      }
+    }
+
+    return { tx, ty };
+  }
+
+  findNearbyInteractable(tx: number, ty: number): InteriorInteractable | null {
+    let best: InteriorInteractable | null = null;
+    let bestDist = Infinity;
+    for (const item of this.def.interactables) {
+      const d = Math.hypot(tx - item.tx, ty - item.ty);
+      if (d <= item.radius && d < bestDist) {
+        bestDist = d;
+        best = item;
+      }
+    }
+    return best;
+  }
+
+  update(emissiveStrength: number, timeSec: number, playerScreenX: number, playerScreenY: number): void {
+    const flicker = 0.92 + Math.sin(timeSec * 5.2) * 0.05;
+    // Cozy warm interior tent glow when it's dusk/night outside
+    this.warmGlow.alpha = emissiveStrength * flicker * 0.85;
+
+    this.debugLayer.clear();
+    if (this.showDebugHitboxes) {
+      // Cyan: Walkable floor diamond inside tent walls
+      const p0 = tileToScreen(this.def.minTx, this.def.minTy, 0);
+      const p1 = tileToScreen(this.def.maxTx, this.def.minTy, 0);
+      const p2 = tileToScreen(this.def.maxTx, this.def.maxTy, 0);
+      const p3 = tileToScreen(this.def.minTx, this.def.maxTy, 0);
+      this.debugLayer
+        .poly([p0.x, p0.y, p1.x, p1.y, p2.x, p2.y, p3.x, p3.y])
+        .stroke({ color: 0x52c8e8, width: 1, alpha: 0.9 });
+
+      // Yellow: Solid interior furniture (sleeping bag + pillow)
+      for (const obs of this.def.obstacles) {
+        const o0 = tileToScreen(obs.minTx, obs.minTy, 0);
+        const o1 = tileToScreen(obs.maxTx, obs.minTy, 0);
+        const o2 = tileToScreen(obs.maxTx, obs.maxTy, 0);
+        const o3 = tileToScreen(obs.minTx, obs.maxTy, 0);
+        this.debugLayer
+          .poly([o0.x, o0.y, o1.x, o1.y, o2.x, o2.y, o3.x, o3.y])
+          .stroke({ color: 0xeab444, width: 1, alpha: 0.9 });
+      }
+
+      // Orange: Interactable E-trigger circles (Exit doorway curtains, Hanging Pack, Sleeping Bag)
+      for (const item of this.def.interactables) {
+        const pos = tileToScreen(item.tx, item.ty, 0);
+        const col = item.action === 'exit' ? 0xff7733 : 0xd888ff;
+        this.debugLayer
+          .ellipse(pos.x, pos.y, item.radius * 24, item.radius * 12)
+          .stroke({ color: col, width: 1, alpha: 0.9 });
+      }
+
+      // Green: Player boots collider
+      this.debugLayer
+        .ellipse(playerScreenX, playerScreenY, 7, 3.5)
+        .stroke({ color: 0x62f28a, width: 1, alpha: 1 });
+    }
+  }
+
+  /** Helper so Player zIndex stays clean inside interior scenes */
+  static playerDepth(tx: number, ty: number): number {
+    return isoDepth(tx, ty, 0, 20);
+  }
+}

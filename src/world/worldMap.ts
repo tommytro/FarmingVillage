@@ -1,11 +1,28 @@
 import { Container, Graphics, Sprite } from 'pixi.js';
 import { buildEnvTextures, type EnvTextureSet } from '../art/envSprites';
 import type { RawImageAtlas } from '../art/spriteLoader';
+import type { FacingDir } from '../art/playerSprites';
 import type { CameraBounds } from '../engine/camera';
-import { isoDepth, tileToScreen } from '../engine/iso';
+import { isoDepth, screenToTile, tileToScreen } from '../engine/iso';
 import { PALETTE, type Season } from '../engine/palette';
 import { hash2D } from '../engine/pixelCanvas';
+import type { ItemId } from '../sim/items';
+import type { WalkableWorld } from './interiorScene';
 import { bakeForestTerrain } from './terrainBaker';
+
+export interface BuildingDoorway {
+  buildingId: string;
+  interiorId: string;
+  label: string;
+  /** Exact doorway trigger center in world pixels (outside the building entrance) */
+  doorWorldX: number;
+  doorWorldY: number;
+  triggerRadiusPx: number;
+  /** Safe return position in overworld tile coords when exiting the building */
+  returnTx: number;
+  returnTy: number;
+  returnFacing: FacingDir;
+}
 
 export type GroundKind = 'grass' | 'moss' | 'dirt' | 'stones';
 
@@ -14,6 +31,30 @@ export interface MapTile {
   elevation: 0;
   solid: boolean;
 }
+
+export interface RawColliderSpec {
+  /** Exact center in UNPADDED raw PNG pixel coordinates (immune to cast-shadow padding!) */
+  cx: number;
+  cy: number;
+  /** Tight 2:1 isometric ellipse radii in logical pixels */
+  rx: number;
+  ry: number;
+}
+
+/** Pixel-measured ground footprint colliders inside unpadded public/assets/sprites/*.png */
+const SPRITE_COLLIDERS: Partial<Record<PropDef['kind'], RawColliderSpec>> = {
+  campTent: { cx: 59, cy: 66, rx: 38, ry: 18 },
+  campfire: { cx: 21, cy: 45, rx: 17, ry: 8 },
+  campBench: { cx: 34, cy: 31, rx: 28, ry: 13 },
+  campSupplies: { cx: 28, cy: 32, rx: 21, ry: 11 },
+  boulderCluster: { cx: 28, cy: 31, rx: 21, ry: 10 },
+  fallenLog: { cx: 29, cy: 31, rx: 24, ry: 11 },
+  treeStump: { cx: 25, cy: 27, rx: 13, ry: 6.5 },
+  forestOak: { cx: 50, cy: 124, rx: 12, ry: 6 },
+  forestWoodland: { cx: 48, cy: 109, rx: 11, ry: 5.5 },
+  forestPine: { cx: 37, cy: 118, rx: 10, ry: 5 },
+  cypressTree: { cx: 14, cy: 89, rx: 6.5, ry: 3.5 },
+};
 
 export interface PropDef {
   id: string;
@@ -34,7 +75,6 @@ export interface PropDef {
     | 'mushrooms';
   tx: number;
   ty: number;
-  solidTiles?: Array<[number, number]>;
   anchorX: number;
   anchorY: number;
   depthBias?: number;
@@ -46,12 +86,33 @@ export interface SpawnedProp {
   def: PropDef;
   sprite: Sprite;
   glowSprite?: Sprite;
+  baseX: number;
+  baseY: number;
+  /** Resolved world-pixel collider center (computed from unpadded PNG top-left + SPRITE_COLLIDERS!) */
+  colX: number;
+  colY: number;
+  colRx: number;
+  colRy: number;
+  hp: number;
+  maxHp: number;
+  shakeTimer: number;
+  removed: boolean;
+}
+
+export interface ChopResult {
+  hitWorldX: number;
+  hitWorldY: number;
+  felled: boolean;
+  wasStump: boolean;
+  drops: Array<{ itemId: ItemId; count: number }>;
+  dropTx: number;
+  dropTy: number;
 }
 
 /** Exact flame pixel socket measured inside public/assets/sprites/campfire.png (43x58) */
 const CAMPFIRE_FLAME_SOCKET = { x: 21, y: 36 };
 
-export class WorldMap {
+export class WorldMap implements WalkableWorld {
   readonly width = 56;
   readonly height = 56;
   readonly centerTx = 28;
@@ -65,6 +126,7 @@ export class WorldMap {
   readonly glowLayer = new Container();
 
   readonly campfireWorldPos = { x: 0, y: 0 };
+  readonly doorways: BuildingDoorway[] = [];
   cameraBounds: CameraBounds = { minX: -740, maxX: 740, minY: 290, maxY: 1050 };
 
   private readonly atlas: RawImageAtlas;
@@ -72,7 +134,13 @@ export class WorldMap {
   private spawnedProps: SpawnedProp[] = [];
   private groundGlows: Sprite[] = [];
   private pondRippleLayer = new Graphics();
+  private damageBarLayer = new Graphics();
+  private debugHitboxLayer = new Graphics();
   private currentSeason: Season = 'summer';
+  showDebugHitboxes = false;
+
+  /** Tight player boots footprint in 2:1 logical pixels (matches 17px wide hero_se boots!) */
+  readonly playerCollider = { rx: 7, ry: 3.5 };
 
   // Forest pond anchor (spaced peacefully southeast of camp with open meadow & path between!)
   private readonly pondTile = { tx: 34.0, ty: 30.8 };
@@ -91,6 +159,7 @@ export class WorldMap {
     const cy = this.centerTy;
 
     // 1. Base terrain: spacious sunlit Highland meadow clearing surrounded by deep shaded mossy forest floor
+    // Note: ZERO invisible grass walls! Only actual physical trunks, props, pond shoreline, and outer map limits block movement.
     for (let y = 0; y < this.height; y++) {
       const row: MapTile[] = [];
       for (let x = 0; x < this.width; x++) {
@@ -102,7 +171,7 @@ export class WorldMap {
         row.push({
           kind,
           elevation: 0,
-          solid: dist > 1.28,
+          solid: false,
         });
       }
       this.tiles.push(row);
@@ -155,29 +224,14 @@ export class WorldMap {
       }
     }
 
-    // 3. Inner deep water solid tiles for future NPC pathfinding (exact 360-deg shoreline handled in canMoveBetween!)
-    for (let y = 29; y <= 32; y++) {
-      for (let x = 32; x <= 36; x++) {
-        this.tiles[y][x].solid = true;
-      }
-    }
+    // 3. Pond collision is handled via exact 360-deg screen-space elliptical shoreline in resolveMovement/canStandAt
 
-    // 4. Spacious Starting Camp Centerpiece Props (generous breathing room around every object!)
+    // 4. Spacious Starting Camp Centerpiece Props (hitboxes auto-resolved from exact raw PNG sockets!)
     this.props.push({
       id: 'camp-tent',
       kind: 'campTent',
       tx: 25.4,
       ty: 25.4,
-      solidTiles: [
-        [24, 24],
-        [25, 24],
-        [26, 24],
-        [24, 25],
-        [25, 25],
-        [26, 25],
-        [24, 26],
-        [25, 26],
-      ],
       anchorX: 0.48,
       anchorY: 0.82,
       depthBias: 110,
@@ -190,7 +244,6 @@ export class WorldMap {
       kind: 'campfire',
       tx: 28.6,
       ty: 27.4,
-      solidTiles: [[28, 27]],
       anchorX: 0.5,
       anchorY: 0.84,
       depthBias: 24,
@@ -201,7 +254,6 @@ export class WorldMap {
       kind: 'campSupplies',
       tx: 23.0,
       ty: 26.8,
-      solidTiles: [[23, 26]],
       anchorX: 0.5,
       anchorY: 0.82,
     });
@@ -211,37 +263,32 @@ export class WorldMap {
       kind: 'campBench',
       tx: 25.8,
       ty: 29.8,
-      solidTiles: [
-        [25, 29],
-        [26, 29],
-      ],
       anchorX: 0.5,
       anchorY: 0.82,
     });
 
     // 5. Light, Intentional Clearing Accents tucked cleanly along pond banks & outer forest edge (zero floor clutter!)
-    const clearingDecor: Array<[PropDef['kind'], number, number, boolean]> = [
-      ['fallenLog', 21.6, 30.8, true],
-      ['treeStump', 22.8, 32.8, true],
-      ['boulderCluster', 31.6, 23.4, true],
-      ['boulderCluster', 37.6, 29.8, true],
-      ['berryBush', 21.8, 23.6, false],
-      ['berryBush', 37.2, 33.4, false],
-      ['berryBush', 28.6, 22.2, false],
-      ['fernFlowers', 31.4, 33.4, false],
-      ['fernFlowers', 36.2, 27.8, false],
-      ['fernFlowers', 22.0, 28.6, false],
-      ['mushrooms', 22.4, 31.6, false],
-      ['mushrooms', 36.8, 32.2, false],
+    const clearingDecor: Array<[PropDef['kind'], number, number]> = [
+      ['fallenLog', 21.6, 30.8],
+      ['treeStump', 22.8, 32.8],
+      ['boulderCluster', 31.6, 23.4],
+      ['boulderCluster', 37.6, 29.8],
+      ['berryBush', 21.8, 23.6],
+      ['berryBush', 37.2, 33.4],
+      ['berryBush', 28.6, 22.2],
+      ['fernFlowers', 31.4, 33.4],
+      ['fernFlowers', 36.2, 27.8],
+      ['fernFlowers', 22.0, 28.6],
+      ['mushrooms', 22.4, 31.6],
+      ['mushrooms', 36.8, 32.2],
     ];
 
-    clearingDecor.forEach(([kind, tx, ty, solid], i) => {
+    clearingDecor.forEach(([kind, tx, ty], i) => {
       this.props.push({
         id: `decor-${i}`,
         kind,
         tx,
         ty,
-        solidTiles: solid ? [[Math.floor(tx), Math.floor(ty)]] : undefined,
         anchorX: 0.5,
         anchorY: 0.84,
         depthBias: kind === 'fernFlowers' || kind === 'mushrooms' ? -14 : 8,
@@ -290,8 +337,6 @@ export class WorldMap {
 
         const kindIdx = Math.floor(hash2D(Math.floor(gx * 11), Math.floor(gy * 11), 419) * treeKinds.length);
         const kind = treeKinds[kindIdx];
-        const ix = Math.floor(tx);
-        const iy = Math.floor(ty);
 
         const occludeBox =
           kind === 'forestOak'
@@ -307,7 +352,6 @@ export class WorldMap {
           kind,
           tx,
           ty,
-          solidTiles: ix >= 0 && iy >= 0 && ix < this.width && iy < this.height ? [[ix, iy]] : undefined,
           anchorX: 0.48,
           anchorY: 0.9,
           occluder: true,
@@ -328,19 +372,38 @@ export class WorldMap {
         }
       }
     }
+  }
 
-    // Apply all prop solid tiles to collision map
-    for (const p of this.props) {
-      if (!p.solidTiles) continue;
-      for (const [sx, sy] of p.solidTiles) {
-        if (sx >= 0 && sy >= 0 && sx < this.width && sy < this.height) {
-          this.tiles[sy][sx].solid = true;
-        }
-      }
+  private syncPropCollider(sp: SpawnedProp): void {
+    const spec = SPRITE_COLLIDERS[sp.def.kind];
+    if (!spec || sp.removed) {
+      sp.colRx = 0;
+      sp.colRy = 0;
+      return;
     }
+    const topLeftX = sp.baseX - sp.sprite.texture.width * sp.def.anchorX;
+    const topLeftY = sp.baseY - sp.sprite.texture.height * sp.def.anchorY;
+    sp.colX = topLeftX + spec.cx;
+    sp.colY = topLeftY + spec.cy;
+    sp.colRx = spec.rx;
+    sp.colRy = spec.ry;
   }
 
   rebuildTextures(season: Season): void {
+    // Save felled/damaged tree states BEFORE clearing spawnedProps so seasonal switches keep chopped trees!
+    const prevState = new Map<
+      string,
+      { kind: PropDef['kind']; hp: number; maxHp: number; removed: boolean }
+    >();
+    for (const sp of this.spawnedProps) {
+      prevState.set(sp.def.id, {
+        kind: sp.def.kind,
+        hp: sp.hp,
+        maxHp: sp.maxHp,
+        removed: sp.removed,
+      });
+    }
+
     this.currentSeason = season;
     this.envTextures = buildEnvTextures(this.atlas, season);
 
@@ -355,6 +418,7 @@ export class WorldMap {
     }
     this.spawnedProps = [];
     this.groundGlows = [];
+    this.doorways.length = 0;
 
     // 1. Bake full-bleed seamless palette-locked forest clearing terrain
     const centerScr = tileToScreen(this.centerTx, this.centerTy, 0);
@@ -382,17 +446,27 @@ export class WorldMap {
     pondSprite.y = Math.round(pondPos.y);
     this.groundLayer.addChild(pondSprite);
 
-    // Animated water glints overlay inside the forest pond
+    // Animated water glints overlay inside the forest pond, tree damage cracks & optional F3 hitbox debug layer
     this.decalLayer.addChild(this.pondRippleLayer);
+    this.damageBarLayer.zIndex = 999999;
+    this.objectLayer.addChild(this.damageBarLayer);
+    this.debugHitboxLayer.zIndex = 1000000;
+    this.objectLayer.addChild(this.debugHitboxLayer);
 
     // 3. Spawn all palette-locked forest camp & woodland sprites + campfire/tent glows
     for (const def of this.props) {
+      const saved = prevState.get(def.id);
+      if (saved?.removed) continue;
+      if (saved) def.kind = saved.kind;
+
       const tex = this.envTextures[def.kind];
       const spr = new Sprite(tex);
       spr.anchor.set(def.anchorX, def.anchorY);
       const pos = tileToScreen(def.tx, def.ty, 0);
-      spr.x = Math.round(pos.x);
-      spr.y = Math.round(pos.y);
+      const bx = Math.round(pos.x);
+      const by = Math.round(pos.y);
+      spr.x = bx;
+      spr.y = by;
       spr.zIndex = isoDepth(def.tx, def.ty, 0, def.depthBias ?? 0);
       this.objectLayer.addChild(spr);
 
@@ -430,38 +504,236 @@ export class WorldMap {
         }
       }
 
-      this.spawnedProps.push({ def, sprite: spr, glowSprite });
+      const maxHp = saved?.maxHp ?? this.getMaxHpForKind(def.kind);
+      const hp = saved?.hp ?? maxHp;
+      const spawned: SpawnedProp = {
+        def,
+        sprite: spr,
+        glowSprite,
+        baseX: bx,
+        baseY: by,
+        colX: bx,
+        colY: by,
+        colRx: 0,
+        colRy: 0,
+        hp,
+        maxHp,
+        shakeTimer: 0,
+        removed: false,
+      };
+      this.syncPropCollider(spawned);
+      // Register enterable building doorway triggers (starting with the Adventurer's Camp Tent SE flap!)
+      if (def.id === 'camp-tent') {
+        const doorWorldX = spawned.colX + 26;
+        const doorWorldY = spawned.colY + 12;
+        const ret = screenToTile(spawned.colX + 34, spawned.colY + 20, 0);
+        this.doorways.push({
+          buildingId: 'camp-tent',
+          interiorId: 'camp-tent',
+          label: 'Enter Tent',
+          doorWorldX,
+          doorWorldY,
+          triggerRadiusPx: 34,
+          returnTx: ret.x,
+          returnTy: ret.y,
+          returnFacing: 'SE',
+        });
+      }
+      // Sort depth cleanly by true grounded footprint Y so player never clips behind/in front incorrectly!
+      if (spawned.colRy > 0) {
+        const footTile = screenToTile(spawned.colX, spawned.colY, 0);
+        spr.zIndex = isoDepth(footTile.x, footTile.y, 0, def.depthBias ?? 0);
+      }
+      this.spawnedProps.push(spawned);
     }
+  }
+
+  private getMaxHpForKind(kind: PropDef['kind']): number {
+    switch (kind) {
+      case 'forestOak':
+      case 'forestWoodland':
+      case 'forestPine':
+        return 3; // 2 visible trunk crack stages -> fells cleanly on 3rd chop!
+      case 'cypressTree':
+      case 'treeStump':
+        return 2; // 1 visible crack stage -> fells/clears on 2nd chop!
+      default:
+        return 0;
+    }
+  }
+
+  private isChoppableKind(kind: PropDef['kind']): boolean {
+    return (
+      kind === 'forestOak' ||
+      kind === 'forestWoodland' ||
+      kind === 'forestPine' ||
+      kind === 'cypressTree' ||
+      kind === 'treeStump'
+    );
+  }
+
+  /** Finds the closest choppable tree or stump using exact raw-PNG grounded trunk centers */
+  findChoppableInFront(playerTx: number, playerTy: number, facing: FacingDir): SpawnedProp | null {
+    const dirVec: Record<FacingDir, { dx: number; dy: number }> = {
+      SE: { dx: 1, dy: 0 },
+      SW: { dx: 0, dy: 1 },
+      NE: { dx: 0, dy: -1 },
+      NW: { dx: -1, dy: 0 },
+    };
+    const f = dirVec[facing];
+    const pPos = tileToScreen(playerTx, playerTy, 0);
+    const probePos = tileToScreen(playerTx + f.dx * 0.75, playerTy + f.dy * 0.75, 0);
+
+    let bestInCone: SpawnedProp | null = null;
+    let bestConeScore = Infinity;
+    let bestAdjacent: SpawnedProp | null = null;
+    let bestAdjDist = Infinity;
+
+    for (const sp of this.spawnedProps) {
+      if (sp.removed || !this.isChoppableKind(sp.def.kind)) continue;
+      // Measure 2:1 isometric radial distance in pixels from player feet to actual trunk center
+      const distPlayer = Math.hypot(sp.colX - pPos.x, (sp.colY - pPos.y) * 2);
+      if (distPlayer > 68) continue;
+
+      if (distPlayer < 42 && distPlayer < bestAdjDist) {
+        bestAdjDist = distPlayer;
+        bestAdjacent = sp;
+      }
+
+      const distProbe = Math.hypot(sp.colX - probePos.x, (sp.colY - probePos.y) * 2);
+      if (distProbe <= 54) {
+        const score = distProbe * 0.72 + distPlayer * 0.28;
+        if (score < bestConeScore) {
+          bestConeScore = score;
+          bestInCone = sp;
+        }
+      }
+    }
+    return bestInCone ?? bestAdjacent;
+  }
+
+  /** Applies an Axe chop to a tree or stump; converts felled trees into stumps & returns drops! */
+  chopTarget(sp: SpawnedProp, chopPower: number): ChopResult {
+    const wasStump = sp.def.kind === 'treeStump';
+    sp.hp = Math.max(0, sp.hp - chopPower);
+    sp.shakeTimer = 0.24;
+
+    const hitWorldX = sp.colX;
+    const hitWorldY = sp.colY - (wasStump ? 6 : 16);
+    const drops: Array<{ itemId: ItemId; count: number }> = [];
+    let felled = false;
+
+    if (sp.hp <= 0) {
+      felled = true;
+      if (!wasStump) {
+        // Tree falls -> converts cleanly into a real palette-locked tree_stump.png at exact trunk base!
+        const woodAmt = sp.def.kind === 'forestOak' ? 4 : sp.def.kind === 'cypressTree' ? 2 : 3;
+        drops.push({ itemId: 'timber_log', count: woodAmt });
+        if (sp.def.kind !== 'cypressTree') {
+          drops.push({ itemId: 'tree_sapling', count: 1 });
+        }
+        const prevColX = sp.colX;
+        const prevColY = sp.colY;
+        sp.def.kind = 'treeStump';
+        sp.def.anchorX = 0.5;
+        sp.def.anchorY = 0.84;
+        sp.def.occluder = false;
+        sp.def.occludeBox = undefined;
+        sp.sprite.texture = this.envTextures.treeStump;
+        sp.sprite.anchor.set(0.5, 0.84);
+        // Align stump's grounded socket right onto the felled tree's exact trunk base!
+        const stumpSpec = SPRITE_COLLIDERS.treeStump!;
+        sp.baseX = Math.round(prevColX - stumpSpec.cx + sp.sprite.texture.width * sp.def.anchorX);
+        sp.baseY = Math.round(prevColY - stumpSpec.cy + sp.sprite.texture.height * sp.def.anchorY);
+        sp.sprite.x = sp.baseX;
+        sp.sprite.y = sp.baseY;
+        sp.sprite.alpha = 1;
+        sp.maxHp = 2;
+        sp.hp = 2;
+        this.syncPropCollider(sp);
+      } else {
+        // Chopping the remaining stump removes its collider & clears the ground cleanly for building!
+        drops.push({ itemId: 'timber_log', count: 1 });
+        sp.removed = true;
+        this.syncPropCollider(sp);
+        this.objectLayer.removeChild(sp.sprite);
+      }
+    }
+
+    const dropTile = screenToTile(sp.colX, sp.colY, 0);
+    return {
+      hitWorldX,
+      hitWorldY,
+      felled,
+      wasStump,
+      drops,
+      dropTx: dropTile.x,
+      dropTy: dropTile.y,
+    };
+  }
+
+  /** Finds an enterable building doorway (e.g. Camp Tent flap) near the player */
+  findNearbyDoorway(playerTx: number, playerTy: number): BuildingDoorway | null {
+    const pPos = tileToScreen(playerTx, playerTy, 0);
+    let best: BuildingDoorway | null = null;
+    let bestDist = Infinity;
+    for (const d of this.doorways) {
+      const dist = Math.hypot(pPos.x - d.doorWorldX, (pPos.y - d.doorWorldY) * 1.6);
+      if (dist <= d.triggerRadiusPx && dist < bestDist) {
+        bestDist = dist;
+        best = d;
+      }
+    }
+    return best;
   }
 
   getElevationAt(_tx: number, _ty: number): number {
     return 0;
   }
 
-  canMoveBetween(_fromTx: number, _fromTy: number, toTx: number, toTy: number): boolean {
-    // 1. Exact 360-degree screen-space elliptical shoreline collision matching forest_pond.png (228x114)
+  /**
+   * Smooth sub-tile elliptical collision & tangential slide resolution in 2:1 screen-pixel space.
+   * Matches every tree trunk, prop base, and curved pond shoreline to the pixel—zero invisible tile forcefields!
+   */
+  resolveMovement(targetTx: number, targetTy: number): { tx: number; ty: number } {
+    const pos = tileToScreen(targetTx, targetTy, 0);
+    let px = Math.max(this.cameraBounds.minX + 20, Math.min(this.cameraBounds.maxX - 20, pos.x));
+    let py = Math.max(this.cameraBounds.minY + 20, Math.min(this.cameraBounds.maxY - 20, pos.y));
+
+    const prx = this.playerCollider.rx;
+    const pry = this.playerCollider.ry;
     const pondPos = tileToScreen(this.pondTile.tx, this.pondTile.ty, 0);
-    const playerPos = tileToScreen(toTx, toTy, 0);
-    const pdx = (playerPos.x - pondPos.x) / 104;
-    const pdy = (playerPos.y - (pondPos.y - 2)) / 46;
-    if (pdx * pdx + pdy * pdy < 1.0) {
-      return false;
+
+    const pushOutEllipse = (cx: number, cy: number, rx: number, ry: number) => {
+      const nx = (px - cx) / rx;
+      const ny = (py - cy) / ry;
+      const d = Math.hypot(nx, ny);
+      if (d < 1.0) {
+        if (d < 0.0001) {
+          py = cy + ry;
+        } else {
+          px = cx + (nx / d) * rx;
+          py = cy + (ny / d) * ry;
+        }
+      }
+    };
+
+    for (let iter = 0; iter < 2; iter++) {
+      // 1. Curved 360-degree forest pond shoreline
+      pushOutEllipse(pondPos.x, pondPos.y - 2, 98 + prx, 43 + pry);
+
+      // 2. Tight sub-tile trunks & camp prop bases (exact raw-PNG grounded sockets!)
+      for (const sp of this.spawnedProps) {
+        if (sp.removed || sp.colRx <= 0) continue;
+        const rx = sp.colRx + prx;
+        const ry = sp.colRy + pry;
+        if (Math.abs(px - sp.colX) >= rx || Math.abs(py - sp.colY) >= ry) continue;
+        pushOutEllipse(sp.colX, sp.colY, rx, ry);
+      }
     }
 
-    const margin = 0.22;
-    const samples: Array<[number, number]> = [
-      [toTx - margin, toTy - margin],
-      [toTx + margin, toTy - margin],
-      [toTx - margin, toTy + margin],
-      [toTx + margin, toTy + margin],
-    ];
-    for (const [sx, sy] of samples) {
-      const ix = Math.floor(sx);
-      const iy = Math.floor(sy);
-      if (ix < 2 || iy < 2 || ix >= this.width - 2 || iy >= this.height - 2) return false;
-      if (this.tiles[iy][ix].solid) return false;
-    }
-    return true;
+    const resolved = screenToTile(px, py, 0);
+    return { tx: resolved.x, ty: resolved.y };
   }
 
   updateOcclusion(playerScreenX: number, playerScreenY: number, playerZIndex: number, dt: number): void {
@@ -484,7 +756,7 @@ export class WorldMap {
     }
   }
 
-  update(_dt: number, emissiveStrength: number, timeSec: number): void {
+  update(dt: number, emissiveStrength: number, timeSec: number): void {
     // Gentle animated pixel glints across the unfrozen forest pond
     this.pondRippleLayer.clear();
     if (this.currentSeason !== 'winter') {
@@ -499,11 +771,58 @@ export class WorldMap {
         .fill({ color: PALETTE.waterLight, alpha: 0.56 * nightDim });
     }
 
+    // Update tree chop shudder & crisp 1x pixel damage bars for damaged trees/stumps
+    this.damageBarLayer.clear();
     const flicker = 0.88 + Math.sin(timeSec * 7.5) * 0.07 + Math.sin(timeSec * 15.3) * 0.05;
     for (const sp of this.spawnedProps) {
+      if (sp.removed) continue;
+
+      if (sp.shakeTimer > 0) {
+        sp.shakeTimer = Math.max(0, sp.shakeTimer - dt);
+        const amp = (sp.shakeTimer / 0.24) * 3.2;
+        sp.sprite.x = sp.baseX + Math.round(Math.sin(sp.shakeTimer * 68) * amp);
+      } else if (sp.sprite.x !== sp.baseX) {
+        sp.sprite.x = sp.baseX;
+      }
+
+      // Diegetic 2-stage pixel-art chop wedge & bark cracks carved directly onto the exact PNG trunk!
+      if (sp.maxHp > 0 && sp.hp > 0 && sp.hp < sp.maxHp) {
+        const hitsTaken = sp.maxHp - sp.hp;
+        const stage = sp.maxHp <= 2 ? 2 : hitsTaken >= 2 ? 2 : 1;
+        const isStump = sp.def.kind === 'treeStump';
+        const shakeDx = sp.sprite.x - sp.baseX;
+        const cx = Math.round(sp.colX + shakeDx);
+        const cy = Math.round(sp.colY - (isStump ? 8 : 10));
+
+        if (isStump) {
+          // Crisp splitting crack across the cut rings of the stump
+          this.damageBarLayer.rect(cx - 5, cy - 1, 4, 1).fill({ color: PALETTE.ink });
+          this.damageBarLayer.rect(cx - 1, cy, 4, 1).fill({ color: PALETTE.ink });
+          this.damageBarLayer.rect(cx + 2, cy + 1, 4, 1).fill({ color: PALETTE.ink });
+          this.damageBarLayer.rect(cx - 4, cy, 3, 1).fill({ color: PALETTE.dirtLight });
+          this.damageBarLayer.rect(cx, cy + 1, 3, 1).fill({ color: PALETTE.dirtLight });
+        } else {
+          // Stage 1: Fresh diagonal axe bite on left side of trunk with exposed pale heartwood
+          this.damageBarLayer.rect(cx - 6, cy - 1, 5, 3).fill({ color: PALETTE.ink });
+          this.damageBarLayer.rect(cx - 5, cy, 4, 1).fill({ color: PALETTE.dirtLight });
+          this.damageBarLayer.rect(cx - 1, cy - 2, 2, 1).fill({ color: PALETTE.ink });
+          this.damageBarLayer.rect(cx, cy + 2, 2, 1).fill({ color: PALETTE.ink });
+
+          // Stage 2: Deep wedge cleft cutting across trunk + jagged vertical bark cracks (ready to fall!)
+          if (stage >= 2) {
+            this.damageBarLayer.rect(cx - 6, cy - 1, 10, 3).fill({ color: PALETTE.ink });
+            this.damageBarLayer.rect(cx - 5, cy, 7, 2).fill({ color: PALETTE.dirtLight });
+            this.damageBarLayer.rect(cx - 4, cy, 4, 1).fill({ color: PALETTE.ivory });
+            this.damageBarLayer.rect(cx + 3, cy - 3, 1, 2).fill({ color: PALETTE.ink });
+            this.damageBarLayer.rect(cx + 4, cy - 5, 1, 2).fill({ color: PALETTE.ink });
+            this.damageBarLayer.rect(cx - 1, cy + 2, 2, 3).fill({ color: PALETTE.ink });
+            this.damageBarLayer.rect(cx + 2, cy + 2, 1, 3).fill({ color: PALETTE.ink });
+          }
+        }
+      }
+
       if (!sp.glowSprite) continue;
       if (sp.def.kind === 'campfire') {
-        // Campfire flickers subtly even in daylight and glows vividly at dusk & night!
         sp.glowSprite.alpha = Math.min(1, (0.28 + emissiveStrength * 0.72) * flicker);
       } else {
         sp.glowSprite.alpha = emissiveStrength * flicker * 0.85;
@@ -512,5 +831,33 @@ export class WorldMap {
     for (const pool of this.groundGlows) {
       pool.alpha = emissiveStrength * flicker * 0.92;
     }
+
+    // Optional F3 Debug Hitbox Overlay (exact visual audit of trunks, props, pond & player feet)
+    this.debugHitboxLayer.clear();
+    if (this.showDebugHitboxes) {
+      const pondPos = tileToScreen(this.pondTile.tx, this.pondTile.ty, 0);
+      this.debugHitboxLayer
+        .ellipse(pondPos.x, pondPos.y - 2, 98, 43)
+        .stroke({ color: 0x52c8e8, width: 1, alpha: 0.9 });
+
+      for (const sp of this.spawnedProps) {
+        if (sp.removed || sp.colRx <= 0) continue;
+        this.debugHitboxLayer
+          .ellipse(sp.colX, sp.colY, sp.colRx, sp.colRy)
+          .stroke({ color: 0xeab444, width: 1, alpha: 0.9 });
+      }
+      for (const d of this.doorways) {
+        this.debugHitboxLayer
+          .ellipse(d.doorWorldX, d.doorWorldY, d.triggerRadiusPx, d.triggerRadiusPx / 1.6)
+          .stroke({ color: 0xff7733, width: 1, alpha: 0.95 });
+      }
+    }
+  }
+
+  drawPlayerDebugHitbox(playerScreenX: number, playerScreenY: number): void {
+    if (!this.showDebugHitboxes) return;
+    this.debugHitboxLayer
+      .ellipse(playerScreenX, playerScreenY, this.playerCollider.rx, this.playerCollider.ry)
+      .stroke({ color: 0x62f28a, width: 1, alpha: 1 });
   }
 }

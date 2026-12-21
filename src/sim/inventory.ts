@@ -1,0 +1,195 @@
+import { getItemDef, type ItemDef, type ItemId } from './items';
+
+/**
+ * Pure TypeScript Player Inventory & Minecraft-Style Quickbar (`src/sim/`).
+ * - Slots `0..8`: Always-visible Quickbar (Hotbar)
+ * - Slots `9..44`: Expandable Backpack (4 rows x 9 cols; starts with 2 rows unlocked,
+ *   remaining rows unlockable later via backpack upgrades!)
+ */
+
+export const QUICKBAR_SIZE = 9;
+export const BACKPACK_COLS = 9;
+export const MAX_BACKPACK_ROWS = 4;
+export const INITIAL_BACKPACK_ROWS = 2;
+export const TOTAL_SLOTS = QUICKBAR_SIZE + BACKPACK_COLS * MAX_BACKPACK_ROWS; // 45
+
+export interface ItemStack {
+  itemId: ItemId;
+  count: number;
+}
+
+export type InventoryListener = () => void;
+
+export class PlayerInventory {
+  readonly slots: Array<ItemStack | null> = new Array(TOTAL_SLOTS).fill(null);
+  selectedQuickbarIndex = 0;
+  unlockedBackpackRows = INITIAL_BACKPACK_ROWS;
+
+  private readonly listeners = new Set<InventoryListener>();
+
+  constructor() {
+    // Starter loadout: Woodsman's Axe (slot 1) & Frontier Short Sword (slot 2)
+    this.slots[0] = { itemId: 'hand_axe', count: 1 };
+    this.slots[1] = { itemId: 'rustic_sword', count: 1 };
+    this.slots[2] = { itemId: 'wild_berries', count: 4 };
+  }
+
+  get unlockedSlotCount(): number {
+    return QUICKBAR_SIZE + this.unlockedBackpackRows * BACKPACK_COLS;
+  }
+
+  isSlotUnlocked(index: number): boolean {
+    return index >= 0 && index < this.unlockedSlotCount;
+  }
+
+  subscribe(listener: InventoryListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private emit(): void {
+    for (const l of this.listeners) l();
+  }
+
+  selectQuickbar(index: number): void {
+    const clamped = ((index % QUICKBAR_SIZE) + QUICKBAR_SIZE) % QUICKBAR_SIZE;
+    if (clamped === this.selectedQuickbarIndex) return;
+    this.selectedQuickbarIndex = clamped;
+    this.emit();
+  }
+
+  cycleQuickbar(delta: number): void {
+    this.selectQuickbar(this.selectedQuickbarIndex + delta);
+  }
+
+  getSelectedEntry(): { stack: ItemStack; def: ItemDef } | null {
+    const stack = this.slots[this.selectedQuickbarIndex];
+    if (!stack) return null;
+    return { stack, def: getItemDef(stack.itemId) };
+  }
+
+  hasSelectedTool(toolKind: 'axe' | 'pickaxe' | 'sword'): boolean {
+    const sel = this.getSelectedEntry();
+    return sel?.def.toolKind === toolKind;
+  }
+
+  /**
+   * Adds `count` of `itemId` across unlocked slots (merging existing partial stacks first,
+   * then filling open quickbar slots, then open backpack slots). Returns leftover uncollected count.
+   */
+  addItem(itemId: ItemId, count: number): number {
+    if (count <= 0) return 0;
+    const def = getItemDef(itemId);
+    let remaining = count;
+    const limit = this.unlockedSlotCount;
+
+    // 1. Merge into existing matching stacks
+    if (def.maxStack > 1) {
+      for (let i = 0; i < limit && remaining > 0; i++) {
+        const s = this.slots[i];
+        if (s && s.itemId === itemId && s.count < def.maxStack) {
+          const add = Math.min(remaining, def.maxStack - s.count);
+          s.count += add;
+          remaining -= add;
+        }
+      }
+    }
+
+    // 2. Fill empty unlocked slots (quickbar first, then backpack)
+    for (let i = 0; i < limit && remaining > 0; i++) {
+      if (this.slots[i] === null) {
+        const add = Math.min(remaining, def.maxStack);
+        this.slots[i] = { itemId, count: add };
+        remaining -= add;
+      }
+    }
+
+    if (remaining !== count) {
+      this.emit();
+    }
+    return remaining;
+  }
+
+  /** Swaps or merges two unlocked inventory slots cleanly */
+  swapOrMergeSlots(fromIdx: number, toIdx: number): void {
+    if (fromIdx === toIdx) return;
+    if (!this.isSlotUnlocked(fromIdx) || !this.isSlotUnlocked(toIdx)) return;
+
+    const from = this.slots[fromIdx];
+    const to = this.slots[toIdx];
+    if (!from && !to) return;
+
+    if (from && to && from.itemId === to.itemId) {
+      const max = getItemDef(from.itemId).maxStack;
+      if (to.count < max) {
+        const move = Math.min(from.count, max - to.count);
+        to.count += move;
+        from.count -= move;
+        if (from.count <= 0) this.slots[fromIdx] = null;
+        this.emit();
+        return;
+      }
+    }
+
+    this.slots[fromIdx] = to;
+    this.slots[toIdx] = from;
+    this.emit();
+  }
+
+  /** Shift-click transfer between Quickbar (0..8) and unlocked Backpack (9..unlockedSlotCount-1) */
+  quickTransfer(slotIdx: number): void {
+    if (!this.isSlotUnlocked(slotIdx)) return;
+    const src = this.slots[slotIdx];
+    if (!src) return;
+
+    const fromQuickbar = slotIdx < QUICKBAR_SIZE;
+    const targetStart = fromQuickbar ? QUICKBAR_SIZE : 0;
+    const targetEnd = fromQuickbar ? this.unlockedSlotCount : QUICKBAR_SIZE;
+    const def = getItemDef(src.itemId);
+
+    // 1. Merge into matching target stacks
+    if (def.maxStack > 1) {
+      for (let i = targetStart; i < targetEnd && src.count > 0; i++) {
+        const dst = this.slots[i];
+        if (dst && dst.itemId === src.itemId && dst.count < def.maxStack) {
+          const move = Math.min(src.count, def.maxStack - dst.count);
+          dst.count += move;
+          src.count -= move;
+        }
+      }
+    }
+
+    // 2. Move into first empty target slot
+    if (src.count > 0) {
+      for (let i = targetStart; i < targetEnd; i++) {
+        if (this.slots[i] === null) {
+          this.slots[i] = { itemId: src.itemId, count: src.count };
+          src.count = 0;
+          break;
+        }
+      }
+    }
+
+    if (src.count <= 0) {
+      this.slots[slotIdx] = null;
+    }
+    this.emit();
+  }
+
+  /** Unlocks the next backpack row (9 extra slots) when the player upgrades their pack */
+  upgradeBackpackRow(): boolean {
+    if (this.unlockedBackpackRows >= MAX_BACKPACK_ROWS) return false;
+    this.unlockedBackpackRows++;
+    this.emit();
+    return true;
+  }
+
+  getTotalCount(itemId: ItemId): number {
+    let total = 0;
+    for (let i = 0; i < this.unlockedSlotCount; i++) {
+      const s = this.slots[i];
+      if (s && s.itemId === itemId) total += s.count;
+    }
+    return total;
+  }
+}

@@ -27,11 +27,19 @@ export const SPRITE_PATHS = {
   // Playable Hero Turnarounds (Palette-Locked)
   heroSE: '/assets/sprites/hero_se.png',
   heroNE: '/assets/sprites/hero_ne.png',
+  // 1x Palette-Locked Collectible World Pickups
+  pickupWood: '/assets/sprites/pickup_wood.png',
+  pickupSapling: '/assets/sprites/pickup_sapling.png',
+  pickupStone: '/assets/sprites/pickup_stone.png',
+  pickupBerries: '/assets/sprites/pickup_berries.png',
+  pickupMushroom: '/assets/sprites/pickup_mushroom.png',
   // Seamless Palette-Locked Forest Ground Swatches
   forestGrass: '/assets/terrain/forest_grass.png',
   forestMoss: '/assets/terrain/forest_moss.png',
   forestDirt: '/assets/terrain/forest_dirt.png',
   forestStones: '/assets/terrain/forest_stones.png',
+  // Palette-Locked Building Interiors (Separate Interior Scene Transitions)
+  tentInterior: '/assets/interiors/tent_interior.png',
 } as const;
 
 export type SpriteKey = keyof typeof SPRITE_PATHS;

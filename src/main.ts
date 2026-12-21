@@ -4,10 +4,14 @@ import { loadAllSpriteImages } from './art/spriteLoader';
 import { PixelCamera, type ZoomTier } from './engine/camera';
 import { InputManager } from './engine/input';
 import type { Season } from './engine/palette';
+import { PlayerInventory, QUICKBAR_SIZE } from './sim/inventory';
 import { PrototypeHud } from './ui/hud';
+import { InventoryUi } from './ui/inventoryUi';
 import { EnvironmentSystem, type TimePreset, type WeatherKind } from './world/environment';
+import { InteriorScene, TENT_INTERIOR_DEF } from './world/interiorScene';
+import { PickupSystem } from './world/pickups';
 import { Player } from './world/player';
-import { WorldMap } from './world/worldMap';
+import { WorldMap, type BuildingDoorway } from './world/worldMap';
 
 async function bootstrap(): Promise<void> {
   // Art Bible v1.0: enforce nearest-neighbor scaling on EVERY texture (zero mixels!)
@@ -55,16 +59,40 @@ async function bootstrap(): Promise<void> {
 
   let currentSeason: Season = 'summer'; // Core Clear-Sky Highland 40 anchor!
   const world = new WorldMap(atlas, currentSeason);
+  const tentInterior = new InteriorScene(atlas, TENT_INTERIOR_DEF);
   const player = new Player(atlas);
+  const inventory = new PlayerInventory();
+  const pickups = new PickupSystem(atlas);
+
+  // Separate scene roots inside worldContainer so Overworld <-> Interior swaps cleanly!
+  const overworldRoot = new Container();
+  overworldRoot.addChild(world.groundLayer);
+  overworldRoot.addChild(world.decalLayer);
+  overworldRoot.addChild(pickups.layer);
+  overworldRoot.addChild(world.objectLayer);
+  overworldRoot.addChild(player.vfxLayer);
+  overworldRoot.addChild(worldEffectsLayer);
+
+  const interiorRoot = new Container();
+  interiorRoot.visible = false;
+  interiorRoot.addChild(tentInterior.root);
 
   world.objectLayer.addChild(player.sprite);
 
-  worldContainer.addChild(world.groundLayer);
-  worldContainer.addChild(world.decalLayer);
-  worldContainer.addChild(world.objectLayer);
-  worldContainer.addChild(player.vfxLayer);
-  worldContainer.addChild(worldEffectsLayer);
+  worldContainer.addChild(overworldRoot);
+  worldContainer.addChild(interiorRoot);
   worldGlowContainer.addChild(world.glowLayer);
+  tentInterior.glowLayer.visible = false;
+  worldGlowContainer.addChild(tentInterior.glowLayer);
+
+  // Smooth dark-ink curtain for RPG exterior <-> interior scene transitions
+  const fadeCurtain = document.createElement('div');
+  fadeCurtain.className = 'scene-fade-curtain';
+  document.body.appendChild(fadeCurtain);
+
+  let activeScene: 'overworld' | 'interior' = 'overworld';
+  let activeDoorway: BuildingDoorway | null = null;
+  let isTransitioning = false;
 
   app.stage.addChild(worldContainer);
   app.stage.addChild(lightingLayer);
@@ -85,16 +113,6 @@ async function bootstrap(): Promise<void> {
   camera.setWorldBounds(world.cameraBounds);
   const input = new InputManager(app.canvas);
   const env = new EnvironmentSystem(lightingLayer, weatherLayer, worldEffectsLayer);
-
-  // Wire combat, tool swing, and dodge dash actions!
-  input.onAction('attack', () => player.triggerAction('attack', input));
-  input.onAction('tool', () => player.triggerAction('tool', input));
-  input.onAction('dodge', () => player.triggerAction('dodge', input));
-
-  // Snap camera immediately onto player on first frame
-  const startPos = player.screenPos;
-  camera.follow(startPos.x, startPos.y - 10, 1, true);
-
   const setZoom = (tier: ZoomTier) => {
     camera.applyTier(tier);
     hud?.setActiveZoom(tier, camera.viewportWidth, camera.viewportHeight);
@@ -103,10 +121,11 @@ async function bootstrap(): Promise<void> {
   const setSeason = (season: Season) => {
     currentSeason = season;
     world.rebuildTextures(season);
-    camera.setWorldBounds(world.cameraBounds);
-    // Keep player inside objectLayer after rebuild
-    if (!world.objectLayer.children.includes(player.sprite)) {
-      world.objectLayer.addChild(player.sprite);
+    if (activeScene === 'overworld') {
+      camera.setWorldBounds(world.cameraBounds);
+      if (!world.objectLayer.children.includes(player.sprite)) {
+        world.objectLayer.addChild(player.sprite);
+      }
     }
     hud?.setActiveSeason(season);
     if (season === 'winter' && env.weather === 'rain') {
@@ -125,6 +144,7 @@ async function bootstrap(): Promise<void> {
     hud?.setActiveWeather(weather);
   };
 
+  // Mount PrototypeHud BEFORE InventoryUi so hudEl.innerHTML='' never clears the Quickbar/Backpack!
   hud = new PrototypeHud(hudEl, {
     onSeasonChange: setSeason,
     onTimePreset: setTimePreset,
@@ -142,10 +162,177 @@ async function bootstrap(): Promise<void> {
   hud.setActiveWeather('clear');
   hud.setActiveZoom('closeup', camera.viewportWidth, camera.viewportHeight);
 
-  // Keyboard shortcuts for integer zoom tiers
-  input.onPress('Digit1', () => setZoom('closeup'));
-  input.onPress('Digit2', () => setZoom('standard'));
-  input.onPress('Digit3', () => setZoom('overview'));
+  const inventoryUi = new InventoryUi(hudEl, inventory, (open) => {
+    input.uiBlocking = open;
+  });
+
+  const runSceneFade = (onSwap: () => void) => {
+    if (isTransitioning) return;
+    isTransitioning = true;
+    input.uiBlocking = true;
+    fadeCurtain.classList.add('active');
+    window.setTimeout(() => {
+      onSwap();
+      fadeCurtain.classList.remove('active');
+      window.setTimeout(() => {
+        isTransitioning = false;
+        input.uiBlocking = inventoryUi.isOpen;
+      }, 200);
+    }, 200);
+  };
+
+  const enterBuilding = (doorway: BuildingDoorway) => {
+    runSceneFade(() => {
+      activeScene = 'interior';
+      activeDoorway = doorway;
+
+      overworldRoot.visible = false;
+      world.glowLayer.visible = false;
+      interiorRoot.visible = true;
+      tentInterior.glowLayer.visible = true;
+      weatherLayer.visible = false; // Sheltered & dry inside!
+
+      app.renderer.background.color = 0x16181d;
+      tentInterior.objectLayer.addChild(player.sprite);
+      player.teleportTo(tentInterior.def.spawnTx, tentInterior.def.spawnTy, tentInterior.def.spawnFacing);
+
+      camera.setWorldBounds(tentInterior.cameraBounds);
+      const pPos = player.screenPos;
+      camera.follow(pPos.x, pPos.y - 10, 1, true);
+      hud?.setLocation(tentInterior.def.name);
+      inventoryUi.setInteractPrompt(null);
+    });
+  };
+
+  const exitBuilding = () => {
+    if (!activeDoorway) return;
+    const door = activeDoorway;
+    runSceneFade(() => {
+      activeScene = 'overworld';
+      activeDoorway = null;
+
+      interiorRoot.visible = false;
+      tentInterior.glowLayer.visible = false;
+      overworldRoot.visible = true;
+      world.glowLayer.visible = true;
+      weatherLayer.visible = true;
+
+      app.renderer.background.color = 0x1e322c;
+      world.objectLayer.addChild(player.sprite);
+      player.teleportTo(door.returnTx, door.returnTy, door.returnFacing);
+
+      camera.setWorldBounds(world.cameraBounds);
+      const pPos = player.screenPos;
+      camera.follow(pPos.x, pPos.y - 10, 1, true);
+      hud?.setLocation('Forest Camp');
+      inventoryUi.setInteractPrompt(null);
+    });
+  };
+
+  const handleContextInteract = () => {
+    if (isTransitioning) return;
+    if (activeScene === 'overworld') {
+      const door = world.findNearbyDoorway(player.tx, player.ty);
+      if (door) {
+        enterBuilding(door);
+      }
+      return;
+    }
+    const nearby = tentInterior.findNearbyInteractable(player.tx, player.ty);
+    if (!nearby) return;
+    if (nearby.action === 'exit') {
+      exitBuilding();
+    } else if (nearby.action === 'open_pack') {
+      inventoryUi.setOpen(true);
+    } else if (nearby.action === 'inspect_bed') {
+      inventoryUi.showToast('Your warm wool sleeping bag — ready whenever you need a breather.');
+    }
+  };
+
+  // Wire active Quickbar tool/weapon usage + Axe-gated tree chopping!
+  player.onToolImpact = () => {
+    if (activeScene !== 'overworld') return;
+    const sel = inventory.getSelectedEntry();
+    if (sel?.def.toolKind !== 'axe') return;
+    const tree = world.findChoppableInFront(player.tx, player.ty, player.facing);
+    if (!tree) return;
+    const res = world.chopTarget(tree, sel.def.chopPower ?? 1);
+    player.spawnChopBurst(res.hitWorldX, res.hitWorldY, res.felled);
+    if (res.felled) {
+      for (const drop of res.drops) {
+        pickups.spawnDrop(drop.itemId, drop.count, res.dropTx, res.dropTy);
+      }
+      if (!res.wasStump) {
+        inventoryUi.showToast('Tree felled! Collect the Timber Logs & Sapling.');
+      } else {
+        inventoryUi.showToast('Stump cleared! (+1 Timber Log)');
+      }
+    }
+  };
+
+  input.onAction('interact', () => {
+    handleContextInteract();
+  });
+
+  input.onAction('use', () => {
+    if (activeScene !== 'overworld') return;
+    const sel = inventory.getSelectedEntry();
+    if (sel?.def.toolKind === 'axe') {
+      player.triggerAction('tool', input);
+      return;
+    }
+    if (sel?.def.toolKind === 'sword') {
+      const nearbyTree = world.findChoppableInFront(player.tx, player.ty, player.facing);
+      if (nearbyTree) {
+        inventoryUi.showToast("Equip Woodsman's Axe (Key 1) to chop trees!");
+      }
+      player.triggerAction('attack', input);
+      return;
+    }
+    // No action bound to this item (or empty slot): never trigger a fallback tool/axe swing!
+    const nearbyTree = world.findChoppableInFront(player.tx, player.ty, player.facing);
+    if (nearbyTree) {
+      inventoryUi.showToast("Requires Woodsman's Axe (Key 1) to chop trees!");
+    }
+  });
+  input.onAction('dodge', () => {
+    if (activeScene === 'overworld') player.triggerAction('dodge', input);
+  });
+
+  // Minecraft-style Quickbar selection (Keys 1-9 & Scroll Wheel) + Pack toggle (I / Tab / B / Esc)
+  for (let i = 0; i < QUICKBAR_SIZE; i++) {
+    input.onPress(`Digit${i + 1}`, () => {
+      if (!inventoryUi.isOpen) inventory.selectQuickbar(i);
+    });
+  }
+  input.onScroll((dir) => inventory.cycleQuickbar(dir));
+  input.onPress('KeyI', () => inventoryUi.toggle());
+  input.onPress('KeyB', () => inventoryUi.toggle());
+  input.onPress('Tab', () => inventoryUi.toggle());
+  input.onPress('Escape', () => {
+    if (inventoryUi.isOpen) inventoryUi.setOpen(false);
+  });
+  input.onPress('F3', () => {
+    const next = !world.showDebugHitboxes;
+    world.showDebugHitboxes = next;
+    tentInterior.showDebugHitboxes = next;
+    inventoryUi.showToast(next ? 'Hitbox Debug Overlay: ON (F3)' : 'Hitbox Debug Overlay: OFF');
+  });
+
+  // Snap camera immediately onto player on first frame
+  const startPos = player.screenPos;
+  camera.follow(startPos.x, startPos.y - 10, 1, true);
+
+  // Zoom cycle shortcuts (- / =) so keys 1–9 stay dedicated to the Minecraft-style Quickbar
+  const zoomOrder: ZoomTier[] = ['closeup', 'standard', 'overview'];
+  input.onPress('Minus', () => {
+    const idx = zoomOrder.indexOf(camera.tier);
+    setZoom(zoomOrder[Math.min(zoomOrder.length - 1, idx + 1)]);
+  });
+  input.onPress('Equal', () => {
+    const idx = zoomOrder.indexOf(camera.tier);
+    setZoom(zoomOrder[Math.max(0, idx - 1)]);
+  });
 
   let elapsedSec = 0;
 
@@ -153,12 +340,13 @@ async function bootstrap(): Promise<void> {
     const dt = Math.min(0.05, ticker.deltaMS / 1000);
     elapsedSec += dt;
 
-    player.update(dt, input, world);
+    const activeWorld = activeScene === 'overworld' ? world : tentInterior;
+    player.update(dt, input, activeWorld);
+    inventoryUi.update(dt);
 
     const pPos = player.screenPos;
     camera.follow(pPos.x, pPos.y - 10, dt);
 
-    world.updateOcclusion(pPos.x, pPos.y, player.sprite.zIndex, dt);
     env.update(
       dt,
       camera.viewportWidth,
@@ -168,7 +356,22 @@ async function bootstrap(): Promise<void> {
       world.campfireWorldPos.x,
       world.campfireWorldPos.y,
     );
-    world.update(dt, env.emissiveStrength, elapsedSec);
+
+    if (activeScene === 'overworld') {
+      pickups.update(dt, player.tx, player.ty, inventory, (label) => inventoryUi.showToast(label));
+      world.updateOcclusion(pPos.x, pPos.y, player.sprite.zIndex, dt);
+      world.update(dt, env.emissiveStrength, elapsedSec);
+      world.drawPlayerDebugHitbox(pPos.x, pPos.y);
+
+      const nearDoor = !isTransitioning && !inventoryUi.isOpen ? world.findNearbyDoorway(player.tx, player.ty) : null;
+      inventoryUi.setInteractPrompt(nearDoor ? nearDoor.label : null, nearDoor ? () => enterBuilding(nearDoor) : undefined);
+    } else {
+      tentInterior.update(env.emissiveStrength, elapsedSec, pPos.x, pPos.y);
+
+      // Explicit Interact (E) required to exit as well as enter (no accidental walk-out!)
+      const nearProp = !isTransitioning && !inventoryUi.isOpen ? tentInterior.findNearbyInteractable(player.tx, player.ty) : null;
+      inventoryUi.setInteractPrompt(nearProp ? nearProp.label : null, nearProp ? handleContextInteract : undefined);
+    }
 
     hud?.updateStatus(
       env.getFormattedTime(),

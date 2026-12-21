@@ -20,6 +20,9 @@ export class PrototypeHud {
   private readonly subtitleEl: HTMLElement;
   private readonly clockEl: HTMLElement;
   private readonly posEl: HTMLElement;
+  private locationLabel = 'Forest Camp';
+  private lastW = 480;
+  private lastH = 270;
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
@@ -133,11 +136,11 @@ export class PrototypeHud {
     controlsPanel.className = 'pixel-panel controls-card';
     controlsPanel.innerHTML = `
       <span><span class="keycap">WASD</span> Move</span>
-      <span><span class="keycap">Shift</span> Run</span>
-      <span><span class="keycap">Space</span>/<span class="keycap">LMB</span> Slash</span>
-      <span><span class="keycap">E</span> Tool</span>
-      <span><span class="keycap">Q</span>/<span class="keycap">RMB</span> Dodge</span>
-      <span><span class="keycap">1-3</span> Zoom</span>
+      <span><span class="keycap">LMB</span>/<span class="keycap">Space</span> Use Tool</span>
+      <span><span class="keycap">E</span> Interact</span>
+      <span><span class="keycap">1-9</span> Quickbar</span>
+      <span><span class="keycap">I</span>/<span class="keycap">Tab</span> Pack</span>
+      <span><span class="keycap">Q</span> Dodge</span>
     `;
 
     const statusPanel = document.createElement('div');
@@ -168,13 +171,18 @@ export class PrototypeHud {
     }
   }
 
+  setLocation(name: string): void {
+    this.locationLabel = name;
+    this.subtitleEl.textContent = `${this.locationLabel} · ${this.lastW}×${this.lastH} · 48×24 Iso`;
+  }
+
   setActiveZoom(tier: ZoomTier, viewW?: number, viewH?: number): void {
     for (const [k, btn] of this.zoomButtons) {
       btn.classList.toggle('active', k === tier);
     }
-    const w = viewW ?? (tier === 'closeup' ? 480 : tier === 'standard' ? 640 : 960);
-    const h = viewH ?? (tier === 'closeup' ? 270 : tier === 'standard' ? 360 : 540);
-    this.subtitleEl.textContent = `Forest Camp · ${w}×${h} · 48×24 Iso`;
+    this.lastW = viewW ?? (tier === 'closeup' ? 480 : tier === 'standard' ? 640 : 960);
+    this.lastH = viewH ?? (tier === 'closeup' ? 270 : tier === 'standard' ? 360 : 540);
+    this.subtitleEl.textContent = `${this.locationLabel} · ${this.lastW}×${this.lastH} · 48×24 Iso`;
   }
 
   updateStatus(

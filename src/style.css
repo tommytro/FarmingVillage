@@ -208,3 +208,307 @@ body {
 .status-readout strong {
   color: var(--amber);
 }
+
+/* Minecraft-Style Highland Quickbar (Anchored Bottom-Center) */
+.quickbar-dock {
+  position: fixed;
+  left: 50%;
+  bottom: 52px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;
+  z-index: 20;
+}
+
+.hud-toast {
+  background: rgba(30, 32, 36, 0.94);
+  border: 2px solid var(--ink);
+  box-shadow: inset 0 0 0 1px var(--amber-deep), 0 3px 0 rgba(0, 0, 0, 0.5);
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--amber);
+  transition: opacity 0.25s ease;
+  white-space: nowrap;
+}
+
+.quickbar-item-name {
+  background: rgba(30, 32, 36, 0.84);
+  border: 1px solid var(--slate-mid);
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ivory);
+  letter-spacing: 0.03em;
+}
+
+.quickbar-panel {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px;
+}
+
+.inv-slot {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  appearance: none;
+  cursor: pointer;
+  background: rgba(44, 48, 54, 0.92);
+  border: 2px solid var(--ink);
+  box-shadow:
+    inset 0 2px 0 rgba(20, 22, 26, 0.65),
+    inset 0 -1px 0 rgba(236, 234, 216, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.08s ease;
+}
+
+.inv-slot:hover:not(.locked) {
+  background: rgba(66, 72, 80, 0.96);
+}
+
+.inv-slot.selected {
+  background: rgba(92, 60, 50, 0.92);
+  border-color: var(--amber);
+  box-shadow:
+    inset 0 0 0 2px var(--amber-deep),
+    0 0 0 2px var(--ink),
+    0 0 10px rgba(234, 180, 68, 0.35);
+}
+
+.inv-slot.active-qb {
+  box-shadow: inset 0 0 0 1px var(--amber-deep);
+}
+
+.inv-slot.grabbed {
+  background: rgba(70, 120, 168, 0.55);
+  border-color: var(--ivory);
+  box-shadow: inset 0 0 0 2px var(--cobalt);
+}
+
+.inv-slot.locked {
+  cursor: not-allowed;
+  background: rgba(24, 26, 30, 0.82);
+  border-color: #26292e;
+  opacity: 0.68;
+}
+
+.slot-icon {
+  width: 48px;
+  height: 48px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  pointer-events: none;
+  display: none;
+}
+
+.slot-key {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  color: rgba(207, 203, 182, 0.72);
+  pointer-events: none;
+}
+
+.inv-slot.selected .slot-key {
+  color: var(--amber);
+}
+
+.slot-count {
+  position: absolute;
+  right: 4px;
+  bottom: 2px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ivory);
+  text-shadow: 1px 1px 0 var(--ink), -1px 0 0 var(--ink), 0 -1px 0 var(--ink);
+  pointer-events: none;
+}
+
+.slot-lock {
+  display: none;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--slate-light);
+  border: 1px solid var(--slate-mid);
+  padding: 1px 3px;
+}
+
+.inv-slot.locked .slot-lock {
+  display: inline-block;
+}
+
+.inv-bag-btn {
+  margin-left: 4px;
+  background: var(--timber);
+  border-color: var(--ink);
+  box-shadow: inset 0 1px 0 rgba(245, 242, 224, 0.25);
+}
+
+.inv-bag-btn:hover {
+  background: var(--timber-lit) !important;
+}
+
+.bag-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ivory);
+  letter-spacing: 0.06em;
+}
+
+/* Expandable Backpack Inventory Modal */
+.inv-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(16, 20, 24, 0.62);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  z-index: 40;
+}
+
+.inv-modal-backdrop.hidden {
+  display: none;
+}
+
+.inv-modal-card {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 530px;
+  background: rgba(30, 32, 36, 0.97);
+}
+
+.inv-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 2px solid var(--slate-mid);
+  padding-bottom: 8px;
+}
+
+.inv-modal-title {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ivory);
+}
+
+.inv-capacity-badge {
+  font-size: 11px;
+  color: var(--amber);
+  margin-top: 2px;
+}
+
+.inv-section-label {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--parchment-dim);
+}
+
+.inv-grid {
+  display: grid;
+  grid-template-columns: repeat(9, 52px);
+  gap: 4px;
+}
+
+.inv-tooltip {
+  min-height: 54px;
+  background: rgba(20, 22, 26, 0.9);
+  border: 2px solid var(--slate-mid);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.inv-tooltip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ivory);
+  font-size: 12px;
+}
+
+.inv-cat-tag {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--amber);
+  border: 1px solid var(--amber-deep);
+  padding: 1px 5px;
+}
+
+.inv-tooltip-stats {
+  font-size: 11px;
+  color: var(--grass);
+  font-weight: 700;
+}
+
+.inv-tooltip-desc {
+  font-size: 11px;
+  color: var(--parchment-dim);
+}
+
+.inv-tooltip-muted {
+  font-size: 11px;
+  color: var(--slate-light);
+}
+
+/* Interactive Building Doorway / Interior Prop Prompt */
+.interact-prompt {
+  pointer-events: auto;
+  appearance: none;
+  cursor: pointer;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: rgba(30, 32, 36, 0.94);
+  border: 2px solid var(--amber);
+  box-shadow:
+    inset 0 0 0 1px var(--amber-deep),
+    0 3px 0 rgba(0, 0, 0, 0.55);
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ivory);
+  letter-spacing: 0.03em;
+}
+
+.interact-prompt:hover {
+  background: var(--timber);
+}
+
+.interact-prompt.hidden {
+  display: none;
+}
+
+/* Crisp Scene Transition Curtain (Exterior <-> Building Interior) */
+.scene-fade-curtain {
+  position: fixed;
+  inset: 0;
+  background: #16181d;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease-in-out;
+  z-index: 60;
+}
+
+.scene-fade-curtain.active {
+  opacity: 1;
+}

@@ -1,0 +1,350 @@
+import {
+  BACKPACK_COLS,
+  MAX_BACKPACK_ROWS,
+  QUICKBAR_SIZE,
+  type PlayerInventory,
+} from '../sim/inventory';
+import { getItemDef, type ItemDef } from '../sim/items';
+
+/**
+ * Charming Highland Pixel-Art Quickbar (Minecraft-style bottom hotbar) + Expandable Backpack Modal.
+ * Supports:
+ * - Keys 1–9, Scroll Wheel, or Click to select Quickbar slots
+ * - Keys I / Tab / B or Bag button to toggle the Backpack Inventory
+ * - Click-to-pick-up & swap/stack between Quickbar & Backpack, plus Shift+Click quick-transfer
+ * - Locked upgradeable Backpack rows visibly previewing future pack expansion
+ */
+export class InventoryUi {
+  isOpen = false;
+
+  private readonly inventory: PlayerInventory;
+  private readonly onToggleCallback: (open: boolean) => void;
+
+  private readonly quickbarDock: HTMLElement;
+  private readonly activeLabelEl: HTMLElement;
+  private readonly toastEl: HTMLElement;
+  private readonly interactPromptEl: HTMLButtonElement;
+  private readonly quickbarSlotEls: HTMLButtonElement[] = [];
+  private onInteractPromptClick?: () => void;
+
+  private readonly modalBackdrop: HTMLElement;
+  private readonly capacityBadgeEl: HTMLElement;
+  private readonly modalSlotEls: HTMLButtonElement[] = [];
+  private readonly tooltipEl: HTMLElement;
+
+  private grabbedSlotIdx: number | null = null;
+  private toastTimer = 0;
+
+  constructor(root: HTMLElement, inventory: PlayerInventory, onToggle: (open: boolean) => void) {
+    this.inventory = inventory;
+    this.onToggleCallback = onToggle;
+
+    // 1. Bottom-center Minecraft-style Quickbar Dock
+    this.quickbarDock = document.createElement('div');
+    this.quickbarDock.className = 'quickbar-dock';
+
+    this.toastEl = document.createElement('div');
+    this.toastEl.className = 'hud-toast';
+    this.toastEl.style.opacity = '0';
+
+    this.interactPromptEl = document.createElement('button');
+    this.interactPromptEl.type = 'button';
+    this.interactPromptEl.className = 'interact-prompt hidden';
+    this.interactPromptEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.interactPromptEl.blur();
+      this.onInteractPromptClick?.();
+    });
+
+    this.activeLabelEl = document.createElement('div');
+    this.activeLabelEl.className = 'quickbar-item-name';
+
+    const barFrame = document.createElement('div');
+    barFrame.className = 'pixel-panel quickbar-panel';
+
+    for (let i = 0; i < QUICKBAR_SIZE; i++) {
+      const btn = this.createSlotElement(i, true);
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        btn.blur();
+        if (this.isOpen) {
+          this.handleModalSlotClick(i, e.shiftKey);
+        } else {
+          this.inventory.selectQuickbar(i);
+        }
+      });
+      this.quickbarSlotEls.push(btn);
+      barFrame.appendChild(btn);
+    }
+
+    // Bag toggle button right beside slot 9
+    const bagBtn = document.createElement('button');
+    bagBtn.type = 'button';
+    bagBtn.className = 'inv-slot inv-bag-btn';
+    bagBtn.title = 'Open Backpack (I / Tab)';
+    bagBtn.innerHTML = `<span class="bag-title">BAG</span><span class="slot-key">I</span>`;
+    bagBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      bagBtn.blur();
+      this.toggle();
+    });
+    barFrame.appendChild(bagBtn);
+
+    this.quickbarDock.append(this.toastEl, this.interactPromptEl, this.activeLabelEl, barFrame);
+    root.appendChild(this.quickbarDock);
+
+    // 2. Expandable Backpack Inventory Modal
+    this.modalBackdrop = document.createElement('div');
+    this.modalBackdrop.className = 'inv-modal-backdrop hidden';
+    this.modalBackdrop.addEventListener('click', (e) => {
+      if (e.target === this.modalBackdrop) this.setOpen(false);
+    });
+
+    const modalCard = document.createElement('div');
+    modalCard.className = 'pixel-panel inv-modal-card';
+
+    const header = document.createElement('div');
+    header.className = 'inv-modal-header';
+    const titleWrap = document.createElement('div');
+    titleWrap.innerHTML = `<div class="inv-modal-title">Adventurer's Pack</div>`;
+    this.capacityBadgeEl = document.createElement('div');
+    this.capacityBadgeEl.className = 'inv-capacity-badge';
+    titleWrap.appendChild(this.capacityBadgeEl);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'pixel-btn';
+    closeBtn.textContent = 'Close [Esc]';
+    closeBtn.addEventListener('click', () => this.setOpen(false));
+    header.append(titleWrap, closeBtn);
+
+    const packSectionLabel = document.createElement('div');
+    packSectionLabel.className = 'inv-section-label';
+    packSectionLabel.textContent = 'Backpack — Click to Move/Swap · Shift+Click to Quick-Transfer';
+
+    const packGrid = document.createElement('div');
+    packGrid.className = 'inv-grid';
+
+    const quickSectionLabel = document.createElement('div');
+    quickSectionLabel.className = 'inv-section-label';
+    quickSectionLabel.textContent = 'Quickbar (Keys 1–9)';
+
+    const quickGrid = document.createElement('div');
+    quickGrid.className = 'inv-grid inv-grid-quickbar';
+
+    // Allocate modal slot references indexed identically to PlayerInventory.slots (0..44)
+    this.modalSlotEls = new Array(QUICKBAR_SIZE + BACKPACK_COLS * MAX_BACKPACK_ROWS);
+
+    for (let i = QUICKBAR_SIZE; i < this.modalSlotEls.length; i++) {
+      const btn = this.createSlotElement(i, false);
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.handleModalSlotClick(i, e.shiftKey);
+      });
+      this.modalSlotEls[i] = btn;
+      packGrid.appendChild(btn);
+    }
+
+    for (let i = 0; i < QUICKBAR_SIZE; i++) {
+      const btn = this.createSlotElement(i, true);
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.handleModalSlotClick(i, e.shiftKey);
+      });
+      this.modalSlotEls[i] = btn;
+      quickGrid.appendChild(btn);
+    }
+
+    this.tooltipEl = document.createElement('div');
+    this.tooltipEl.className = 'inv-tooltip';
+    this.tooltipEl.innerHTML = `<span class="inv-tooltip-muted">Hover an item to inspect its details.</span>`;
+
+    modalCard.append(header, packSectionLabel, packGrid, quickSectionLabel, quickGrid, this.tooltipEl);
+    this.modalBackdrop.appendChild(modalCard);
+    root.appendChild(this.modalBackdrop);
+
+    this.inventory.subscribe(() => this.render());
+    this.render();
+  }
+
+  private createSlotElement(slotIdx: number, showNumber: boolean): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'inv-slot';
+    btn.dataset.slot = String(slotIdx);
+
+    if (showNumber) {
+      const key = document.createElement('span');
+      key.className = 'slot-key';
+      key.textContent = String(slotIdx + 1);
+      btn.appendChild(key);
+    }
+
+    const icon = document.createElement('img');
+    icon.className = 'slot-icon';
+    icon.draggable = false;
+    icon.alt = '';
+    btn.appendChild(icon);
+
+    const count = document.createElement('span');
+    count.className = 'slot-count';
+    btn.appendChild(count);
+
+    const lock = document.createElement('span');
+    lock.className = 'slot-lock';
+    lock.textContent = 'LOCK';
+    btn.appendChild(lock);
+
+    btn.addEventListener('mouseenter', () => this.showTooltipForSlot(slotIdx));
+    btn.addEventListener('mouseleave', () => this.resetTooltip());
+
+    return btn;
+  }
+
+  private handleModalSlotClick(slotIdx: number, shiftKey: boolean): void {
+    if (!this.inventory.isSlotUnlocked(slotIdx)) {
+      this.showToast('Upgrade your Backpack later to unlock extra rows!');
+      return;
+    }
+
+    if (shiftKey) {
+      this.grabbedSlotIdx = null;
+      this.inventory.quickTransfer(slotIdx);
+      return;
+    }
+
+    if (this.grabbedSlotIdx === null) {
+      if (this.inventory.slots[slotIdx] !== null) {
+        this.grabbedSlotIdx = slotIdx;
+        this.render();
+      }
+    } else {
+      const from = this.grabbedSlotIdx;
+      this.grabbedSlotIdx = null;
+      this.inventory.swapOrMergeSlots(from, slotIdx);
+      this.render();
+    }
+  }
+
+  private showTooltipForSlot(slotIdx: number): void {
+    if (!this.inventory.isSlotUnlocked(slotIdx)) {
+      this.tooltipEl.innerHTML = `
+        <div class="inv-tooltip-head"><strong>Locked Backpack Slot</strong><span class="inv-cat-tag">Upgradeable</span></div>
+        <div class="inv-tooltip-desc">Craft or find a larger Pack later to unlock these extra storage rows.</div>
+      `;
+      return;
+    }
+    const stack = this.inventory.slots[slotIdx];
+    if (!stack) {
+      this.resetTooltip();
+      return;
+    }
+    const def: ItemDef = getItemDef(stack.itemId);
+    const statBits: string[] = [];
+    if (def.chopPower) statBits.push(`Woodcutting +${def.chopPower}`);
+    if (def.attackPower) statBits.push(`Damage ${def.attackPower}`);
+    if (def.healAmount) statBits.push(`Heals +${def.healAmount} HP`);
+    const statLine = statBits.length > 0 ? `<div class="inv-tooltip-stats">${statBits.join(' · ')}</div>` : '';
+
+    this.tooltipEl.innerHTML = `
+      <div class="inv-tooltip-head">
+        <strong>${def.name}</strong>
+        <span class="inv-cat-tag">${def.category}</span>
+      </div>
+      ${statLine}
+      <div class="inv-tooltip-desc">${def.description}</div>
+    `;
+  }
+
+  private resetTooltip(): void {
+    this.tooltipEl.innerHTML = `<span class="inv-tooltip-muted">Hover an item to inspect · Click two slots to swap or stack · Shift+Click to transfer.</span>`;
+  }
+
+  toggle(): void {
+    this.setOpen(!this.isOpen);
+  }
+
+  setOpen(open: boolean): void {
+    if (this.isOpen === open) return;
+    this.isOpen = open;
+    this.grabbedSlotIdx = null;
+    this.modalBackdrop.classList.toggle('hidden', !open);
+    this.onToggleCallback(open);
+    this.render();
+  }
+
+  setInteractPrompt(label: string | null, onClick?: () => void): void {
+    this.onInteractPromptClick = onClick;
+    if (!label) {
+      this.interactPromptEl.classList.add('hidden');
+      return;
+    }
+    this.interactPromptEl.innerHTML = `<span class="keycap">E</span> <span>${label}</span>`;
+    this.interactPromptEl.classList.remove('hidden');
+  }
+
+  showToast(message: string): void {
+    this.toastEl.textContent = message;
+    this.toastEl.style.opacity = '1';
+    this.toastTimer = 2.4;
+  }
+
+  update(dt: number): void {
+    if (this.toastTimer > 0) {
+      this.toastTimer -= dt;
+      if (this.toastTimer <= 0) {
+        this.toastEl.style.opacity = '0';
+      }
+    }
+  }
+
+  private renderSlot(el: HTMLButtonElement, slotIdx: number, isQuickbarDock: boolean): void {
+    const unlocked = this.inventory.isSlotUnlocked(slotIdx);
+    const stack = this.inventory.slots[slotIdx];
+    const isSelected = slotIdx === this.inventory.selectedQuickbarIndex;
+    const isGrabbed = this.isOpen && this.grabbedSlotIdx === slotIdx;
+
+    el.classList.toggle('selected', isQuickbarDock && isSelected);
+    el.classList.toggle('active-qb', !isQuickbarDock && isSelected);
+    el.classList.toggle('grabbed', isGrabbed);
+    el.classList.toggle('locked', !unlocked);
+
+    const icon = el.querySelector('.slot-icon') as HTMLImageElement;
+    const count = el.querySelector('.slot-count') as HTMLElement;
+
+    if (unlocked && stack) {
+      const def = getItemDef(stack.itemId);
+      if (icon.getAttribute('src') !== def.iconPath) {
+        icon.src = def.iconPath;
+      }
+      icon.style.display = 'block';
+      count.textContent = stack.count > 1 ? String(stack.count) : '';
+    } else {
+      icon.style.display = 'none';
+      count.textContent = '';
+    }
+  }
+
+  render(): void {
+    for (let i = 0; i < QUICKBAR_SIZE; i++) {
+      this.renderSlot(this.quickbarSlotEls[i], i, true);
+    }
+    for (let i = 0; i < this.modalSlotEls.length; i++) {
+      this.renderSlot(this.modalSlotEls[i], i, false);
+    }
+
+    const sel = this.inventory.getSelectedEntry();
+    if (sel) {
+      const qty = sel.stack.count > 1 ? ` ×${sel.stack.count}` : '';
+      this.activeLabelEl.textContent = `${sel.def.name}${qty}`;
+      this.activeLabelEl.style.opacity = '1';
+    } else {
+      this.activeLabelEl.textContent = 'Empty Hand';
+      this.activeLabelEl.style.opacity = '0.68';
+    }
+
+    const unlockedPack = this.inventory.unlockedBackpackRows * BACKPACK_COLS;
+    const totalPack = MAX_BACKPACK_ROWS * BACKPACK_COLS;
+    this.capacityBadgeEl.textContent = `${unlockedPack} / ${totalPack} Backpack Slots Unlocked (Upgradeable)`;
+  }
+}
