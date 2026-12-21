@@ -9,6 +9,7 @@ export interface HudCallbacks {
   onWeatherChange: (weather: WeatherKind) => void;
   onZoomChange: (tier: ZoomTier) => void;
   onOpenSystemMenu: () => void;
+  onDebugDamage?: (amount: number) => void;
 }
 
 export class PrototypeHud {
@@ -19,6 +20,10 @@ export class PrototypeHud {
   private readonly zoomButtons = new Map<ZoomTier, HTMLButtonElement>();
 
   private readonly subtitleEl: HTMLElement;
+  private readonly hpBarPanelEl: HTMLElement;
+  private readonly hpFillEl: HTMLElement;
+  private readonly hpTextEl: HTMLElement;
+  private readonly debugHpStripEl: HTMLElement;
   private readonly clockEl: HTMLElement;
   private readonly posEl: HTMLElement;
   private locationLabel = 'Forest Camp';
@@ -31,6 +36,9 @@ export class PrototypeHud {
 
     const topRow = document.createElement('div');
     topRow.className = 'hud-row';
+
+    const topLeftStack = document.createElement('div');
+    topLeftStack.className = 'hud-top-left-stack';
 
     // Top-Left: Village Title & Art Spec Badge
     const titlePanel = document.createElement('div');
@@ -53,6 +61,52 @@ export class PrototypeHud {
       callbacks.onOpenSystemMenu();
     });
     titlePanel.appendChild(menuBtn);
+
+    // Hero Vitality (HP) Bar right below Title Badge
+    this.hpBarPanelEl = document.createElement('div');
+    this.hpBarPanelEl.className = 'pixel-panel hud-hp-panel';
+    this.hpBarPanelEl.innerHTML = `
+      <svg class="hud-heart-svg" viewBox="0 0 11 10" width="16" height="15" shape-rendering="crispEdges" aria-hidden="true">
+        <path fill="#1E2024" d="M2 0h2v1h1v1h1V1h1V0h2v1h1v1h1v3h-1v1H9v1H8v1H7v1H6v1H5V9H4V8H3V7H2V6H1V5H0V2h1V1h1V0z"/>
+        <path fill="#C24A44" d="M2 1h2v1h1v1h1V2h1V1h2v1h1v3H9v1H8v1H7v1H6v1H5V8H4V7H3V6H2V5H1V2h1V1z"/>
+        <path fill="#842C2C" d="M9 2h1v3H9v1H8v1H7v1H6v1H5V8h1V7h1V6h1V5h1V2z"/>
+        <rect fill="#F5F2E0" x="2" y="2" width="1" height="1"/>
+        <rect fill="#D6886E" x="3" y="2" width="1" height="1"/>
+        <rect fill="#D6886E" x="2" y="3" width="1" height="1"/>
+      </svg>
+      <div class="hud-hp-track">
+        <div class="hud-hp-fill" style="width:100%"></div>
+      </div>
+      <span class="hud-hp-text">100 / 100</span>
+    `;
+    this.hpFillEl = this.hpBarPanelEl.querySelector('.hud-hp-fill') as HTMLElement;
+    this.hpTextEl = this.hpBarPanelEl.querySelector('.hud-hp-text') as HTMLElement;
+
+    // Compact F3-only HP test buttons (hidden during normal play; visible only when F3 Debug Overlay is ON!)
+    this.debugHpStripEl = document.createElement('div');
+    this.debugHpStripEl.className = 'hud-debug-hp hidden';
+    const dmg25 = document.createElement('button');
+    dmg25.type = 'button';
+    dmg25.className = 'pixel-btn hud-dbg-btn';
+    dmg25.textContent = '-25 HP';
+    dmg25.title = 'F3 Debug: Test taking 25 damage';
+    dmg25.addEventListener('click', () => {
+      dmg25.blur();
+      callbacks.onDebugDamage?.(25);
+    });
+    const faintBtn = document.createElement('button');
+    faintBtn.type = 'button';
+    faintBtn.className = 'pixel-btn bld-btn-danger hud-dbg-btn';
+    faintBtn.textContent = 'Test Faint';
+    faintBtn.title = 'F3 Debug: Test reaching 0 HP & Dropped Travel Pack recovery';
+    faintBtn.addEventListener('click', () => {
+      faintBtn.blur();
+      callbacks.onDebugDamage?.(999);
+    });
+    this.debugHpStripEl.append(dmg25, faintBtn);
+    this.hpBarPanelEl.appendChild(this.debugHpStripEl);
+
+    topLeftStack.append(titlePanel, this.hpBarPanelEl);
 
     // Top-Right: Environment Controls (Season, Time, Weather, Zoom)
     const envPanel = document.createElement('div');
@@ -137,7 +191,7 @@ export class PrototypeHud {
       ),
     );
 
-    topRow.append(titlePanel, envPanel);
+    topRow.append(topLeftStack, envPanel);
 
     // Bottom Row: Controls & Live Readout
     const bottomRow = document.createElement('div');
@@ -196,6 +250,19 @@ export class PrototypeHud {
     this.lastW = viewW ?? (tier === 'closeup' ? 480 : tier === 'standard' ? 640 : 960);
     this.lastH = viewH ?? (tier === 'closeup' ? 270 : tier === 'standard' ? 360 : 540);
     this.subtitleEl.textContent = `${this.locationLabel} · ${this.lastW}×${this.lastH} · 48×24 Iso`;
+  }
+
+  setDebugVisible(visible: boolean): void {
+    this.debugHpStripEl.classList.toggle('hidden', !visible);
+  }
+
+  updateHealth(hp: number, maxHp: number): void {
+    const clampedMax = Math.max(1, maxHp);
+    const clampedHp = Math.max(0, Math.min(clampedMax, hp));
+    const pct = Math.round((clampedHp / clampedMax) * 100);
+    this.hpFillEl.style.width = `${pct}%`;
+    this.hpTextEl.textContent = `${clampedHp} / ${clampedMax}`;
+    this.hpBarPanelEl.classList.toggle('low-hp', pct <= 25 && clampedHp > 0);
   }
 
   updateStatus(

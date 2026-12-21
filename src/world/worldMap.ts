@@ -16,6 +16,7 @@ import {
 } from '../sim/buildings';
 import { CROP_DEFS, getCropStage, type FarmManager, type FarmPlotState } from '../sim/farming';
 import type { ItemId } from '../sim/items';
+import type { DroppedPackRecord } from '../sim/playerStats';
 import type { DynamicPropSaveState, PropOverrideSaveState, WorldSaveState } from '../sim/saveSchema';
 import type { StorageChest, StorageManager } from '../sim/storage';
 import type { ShadowLightState } from './environment';
@@ -261,6 +262,7 @@ export class WorldMap implements WalkableWorld {
   private pondRippleLayer = new Graphics();
   private farmSoilLayer = new Container();
   private farmPlotVisuals = new Map<string, FarmPlotVisual>();
+  private droppedPackVisuals = new Map<string, { sprite: Sprite; baseX: number; baseY: number; phase: number }>();
   private stakedPlanLayer = new Graphics();
   private placementGridGfx = new Graphics();
   private placementGhostSprite = new Sprite();
@@ -672,6 +674,10 @@ export class WorldMap implements WalkableWorld {
       if (fv.cropSprite) this.objectLayer.removeChild(fv.cropSprite);
     }
     this.farmPlotVisuals.clear();
+    for (const dv of this.droppedPackVisuals.values()) {
+      this.objectLayer.removeChild(dv.sprite);
+    }
+    this.droppedPackVisuals.clear();
     this.spawnedProps = [];
     this.meadowTufts = [];
     this.canopyDapples = [];
@@ -2138,6 +2144,56 @@ export class WorldMap implements WalkableWorld {
     return Math.hypot(sp.colX - pPos.x, (sp.colY - pPos.y) * 2) <= 58;
   }
 
+  /** Synchronizes persistent Dropped Travel Packs left behind on player defeat for corpse-run recovery */
+  syncDroppedPackVisuals(packs: readonly DroppedPackRecord[]): void {
+    const activeIds = new Set(packs.map((p) => p.id));
+    for (const [id, vis] of this.droppedPackVisuals) {
+      if (!activeIds.has(id)) {
+        this.objectLayer.removeChild(vis.sprite);
+        vis.sprite.destroy();
+        this.droppedPackVisuals.delete(id);
+      }
+    }
+    for (const pack of packs) {
+      const existing = this.droppedPackVisuals.get(pack.id);
+      if (existing) {
+        existing.sprite.texture = this.envTextures.droppedPack;
+        continue;
+      }
+      const pos = tileToScreen(pack.tx, pack.ty, 0);
+      const bx = Math.round(pos.x);
+      const by = Math.round(pos.y);
+      const spr = new Sprite(this.envTextures.droppedPack);
+      spr.anchor.set(0.5, 0.85);
+      spr.x = bx;
+      spr.y = by;
+      spr.zIndex = isoDepth(pack.tx, pack.ty, 0, 16);
+      this.objectLayer.addChild(spr);
+      this.droppedPackVisuals.set(pack.id, {
+        sprite: spr,
+        baseX: bx,
+        baseY: by,
+        phase: hash2D(bx, by, 911) * Math.PI * 2,
+      });
+    }
+  }
+
+  /** Finds the nearest Dropped Travel Pack within `[E]` recovery reach */
+  findNearbyDroppedPack(playerTx: number, playerTy: number, packs: readonly DroppedPackRecord[]): DroppedPackRecord | null {
+    const pPos = tileToScreen(playerTx, playerTy, 0);
+    let best: DroppedPackRecord | null = null;
+    let bestDist = Infinity;
+    for (const pack of packs) {
+      const pos = tileToScreen(pack.tx, pack.ty, 0);
+      const dist = Math.hypot(pos.x - pPos.x, (pos.y - pPos.y) * 2);
+      if (dist <= 52 && dist < bestDist) {
+        bestDist = dist;
+        best = pack;
+      }
+    }
+    return best;
+  }
+
   /** Helper returning the display name of a crop for HUD prompts/toasts */
   getCropDisplayName(plot: FarmPlotState): string {
     return plot.cropId ? CROP_DEFS[plot.cropId].name : 'Crop';
@@ -2817,6 +2873,17 @@ export class WorldMap implements WalkableWorld {
       }
     }
 
+    // Gentle golden recovery beacon glint above any Dropped Travel Pack so players can spot where they fell!
+    for (const dv of this.droppedPackVisuals.values()) {
+      const bob = Math.sin(timeSec * 3.2 + dv.phase) * 1.6;
+      dv.sprite.y = Math.round(dv.baseY + bob);
+      const pulse = 0.5 + 0.5 * Math.sin(timeSec * 4.5 + dv.phase);
+      const bx = dv.baseX;
+      const by = Math.round(dv.baseY - 24 - pulse * 5);
+      this.damageBarLayer.rect(bx - 1, by, 3, 3).fill({ color: PALETTE.amberBase, alpha: 0.55 + pulse * 0.4 });
+      this.damageBarLayer.rect(bx, by + 1, 1, 1).fill({ color: PALETTE.ivory, alpha: 0.95 });
+    }
+
     const flicker = 0.88 + Math.sin(timeSec * 7.5) * 0.07 + Math.sin(timeSec * 15.3) * 0.05;
     for (const sp of this.spawnedProps) {
       if (sp.removed) continue;
@@ -3023,8 +3090,13 @@ export class WorldMap implements WalkableWorld {
       .stroke({ color: 0x62f28a, width: 1, alpha: 1 });
   }
 
-  /** Serializes compact world deltas (removed props, mutated stumps/bushes/damage, planted saplings, farmland, chests & blended ground) */
-  serializeWorldState(buildings: BuildingManager, farm?: FarmManager, storage?: StorageManager): WorldSaveState {
+  /** Serializes compact world deltas (removed props, mutated stumps/bushes/damage, planted saplings, farmland, chests, dropped packs & blended ground) */
+  serializeWorldState(
+    buildings: BuildingManager,
+    farm?: FarmManager,
+    storage?: StorageManager,
+    droppedPacks?: readonly DroppedPackRecord[],
+  ): WorldSaveState {
     const buildingIds = new Set(buildings.getAll().map((b) => b.id));
     const chestIds = new Set(storage ? storage.getOverworldChests().map((c) => c.id) : []);
     const propOverrides: PropOverrideSaveState[] = [];
@@ -3071,6 +3143,12 @@ export class WorldMap implements WalkableWorld {
       blendedBuildingIds: Array.from(this.blendedBuildings),
       farming: farm?.serialize(),
       storage: storage?.serialize(),
+      droppedPacks: droppedPacks?.map((dp) => ({
+        id: dp.id,
+        tx: dp.tx,
+        ty: dp.ty,
+        items: dp.items.map((s) => ({ itemId: s.itemId, count: s.count })),
+      })),
     };
   }
 
@@ -3113,6 +3191,7 @@ export class WorldMap implements WalkableWorld {
     buildings: BuildingManager,
     farm?: FarmManager,
     storage?: StorageManager,
+    droppedPacks?: readonly DroppedPackRecord[],
   ): void {
     // Clear existing live visual layers before regenerating base world
     for (const sp of this.spawnedProps) {
@@ -3222,6 +3301,9 @@ export class WorldMap implements WalkableWorld {
     }
     if (storage) {
       this.syncStorageVisuals(storage);
+    }
+    if (droppedPacks) {
+      this.syncDroppedPackVisuals(droppedPacks);
     }
   }
 }

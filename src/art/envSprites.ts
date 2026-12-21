@@ -69,6 +69,7 @@ export interface EnvTextureSet {
   cropTurnip: [Texture, Texture, Texture];
   cropWheat: [Texture, Texture, Texture];
   cropCarrot: [Texture, Texture, Texture];
+  droppedPack: Texture;
   groundLightPool: Texture;
   canopyDapple: Texture;
   meadowGrassTufts: Texture[];
@@ -337,6 +338,10 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     buildSpriteTextureFromImage(atlas.cropCarrot2, { winterRoofSnow: isWinter, groundContactAO: true }),
     buildSpriteTextureFromImage(atlas.cropCarrot3, { winterRoofSnow: isWinter, groundContactAO: true }),
   ];
+
+  const droppedPack = buildSpriteTextureFromImage(atlas.droppedPack, {
+    shadow: { rx: 9, ry: 4, offsetX: 0, offsetY: -1, alpha: 0.36 },
+  });
 
   // Dedicated dual-layer 2.5D ground shadows (rigid Contact AO / under-object occlusion + unified 2:1 Sun Cast!)
   const shadows: Record<EnvPropKind, GroundShadowAsset> = {
@@ -675,6 +680,7 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     cropTurnip,
     cropWheat,
     cropCarrot,
+    droppedPack,
     groundLightPool: buildGroundLightPool(),
     canopyDapple: buildCanopyDappleTexture(),
     meadowGrassTufts: buildMeadowGrassTuftTextures(season, false),

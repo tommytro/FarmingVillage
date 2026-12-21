@@ -21,6 +21,7 @@ export class InventoryUi {
   private readonly onToggleCallback: (open: boolean) => void;
   private readonly onOpenBuildMenu?: () => void;
   private readonly getWaterLevel?: () => { current: number; max: number };
+  private readonly onEatSlot?: (slotIdx: number) => void;
 
   private readonly quickbarDock: HTMLElement;
   private readonly activeLabelEl: HTMLElement;
@@ -46,11 +47,13 @@ export class InventoryUi {
     onToggle: (open: boolean) => void,
     onOpenBuildMenu?: () => void,
     getWaterLevel?: () => { current: number; max: number },
+    onEatSlot?: (slotIdx: number) => void,
   ) {
     this.inventory = inventory;
     this.onToggleCallback = onToggle;
     this.onOpenBuildMenu = onOpenBuildMenu;
     this.getWaterLevel = getWaterLevel;
+    this.onEatSlot = onEatSlot;
 
     // 1. Bottom-center Minecraft-style Quickbar Dock
     this.quickbarDock = document.createElement('div');
@@ -179,6 +182,11 @@ export class InventoryUi {
         e.stopPropagation();
         this.handleModalSlotClick(i, e.shiftKey);
       });
+      btn.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.onEatSlot?.(i);
+      });
       this.modalSlotEls[i] = btn;
       packGrid.appendChild(btn);
     }
@@ -188,6 +196,11 @@ export class InventoryUi {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         this.handleModalSlotClick(i, e.shiftKey);
+      });
+      btn.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.onEatSlot?.(i);
       });
       this.modalSlotEls[i] = btn;
       quickGrid.appendChild(btn);
@@ -290,7 +303,7 @@ export class InventoryUi {
     if (def.minePower) statBits.push(`Mining +${def.minePower}`);
     if (def.buildPower) statBits.push(`Build Speed +${def.buildPower}/hit`);
     if (def.attackPower) statBits.push(`Damage ${def.attackPower}`);
-    if (def.healAmount) statBits.push(`Heals +${def.healAmount} HP`);
+    if (def.healAmount) statBits.push(`Heals +${def.healAmount} HP · Right-Click to Eat`);
     const statLine = statBits.length > 0 ? `<div class="inv-tooltip-stats">${statBits.join(' · ')}</div>` : '';
 
     this.tooltipEl.innerHTML = `

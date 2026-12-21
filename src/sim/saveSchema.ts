@@ -84,6 +84,13 @@ export interface StorageSaveState {
   nextChestCounter: number;
 }
 
+export interface DroppedPackSaveState {
+  id: string;
+  tx: number;
+  ty: number;
+  items: ItemStack[];
+}
+
 export interface WorldSaveState {
   /** Base map props permanently cleared (trees/stumps/rocks/ore/logs/bushes/mushrooms/ferns) */
   removedPropIds: string[];
@@ -98,6 +105,8 @@ export interface WorldSaveState {
   farming?: FarmingSaveState;
   /** Independent 18-slot Wooden Storage Chests (placed overworld chests & interior chests) */
   storage?: StorageSaveState;
+  /** Persistent Dropped Travel Packs left behind on defeat for corpse-run recovery */
+  droppedPacks?: DroppedPackSaveState[];
 }
 
 export interface BuildingsSaveState {
@@ -119,6 +128,8 @@ export interface PlayerSaveState {
   scene: 'overworld' | 'interior';
   /** Present when saved inside a building interior so reload wires the exact return doorway */
   interiorBuildingId?: string;
+  hp?: number;
+  maxHp?: number;
   inventory: InventorySaveState;
   ownedHouseId?: string;
 }
@@ -205,6 +216,9 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
       facing,
       scene: pRaw.scene === 'interior' ? 'interior' : 'overworld',
       interiorBuildingId: typeof pRaw.interiorBuildingId === 'string' ? pRaw.interiorBuildingId : undefined,
+      hp: typeof pRaw.hp === 'number' && Number.isFinite(pRaw.hp) ? Math.max(1, Math.round(pRaw.hp)) : undefined,
+      maxHp:
+        typeof pRaw.maxHp === 'number' && Number.isFinite(pRaw.maxHp) ? Math.max(10, Math.round(pRaw.maxHp)) : undefined,
       ownedHouseId: typeof pRaw.ownedHouseId === 'string' ? pRaw.ownedHouseId : undefined,
       inventory: {
         slots,
@@ -345,6 +359,26 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
     };
   }
 
+  const droppedPacks: DroppedPackSaveState[] = Array.isArray(raw.world.droppedPacks)
+    ? raw.world.droppedPacks
+        .filter(
+          (dp): dp is Record<string, unknown> =>
+            isRecord(dp) && typeof dp.id === 'string' && typeof dp.tx === 'number' && typeof dp.ty === 'number',
+        )
+        .map((dp) => ({
+          id: dp.id as string,
+          tx: dp.tx as number,
+          ty: dp.ty as number,
+          items: (Array.isArray(dp.items) ? dp.items : [])
+            .filter(
+              (s): s is Record<string, unknown> =>
+                isRecord(s) && typeof s.itemId === 'string' && typeof s.count === 'number' && s.count > 0,
+            )
+            .map((s) => ({ itemId: s.itemId as ItemId, count: Math.floor(s.count as number) })),
+        }))
+        .filter((dp) => dp.items.length > 0)
+    : [];
+
   return {
     version: SAVE_SCHEMA_VERSION,
     meta: {
@@ -372,6 +406,7 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
       blendedBuildingIds,
       farming,
       storage,
+      droppedPacks,
     },
     buildings: {
       instances,

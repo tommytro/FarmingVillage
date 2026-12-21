@@ -49,6 +49,7 @@ export const SPRITE_PATHS = {
   pickupTurnipSeed: '/assets/icons/icon_turnip_seed.png',
   pickupWheatSeed: '/assets/icons/icon_wheat_seed.png',
   pickupCarrotSeed: '/assets/icons/icon_carrot_seed.png',
+  droppedPack: '/assets/icons/icon_pack_satchel.png',
   // Palette-Locked Farming Tilled Soil & 4-Stage Crops
   soilDry: '/assets/sprites/soil_dry.png',
   soilWet: '/assets/sprites/soil_wet.png',

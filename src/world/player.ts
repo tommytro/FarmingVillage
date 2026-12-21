@@ -1,4 +1,4 @@
-import { Container, Graphics, Sprite } from 'pixi.js';
+import { Container, Graphics, Sprite, Text } from 'pixi.js';
 import { buildGroundShadowAsset } from '../art/grounding';
 import {
   buildPlayerTextures,
@@ -33,6 +33,13 @@ interface DashGhost {
   life: number;
 }
 
+interface FloatingTextPopup {
+  text: Text;
+  vy: number;
+  age: number;
+  life: number;
+}
+
 const FACING_TILE_VECTORS: Record<FacingDir, { dx: number; dy: number }> = {
   SE: { dx: 1, dy: 0 },
   SW: { dx: 0, dy: 1 },
@@ -63,12 +70,14 @@ export class Player {
   private readonly particleGraphics = new Graphics();
   private readonly particles: PixelParticle[] = [];
   private readonly ghosts: DashGhost[] = [];
+  private readonly popups: FloatingTextPopup[] = [];
 
   private animTimer = 0;
   private animFrame = 0;
   private blinkCooldown = 2.8;
   private blinkTimer = 0;
   private dodgeCooldown = 0;
+  private damageFlashTimer = 0;
   private queuedAction: 'attack' | 'tool' | 'dodge' | null = null;
   private actionDir = { dx: 1, dy: 0 };
   onToolImpact?: () => void;
@@ -250,6 +259,65 @@ export class Player {
         color: col,
       });
     }
+  }
+
+  /** Brief crimson hit flash, impact particles & floating `-HP` popup on taking damage */
+  triggerDamageFeedback(amount: number): void {
+    this.damageFlashTimer = 0.24;
+    const pos = this.screenPos;
+    for (let i = 0; i < 10; i++) {
+      this.particles.push({
+        x: pos.x + (Math.random() - 0.5) * 12,
+        y: pos.y - 16 + (Math.random() - 0.5) * 10,
+        vx: (Math.random() - 0.5) * 62,
+        vy: -(18 + Math.random() * 28),
+        gravity: 110,
+        age: 0,
+        life: 0.28 + Math.random() * 0.16,
+        size: Math.random() > 0.45 ? 2 : 1,
+        color: i % 3 === 0 ? PALETTE.ivory : i % 2 === 0 ? PALETTE.brickLight : '#C24A44',
+      });
+    }
+    this.spawnFloatingNumber(`-${amount} HP`, 'damage');
+  }
+
+  /** Joyful emerald healing sparkle burst & floating `+HP` popup when eating or resting */
+  triggerHealFeedback(amount: number): void {
+    const pos = this.screenPos;
+    for (let i = 0; i < 12; i++) {
+      this.particles.push({
+        x: pos.x + (Math.random() - 0.5) * 18,
+        y: pos.y - 8 - Math.random() * 16,
+        vx: (Math.random() - 0.5) * 20,
+        vy: -(16 + Math.random() * 22),
+        gravity: -8,
+        age: 0,
+        life: 0.42 + Math.random() * 0.2,
+        size: i % 3 === 0 ? 2 : 1,
+        color: i % 3 === 0 ? PALETTE.ivory : i % 2 === 0 ? PALETTE.grassLight : PALETTE.grassBase,
+      });
+    }
+    this.spawnFloatingNumber(`+${amount} HP`, 'heal');
+  }
+
+  spawnFloatingNumber(label: string, kind: 'heal' | 'damage'): void {
+    const pos = this.screenPos;
+    const txt = new Text({
+      text: label,
+      style: {
+        fontFamily: 'monospace',
+        fontSize: 10,
+        fontWeight: 'bold',
+        fill: kind === 'heal' ? 0xb0d676 : 0xf08878,
+        stroke: { color: 0x1e2024, width: 3 },
+      },
+      resolution: 2,
+    });
+    txt.anchor.set(0.5, 0.5);
+    txt.x = Math.round(pos.x + (Math.random() - 0.5) * 8);
+    txt.y = Math.round(pos.y - 44);
+    this.vfxLayer.addChild(txt);
+    this.popups.push({ text: txt, vy: -22, age: 0, life: 0.95 });
   }
 
   /** Burst crisp earth clods, sparkling water droplets, seed flecks, or harvest leaves for farming actions */
@@ -528,6 +596,29 @@ export class Player {
   }
 
   private updateVfx(dt: number): void {
+    if (this.damageFlashTimer > 0) {
+      this.damageFlashTimer = Math.max(0, this.damageFlashTimer - dt);
+      this.sprite.tint = this.damageFlashTimer > 0 ? 0xff8880 : 0xffffff;
+    } else if (this.sprite.tint !== 0xffffff) {
+      this.sprite.tint = 0xffffff;
+    }
+
+    // Update floating +HP / -HP world popups
+    for (let i = this.popups.length - 1; i >= 0; i--) {
+      const pop = this.popups[i];
+      pop.age += dt;
+      if (pop.age >= pop.life) {
+        this.vfxLayer.removeChild(pop.text);
+        pop.text.destroy();
+        this.popups.splice(i, 1);
+      } else {
+        pop.text.y += pop.vy * dt;
+        pop.vy *= Math.exp(-2.2 * dt);
+        const fadeStart = pop.life * 0.55;
+        pop.text.alpha = pop.age > fadeStart ? Math.max(0, 1 - (pop.age - fadeStart) / (pop.life - fadeStart)) : 1;
+      }
+    }
+
     // Update dash afterimages
     for (let i = this.ghosts.length - 1; i >= 0; i--) {
       const g = this.ghosts[i];

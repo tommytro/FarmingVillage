@@ -9,6 +9,12 @@ import { SaveStorage } from './engine/saveStorage';
 import { BUILDING_DEFS, BuildingManager, type BuildingDefId, type BuildingFacing } from './sim/buildings';
 import { FarmManager, isCropSeedItem, WATERING_CAN_MAX_CHARGES } from './sim/farming';
 import { PlayerInventory, QUICKBAR_SIZE } from './sim/inventory';
+import { getItemDef } from './sim/items';
+import {
+  extractDroppableResourcesOnDefeat,
+  PlayerStats,
+  type DroppedPackRecord,
+} from './sim/playerStats';
 import { SAVE_SCHEMA_VERSION, type SaveGameData, type SaveSlotId } from './sim/saveSchema';
 import { isInsideTownBoundary, StorageManager } from './sim/storage';
 import { BuildingUi } from './ui/buildingUi';
@@ -89,6 +95,9 @@ async function bootstrap(): Promise<void> {
   let activeInterior: InteriorScene = interiors.get('camp-tent')!;
   const player = new Player(atlas);
   const inventory = new PlayerInventory();
+  const playerStats = new PlayerStats();
+  let droppedPacks: DroppedPackRecord[] = [];
+  let nextDroppedPackId = 1;
   const buildings = new BuildingManager();
   const farm = new FarmManager();
   const storage = new StorageManager();
@@ -178,6 +187,7 @@ async function bootstrap(): Promise<void> {
     }
     world.syncFarmVisuals(farm);
     world.syncStorageVisuals(storage);
+    world.syncDroppedPackVisuals(droppedPacks);
     if (activeScene === 'overworld') {
       camera.setWorldBounds(world.cameraBounds);
       if (!world.shadowLayer.children.includes(player.shadowSprite)) {
@@ -216,6 +226,7 @@ async function bootstrap(): Promise<void> {
     onWeatherChange: setWeather,
     onZoomChange: setZoom,
     onOpenSystemMenu: () => saveMenuUi.toggle(),
+    onDebugDamage: (amt) => applyPlayerDamage(amt, true),
   });
 
   // Initialize active HUD pills
@@ -223,6 +234,8 @@ async function bootstrap(): Promise<void> {
   hud.setActiveTime('day');
   hud.setActiveWeather('clear');
   hud.setActiveZoom('closeup', camera.viewportWidth, camera.viewportHeight);
+  hud.updateHealth(playerStats.hp, playerStats.maxHp);
+  playerStats.subscribe(() => hud?.updateHealth(playerStats.hp, playerStats.maxHp));
 
   let buildingUi!: BuildingUi;
   let buildMenuUi!: BuildMenuUi;
@@ -273,6 +286,23 @@ async function bootstrap(): Promise<void> {
     inventoryUi.showToast('Move cursor to choose a spot · Press R to rotate · Left-click to place plan.');
   };
 
+  const eatItemFromSlot = (slotIdx: number): boolean => {
+    if (!inventory.isSlotUnlocked(slotIdx)) return false;
+    const stack = inventory.slots[slotIdx];
+    if (!stack) return false;
+    const def = getItemDef(stack.itemId);
+    if (!def.healAmount || def.healAmount <= 0) return false;
+    if (playerStats.isFullHp) {
+      inventoryUi.showToast('Already at full health!');
+      return true;
+    }
+    inventory.removeFromSlot(slotIdx, 1);
+    const restored = playerStats.heal(def.healAmount);
+    player.triggerHealFeedback(restored);
+    inventoryUi.showToast(`Ate ${def.name} (+${restored} HP)`);
+    return true;
+  };
+
   const inventoryUi = new InventoryUi(
     hudEl,
     inventory,
@@ -295,6 +325,9 @@ async function bootstrap(): Promise<void> {
       buildMenuUi.toggleMenu();
     },
     () => ({ current: farm.waterCharges, max: WATERING_CAN_MAX_CHARGES }),
+    (slotIdx) => {
+      eatItemFromSlot(slotIdx);
+    },
   );
   farm.subscribe(() => inventoryUi.render());
 
@@ -437,7 +470,7 @@ async function bootstrap(): Promise<void> {
       autoCycle: env.autoCycle,
       weather: env.weather,
     },
-    world: world.serializeWorldState(buildings, farm, storage),
+    world: world.serializeWorldState(buildings, farm, storage, droppedPacks),
     buildings: buildings.serialize(),
     players: {
       'local-player': {
@@ -447,6 +480,8 @@ async function bootstrap(): Promise<void> {
         facing: player.facing,
         scene: activeScene,
         interiorBuildingId: activeScene === 'interior' ? activeDoorway?.buildingId : undefined,
+        hp: playerStats.hp,
+        maxHp: playerStats.maxHp,
         inventory: inventory.serialize(),
       },
     },
@@ -489,10 +524,18 @@ async function bootstrap(): Promise<void> {
     buildings.deserialize(data.buildings);
     farm.deserialize(data.world.farming);
     storage.deserialize(data.world.storage);
-    world.resetAndRestoreWorld(data.world, currentSeason, buildings, farm, storage);
+    droppedPacks = (data.world.droppedPacks ?? []).map((dp) => ({
+      id: dp.id,
+      tx: dp.tx,
+      ty: dp.ty,
+      items: dp.items.map((s) => ({ itemId: s.itemId, count: s.count })),
+    }));
+    nextDroppedPackId = Math.max(1, droppedPacks.length + 1);
+    world.resetAndRestoreWorld(data.world, currentSeason, buildings, farm, storage, droppedPacks);
     pickups.restore(data.pickups);
 
     const pState = data.players['local-player'] ?? Object.values(data.players)[0];
+    playerStats.restore(pState.hp, pState.maxHp);
     inventory.deserialize(pState.inventory);
     const grantedFarmGear = inventory.ensureStarterFarmingGear();
 
@@ -519,6 +562,7 @@ async function bootstrap(): Promise<void> {
       app.renderer.background.color = 0x16181d;
       player.shadowSprite.visible = false;
       activeInterior.objectLayer.addChild(player.sprite);
+      activeInterior.root.addChild(player.vfxLayer);
       player.teleportTo(pState.tx, pState.ty, pState.facing);
       camera.setWorldBounds(activeInterior.cameraBounds);
       hud?.setLocation(activeInterior.def.name);
@@ -540,6 +584,7 @@ async function bootstrap(): Promise<void> {
         world.shadowLayer.addChild(player.shadowSprite);
       }
       world.objectLayer.addChild(player.sprite);
+      overworldRoot.addChild(player.vfxLayer);
       player.teleportTo(pState.tx, pState.ty, pState.facing);
       camera.setWorldBounds(world.cameraBounds);
       hud?.setLocation('Forest Camp');
@@ -575,12 +620,15 @@ async function bootstrap(): Promise<void> {
     hud?.setActiveWeather('clear');
 
     inventory.resetToStarterLoadout();
+    playerStats.reset();
+    droppedPacks = [];
+    nextDroppedPackId = 1;
     buildings.clearAll();
     registerStarterBuildings();
     farm.clearAll();
     storage.clearAll();
     pickups.clearAll();
-    world.resetAndRestoreWorld(null, 'summer', buildings, farm, storage);
+    world.resetAndRestoreWorld(null, 'summer', buildings, farm, storage, droppedPacks);
 
     activeScene = 'overworld';
     activeDoorway = null;
@@ -598,6 +646,7 @@ async function bootstrap(): Promise<void> {
       world.shadowLayer.addChild(player.shadowSprite);
     }
     world.objectLayer.addChild(player.sprite);
+    overworldRoot.addChild(player.vfxLayer);
     player.teleportTo(27.2, 28.2, 'SE');
     camera.setWorldBounds(world.cameraBounds);
     const pPos = player.screenPos;
@@ -696,6 +745,7 @@ async function bootstrap(): Promise<void> {
       app.renderer.background.color = 0x16181d;
       player.shadowSprite.visible = false;
       activeInterior.objectLayer.addChild(player.sprite);
+      activeInterior.root.addChild(player.vfxLayer);
       player.teleportTo(activeInterior.def.spawnTx, activeInterior.def.spawnTy, activeInterior.def.spawnFacing);
 
       camera.setWorldBounds(activeInterior.cameraBounds);
@@ -730,6 +780,7 @@ async function bootstrap(): Promise<void> {
         world.shadowLayer.addChild(player.shadowSprite);
       }
       world.objectLayer.addChild(player.sprite);
+      overworldRoot.addChild(player.vfxLayer);
       player.teleportTo(door.returnTx, door.returnTy, door.returnFacing);
 
       camera.setWorldBounds(world.cameraBounds);
@@ -741,9 +792,123 @@ async function bootstrap(): Promise<void> {
     });
   };
 
+  const applyPlayerDamage = (amount: number, bypassInvuln = false): void => {
+    if (isTransitioning || playerStats.isDead) return;
+    const res = playerStats.takeDamage(amount, bypassInvuln);
+    if (res.applied <= 0) return;
+    player.triggerDamageFeedback(res.applied);
+
+    if (res.died) {
+      if (placementDefId) exitPlacementMode();
+      if (inventoryUi.isOpen) inventoryUi.setOpen(false);
+      if (buildingUi.isOpen) buildingUi.close();
+      if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
+      if (storageUi.isOpen) storageUi.close();
+      if (craftingUi.isOpen) craftingUi.close();
+      if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
+
+      const dropTx = activeScene === 'interior' && activeDoorway ? activeDoorway.returnTx : player.tx;
+      const dropTy = activeScene === 'interior' && activeDoorway ? activeDoorway.returnTy : player.ty;
+      const droppedItems = extractDroppableResourcesOnDefeat(inventory);
+      if (droppedItems.length > 0) {
+        droppedPacks.push({
+          id: `dropped-pack-${Date.now()}-${nextDroppedPackId++}`,
+          tx: dropTx,
+          ty: dropTy,
+          items: droppedItems,
+        });
+        world.syncDroppedPackVisuals(droppedPacks);
+      }
+
+      // Respawn safely at Small House doorway if built, otherwise Large Tent or Camp Tent doorway!
+      const homeDoor =
+        world.doorways.find((d) => d.interiorId === 'small-house') ??
+        world.doorways.find((d) => d.interiorId === 'large-tent') ??
+        world.doorways.find((d) => d.interiorId === 'camp-tent');
+      const respawnTx = homeDoor?.returnTx ?? 26.8;
+      const respawnTy = homeDoor?.returnTy ?? 26.8;
+      const respawnFacing = homeDoor?.returnFacing ?? 'SE';
+
+      runSceneFade(() => {
+        activeScene = 'overworld';
+        activeDoorway = null;
+        interiorRoot.visible = false;
+        for (const scene of interiors.values()) {
+          scene.root.visible = false;
+          scene.glowLayer.visible = false;
+        }
+        overworldRoot.visible = true;
+        world.glowLayer.visible = true;
+        weatherLayer.visible = true;
+        app.renderer.background.color = 0x1e322c;
+        player.shadowSprite.visible = true;
+        if (!world.shadowLayer.children.includes(player.shadowSprite)) {
+          world.shadowLayer.addChild(player.shadowSprite);
+        }
+        world.objectLayer.addChild(player.sprite);
+        overworldRoot.addChild(player.vfxLayer);
+        playerStats.revive(1.0);
+        player.teleportTo(respawnTx, respawnTy, respawnFacing);
+        camera.setWorldBounds(world.cameraBounds);
+        const pPos = player.screenPos;
+        camera.follow(pPos.x, pPos.y - 10, 1, true);
+        hud?.setLocation('Forest Camp');
+        inventoryUi.setInteractPrompt(null);
+        saveWorldToSlot('autosave');
+        inventoryUi.showToast(
+          droppedItems.length > 0
+            ? 'You fainted and woke up at camp! Tools are safe — recover your dropped pack where you fell.'
+            : 'You fainted and woke up safely back at camp!',
+        );
+      });
+    }
+  };
+
+  const recoverDroppedPack = (pack: DroppedPackRecord): void => {
+    const remaining: typeof pack.items = [];
+    let recoveredStacks = 0;
+    for (const stack of pack.items) {
+      const leftover = inventory.addItem(stack.itemId, stack.count);
+      if (leftover < stack.count) recoveredStacks++;
+      if (leftover > 0) {
+        remaining.push({ itemId: stack.itemId, count: leftover });
+      }
+    }
+    const pos = tileToScreen(pack.tx, pack.ty, 0);
+    if (remaining.length === 0) {
+      droppedPacks = droppedPacks.filter((p) => p.id !== pack.id);
+      world.syncDroppedPackVisuals(droppedPacks);
+      player.spawnFarmBurst(pos.x, pos.y - 4, 'harvest');
+      saveWorldToSlot('autosave');
+      inventoryUi.showToast('Recovered all dropped resources from your travel pack!');
+    } else {
+      pack.items.length = 0;
+      pack.items.push(...remaining);
+      player.spawnFarmBurst(pos.x, pos.y - 4, 'harvest');
+      inventoryUi.showToast(
+        recoveredStacks > 0
+          ? 'Recovered what fits — make space in your Pack to collect the rest!'
+          : 'Your Pack is full! Store or clear space to recover your dropped pack.',
+      );
+    }
+  };
+
+  if ((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV) {
+    (window as unknown as Record<string, unknown>).__farmingVillageDebug = {
+      damagePlayer: (amt: number, bypassInvuln = true) => applyPlayerDamage(amt, bypassInvuln),
+      getHp: () => ({ hp: playerStats.hp, maxHp: playerStats.maxHp }),
+      getDroppedPackCount: () => droppedPacks.length,
+    };
+  }
+
   const handleContextInteract = () => {
     if (isTransitioning || buildingUi.isOpen || storageUi.isOpen || craftingUi.isOpen) return;
     if (activeScene === 'overworld') {
+      const nearPack = world.findNearbyDroppedPack(player.tx, player.ty, droppedPacks);
+      if (nearPack) {
+        recoverDroppedPack(nearPack);
+        return;
+      }
       const door = world.findNearbyDoorway(player.tx, player.ty);
       if (door) {
         enterBuilding(door);
@@ -823,7 +988,13 @@ async function bootstrap(): Promise<void> {
     } else if (nearby.action === 'inspect_hearth') {
       inventoryUi.showToast('A warm stone hearth crackling softly inside your Highland home.');
     } else if (nearby.action === 'inspect_bed') {
-      inventoryUi.showToast('Your cozy bed — ready whenever you need a breather.');
+      if (playerStats.isFullHp) {
+        inventoryUi.showToast('Already feeling rested at full health!');
+      } else {
+        const restored = playerStats.fullHeal();
+        player.triggerHealFeedback(restored);
+        inventoryUi.showToast(`Rested soundly — restored +${restored} HP!`);
+      }
     }
   };
 
@@ -1049,6 +1220,10 @@ async function bootstrap(): Promise<void> {
       }
       return;
     }
+    if (sel?.def.healAmount && sel.def.healAmount > 0) {
+      eatItemFromSlot(inventory.selectedQuickbarIndex);
+      return;
+    }
     if (sel?.stack.itemId === 'storage_chest') {
       const facingVec =
         player.facing === 'SE'
@@ -1223,6 +1398,7 @@ async function bootstrap(): Promise<void> {
     const next = !world.showDebugHitboxes;
     world.showDebugHitboxes = next;
     for (const scene of interiors.values()) scene.showDebugHitboxes = next;
+    hud?.setDebugVisible(next);
     inventoryUi.showToast(next ? 'Hitbox Debug Overlay: ON (F3)' : 'Hitbox Debug Overlay: OFF');
   });
 
@@ -1265,6 +1441,7 @@ async function bootstrap(): Promise<void> {
     }
 
     const activeWorld = activeScene === 'overworld' ? world : activeInterior;
+    playerStats.update(dt);
     player.update(dt, input, activeWorld);
     inventoryUi.update(dt);
 
@@ -1420,19 +1597,21 @@ async function bootstrap(): Promise<void> {
           lastFarmMode = null;
           world.updateSaplingPreview(false, 0, 0, player.tx, player.ty, buildings);
         }
-        const nearDoor = !blocked ? world.findNearbyDoorway(player.tx, player.ty) : null;
-        const nearBld = !blocked ? world.findNearbyBuilding(player.tx, player.ty, buildings) : null;
+        const nearPack = !blocked ? world.findNearbyDroppedPack(player.tx, player.ty, droppedPacks) : null;
+        const nearDoor = !blocked && !nearPack ? world.findNearbyDoorway(player.tx, player.ty) : null;
+        const nearBld = !blocked && !nearPack ? world.findNearbyBuilding(player.tx, player.ty, buildings) : null;
         const nearInst = nearBld ? buildings.get(nearBld.id) : undefined;
         const nearChest =
-          !blocked && !nearDoor && !nearInst ? world.findNearbyStorageChest(player.tx, player.ty, storage) : null;
+          !blocked && !nearPack && !nearDoor && !nearInst ? world.findNearbyStorageChest(player.tx, player.ty, storage) : null;
         const nearCampfire =
-          !blocked && !nearDoor && !nearInst && !nearChest ? world.findNearbyCampfire(player.tx, player.ty) : false;
+          !blocked && !nearPack && !nearDoor && !nearInst && !nearChest ? world.findNearbyCampfire(player.tx, player.ty) : false;
         const nearHarvest =
-          !blocked && !nearDoor && !nearInst && !nearChest && !nearCampfire
+          !blocked && !nearPack && !nearDoor && !nearInst && !nearChest && !nearCampfire
             ? world.findHarvestableCropNearby(player.tx, player.ty, farm)
             : null;
         const canRefillPond =
           !blocked &&
+          !nearPack &&
           !nearDoor &&
           !nearInst &&
           !nearChest &&
@@ -1442,11 +1621,17 @@ async function bootstrap(): Promise<void> {
           farm.waterCharges < WATERING_CAN_MAX_CHARGES &&
           world.isNearPondShore(player.tx, player.ty);
         const nearForage =
-          !blocked && !nearDoor && !nearInst && !nearChest && !nearCampfire && !nearHarvest && !canRefillPond
+          !blocked && !nearPack && !nearDoor && !nearInst && !nearChest && !nearCampfire && !nearHarvest && !canRefillPond
             ? world.findForageableNearby(player.tx, player.ty)
             : null;
 
-        if (nearDoor && nearInst) {
+        if (nearPack) {
+          const totalItems = nearPack.items.reduce((sum, s) => sum + s.count, 0);
+          inventoryUi.setInteractPrompt(
+            `Recover Dropped Pack (${totalItems} item${totalItems === 1 ? '' : 's'})`,
+            () => recoverDroppedPack(nearPack),
+          );
+        } else if (nearDoor && nearInst) {
           const nextTier = buildings.getNextTierDef(nearInst);
           inventoryUi.setInteractPrompt(
             nearDoor.label,
