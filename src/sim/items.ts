@@ -15,6 +15,7 @@ export interface ItemDef {
   readonly iconPath: string;
   readonly description: string;
   readonly chopPower?: number;
+  readonly minePower?: number;
   readonly attackPower?: number;
   readonly healAmount?: number;
 }
@@ -25,6 +26,7 @@ export type ItemId =
   | 'stone_pickaxe'
   | 'timber_log'
   | 'rough_stone'
+  | 'iron_ore'
   | 'tree_sapling'
   | 'wild_berries'
   | 'red_mushroom';
@@ -57,7 +59,8 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     toolKind: 'pickaxe',
     maxStack: 1,
     iconPath: '/assets/icons/icon_pickaxe.png',
-    description: 'Heavy iron pick for breaking mossy highland boulders and ore seams.',
+    description: 'Heavy forged pick for breaking highland boulders and mining surface iron ore deposits.',
+    minePower: 1,
   },
   timber_log: {
     id: 'timber_log',
@@ -74,6 +77,14 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     maxStack: 99,
     iconPath: '/assets/icons/icon_stone.png',
     description: 'Weathered grey limestone chunks for hearths, foundations, and stonework.',
+  },
+  iron_ore: {
+    id: 'iron_ore',
+    name: 'Raw Iron Ore',
+    category: 'resource',
+    maxStack: 99,
+    iconPath: '/assets/icons/icon_iron_ore.png',
+    description: 'Dense hematite-veined ironstone mined from highland outcrops. Smelt into iron bars at a forge.',
   },
   tree_sapling: {
     id: 'tree_sapling',

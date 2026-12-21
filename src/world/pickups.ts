@@ -33,6 +33,7 @@ export class PickupSystem {
     this.textures.timber_log = buildSpriteTextureFromImage(atlas.pickupWood, { shadow });
     this.textures.tree_sapling = buildSpriteTextureFromImage(atlas.pickupSapling, { shadow });
     this.textures.rough_stone = buildSpriteTextureFromImage(atlas.pickupStone, { shadow });
+    this.textures.iron_ore = buildSpriteTextureFromImage(atlas.pickupIronOre, { shadow });
     this.textures.wild_berries = buildSpriteTextureFromImage(atlas.pickupBerries, { shadow });
     this.textures.red_mushroom = buildSpriteTextureFromImage(atlas.pickupMushroom, { shadow });
   }

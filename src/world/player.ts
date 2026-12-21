@@ -202,6 +202,36 @@ export class Player {
     }
   }
 
+  /** Burst crisp stone chips, metallic pickaxe sparks & hematite ore flecks at a mined rock/ore node */
+  spawnMineBurst(worldX: number, worldY: number, shattered: boolean, isIron: boolean): void {
+    const count = shattered ? 18 : 10;
+    for (let i = 0; i < count; i++) {
+      const isSpark = i % 4 === 0;
+      const col = isSpark
+        ? i % 8 === 0
+          ? PALETTE.ivory
+          : PALETTE.amberBase
+        : isIron && i % 3 === 1
+          ? i % 2 === 0
+            ? PALETTE.brickLight
+            : PALETTE.brickBase
+          : i % 2 === 0
+            ? PALETTE.stoneLight
+            : PALETTE.stoneMid;
+      this.particles.push({
+        x: worldX + (Math.random() - 0.5) * (shattered ? 26 : 14),
+        y: worldY + (Math.random() - 0.5) * (shattered ? 16 : 8),
+        vx: (Math.random() - 0.5) * (shattered ? 84 : 60),
+        vy: -(22 + Math.random() * (shattered ? 48 : 30)),
+        gravity: isSpark ? 75 : 145,
+        age: 0,
+        life: (isSpark ? 0.24 : 0.32) + Math.random() * 0.18,
+        size: isSpark ? 1 : Math.random() > 0.4 ? 2 : 1,
+        color: col,
+      });
+    }
+  }
+
   private spawnStrikeSparks(kind: 'slash' | 'tool'): void {
     const f = FACING_TILE_VECTORS[this.facing];
     const impact = tileToScreen(this.tx + f.dx * 0.65, this.ty + f.dy * 0.65, this.z);

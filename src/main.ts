@@ -249,23 +249,48 @@ async function bootstrap(): Promise<void> {
     }
   };
 
-  // Wire active Quickbar tool/weapon usage + Axe-gated tree chopping!
+  // Wire active Quickbar tool/weapon usage: Axe -> trees/stumps, Pickaxe -> rocks & iron ore deposits!
   player.onToolImpact = () => {
     if (activeScene !== 'overworld') return;
     const sel = inventory.getSelectedEntry();
-    if (sel?.def.toolKind !== 'axe') return;
-    const tree = world.findChoppableInFront(player.tx, player.ty, player.facing);
-    if (!tree) return;
-    const res = world.chopTarget(tree, sel.def.chopPower ?? 1);
-    player.spawnChopBurst(res.hitWorldX, res.hitWorldY, res.felled);
-    if (res.felled) {
-      for (const drop of res.drops) {
-        pickups.spawnDrop(drop.itemId, drop.count, res.dropTx, res.dropTy);
+    if (sel?.def.toolKind === 'axe') {
+      const tree = world.findChoppableInFront(player.tx, player.ty, player.facing);
+      if (tree) {
+        const res = world.chopTarget(tree, sel.def.chopPower ?? 1);
+        player.spawnChopBurst(res.hitWorldX, res.hitWorldY, res.felled);
+        if (res.felled) {
+          for (const drop of res.drops) {
+            pickups.spawnDrop(drop.itemId, drop.count, res.dropTx, res.dropTy);
+          }
+          if (!res.wasStump) {
+            inventoryUi.showToast('Tree felled! Collect the Timber Logs & Sapling.');
+          } else {
+            inventoryUi.showToast('Stump cleared! (+1 Timber Log)');
+          }
+        }
+      } else if (world.findMinableInFront(player.tx, player.ty, player.facing)) {
+        inventoryUi.showToast('Equip Iron Pickaxe (Key 2) to mine rocks & iron ore!');
       }
-      if (!res.wasStump) {
-        inventoryUi.showToast('Tree felled! Collect the Timber Logs & Sapling.');
-      } else {
-        inventoryUi.showToast('Stump cleared! (+1 Timber Log)');
+      return;
+    }
+
+    if (sel?.def.toolKind === 'pickaxe') {
+      const rock = world.findMinableInFront(player.tx, player.ty, player.facing);
+      if (rock) {
+        const res = world.mineTarget(rock, sel.def.minePower ?? 1);
+        player.spawnMineBurst(res.hitWorldX, res.hitWorldY, res.shattered, res.isIron);
+        if (res.shattered) {
+          for (const drop of res.drops) {
+            pickups.spawnDrop(drop.itemId, drop.count, res.dropTx, res.dropTy);
+          }
+          if (res.isIron) {
+            inventoryUi.showToast('Iron deposit mined! Collect Raw Iron Ore & Stone.');
+          } else {
+            inventoryUi.showToast('Boulder broken! Collect the Highland Stone.');
+          }
+        }
+      } else if (world.findChoppableInFront(player.tx, player.ty, player.facing)) {
+        inventoryUi.showToast("Equip Woodsman's Axe (Key 1) to chop trees!");
       }
     }
   };
@@ -277,22 +302,24 @@ async function bootstrap(): Promise<void> {
   input.onAction('use', () => {
     if (activeScene !== 'overworld') return;
     const sel = inventory.getSelectedEntry();
-    if (sel?.def.toolKind === 'axe') {
+    if (sel?.def.toolKind === 'axe' || sel?.def.toolKind === 'pickaxe') {
       player.triggerAction('tool', input);
       return;
     }
     if (sel?.def.toolKind === 'sword') {
-      const nearbyTree = world.findChoppableInFront(player.tx, player.ty, player.facing);
-      if (nearbyTree) {
+      if (world.findChoppableInFront(player.tx, player.ty, player.facing)) {
         inventoryUi.showToast("Equip Woodsman's Axe (Key 1) to chop trees!");
+      } else if (world.findMinableInFront(player.tx, player.ty, player.facing)) {
+        inventoryUi.showToast('Equip Iron Pickaxe (Key 2) to mine rocks & iron ore!');
       }
       player.triggerAction('attack', input);
       return;
     }
     // No action bound to this item (or empty slot): never trigger a fallback tool/axe swing!
-    const nearbyTree = world.findChoppableInFront(player.tx, player.ty, player.facing);
-    if (nearbyTree) {
+    if (world.findChoppableInFront(player.tx, player.ty, player.facing)) {
       inventoryUi.showToast("Requires Woodsman's Axe (Key 1) to chop trees!");
+    } else if (world.findMinableInFront(player.tx, player.ty, player.facing)) {
+      inventoryUi.showToast('Requires Iron Pickaxe (Key 2) to mine rocks & iron ore!');
     }
   });
   input.onAction('dodge', () => {

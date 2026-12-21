@@ -48,6 +48,7 @@ const SPRITE_COLLIDERS: Partial<Record<PropDef['kind'], RawColliderSpec>> = {
   campBench: { cx: 34, cy: 31, rx: 28, ry: 13 },
   campSupplies: { cx: 28, cy: 32, rx: 21, ry: 11 },
   boulderCluster: { cx: 28, cy: 31, rx: 21, ry: 10 },
+  ironOreNode: { cx: 28, cy: 31, rx: 21, ry: 10 },
   fallenLog: { cx: 29, cy: 31, rx: 24, ry: 11 },
   treeStump: { cx: 25, cy: 27, rx: 13, ry: 6.5 },
   forestOak: { cx: 50, cy: 124, rx: 12, ry: 6 },
@@ -64,6 +65,7 @@ export interface PropDef {
     | 'campBench'
     | 'campSupplies'
     | 'boulderCluster'
+    | 'ironOreNode'
     | 'fallenLog'
     | 'treeStump'
     | 'forestOak'
@@ -109,6 +111,16 @@ export interface ChopResult {
   dropTy: number;
 }
 
+export interface MineResult {
+  hitWorldX: number;
+  hitWorldY: number;
+  shattered: boolean;
+  isIron: boolean;
+  drops: Array<{ itemId: ItemId; count: number }>;
+  dropTx: number;
+  dropTy: number;
+}
+
 /** Exact flame pixel socket measured inside public/assets/sprites/campfire.png (43x58) */
 const CAMPFIRE_FLAME_SOCKET = { x: 21, y: 36 };
 
@@ -132,6 +144,7 @@ export class WorldMap implements WalkableWorld {
   private readonly atlas: RawImageAtlas;
   private envTextures!: EnvTextureSet;
   private spawnedProps: SpawnedProp[] = [];
+  private readonly removedPropIds = new Set<string>();
   private groundGlows: Sprite[] = [];
   private pondRippleLayer = new Graphics();
   private damageBarLayer = new Graphics();
@@ -267,15 +280,24 @@ export class WorldMap implements WalkableWorld {
       anchorY: 0.82,
     });
 
-    // 5. Light, Intentional Clearing Accents tucked cleanly along pond banks & outer forest edge (zero floor clutter!)
+    // 5. Light, Intentional Clearing Accents + Minable Highland Rock Boulders & Surface Iron Ore Deposits
     const clearingDecor: Array<[PropDef['kind'], number, number]> = [
       ['fallenLog', 21.6, 30.8],
       ['treeStump', 22.8, 32.8],
+      // Minable Highland Stone boulders
       ['boulderCluster', 31.6, 23.4],
       ['boulderCluster', 37.6, 29.8],
+      ['boulderCluster', 20.6, 25.8],
+      ['boulderCluster', 32.6, 35.8],
+      // Minable surface Iron Ore outcrops (rarer metals await in enterable caves later!)
+      ['ironOreNode', 30.2, 21.4],
+      ['ironOreNode', 36.6, 26.2],
+      ['ironOreNode', 20.0, 32.8],
+      ['ironOreNode', 35.2, 35.6],
+      // Natural woodland foliage
       ['berryBush', 21.8, 23.6],
       ['berryBush', 37.2, 33.4],
-      ['berryBush', 28.6, 22.2],
+      ['berryBush', 27.4, 21.8],
       ['fernFlowers', 31.4, 33.4],
       ['fernFlowers', 36.2, 27.8],
       ['fernFlowers', 22.0, 28.6],
@@ -283,7 +305,11 @@ export class WorldMap implements WalkableWorld {
       ['mushrooms', 36.8, 32.2],
     ];
 
+    const rockSites: Array<{ tx: number; ty: number }> = [];
     clearingDecor.forEach(([kind, tx, ty], i) => {
+      if (kind === 'boulderCluster' || kind === 'ironOreNode') {
+        rockSites.push({ tx, ty });
+      }
       this.props.push({
         id: `decor-${i}`,
         kind,
@@ -330,6 +356,9 @@ export class WorldMap implements WalkableWorld {
         const onNeTrail = tx > cx + 1 && ty < cy - 1 && Math.abs((tx - cx) + (ty - cy)) < 2.2 && clearDist < 1.55;
         const onSwTrail = tx < cx - 1 && ty > cy + 1 && Math.abs((tx - cx) + (ty - cy)) < 2.2 && clearDist < 1.55;
         if (onNeTrail || onSwTrail) continue;
+
+        // Keep trees clear of manually placed minable boulders & iron ore deposits
+        if (rockSites.some((r) => Math.hypot(tx - r.tx, ty - r.ty) < 2.2)) continue;
 
         // Slightly sparser right around the clearing edge, denser deeper into the woods
         const roll = hash2D(Math.floor(gx * 7), Math.floor(gy * 7), 307);
@@ -456,7 +485,7 @@ export class WorldMap implements WalkableWorld {
     // 3. Spawn all palette-locked forest camp & woodland sprites + campfire/tent glows
     for (const def of this.props) {
       const saved = prevState.get(def.id);
-      if (saved?.removed) continue;
+      if (this.removedPropIds.has(def.id) || saved?.removed) continue;
       if (saved) def.kind = saved.kind;
 
       const tex = this.envTextures[def.kind];
@@ -557,6 +586,10 @@ export class WorldMap implements WalkableWorld {
       case 'cypressTree':
       case 'treeStump':
         return 2; // 1 visible crack stage -> fells/clears on 2nd chop!
+      case 'boulderCluster':
+        return 3; // 2 visible stone fracture stages -> shatters cleanly on 3rd pickaxe strike!
+      case 'ironOreNode':
+        return 4; // 3 visible fracture stages -> rich ironstone shatters on 4th pickaxe strike!
       default:
         return 0;
     }
@@ -570,6 +603,87 @@ export class WorldMap implements WalkableWorld {
       kind === 'cypressTree' ||
       kind === 'treeStump'
     );
+  }
+
+  private isMinableKind(kind: PropDef['kind']): boolean {
+    return kind === 'boulderCluster' || kind === 'ironOreNode';
+  }
+
+  /** Finds the closest minable boulder or iron ore deposit in front of the player */
+  findMinableInFront(playerTx: number, playerTy: number, facing: FacingDir): SpawnedProp | null {
+    const dirVec: Record<FacingDir, { dx: number; dy: number }> = {
+      SE: { dx: 1, dy: 0 },
+      SW: { dx: 0, dy: 1 },
+      NE: { dx: 0, dy: -1 },
+      NW: { dx: -1, dy: 0 },
+    };
+    const f = dirVec[facing];
+    const pPos = tileToScreen(playerTx, playerTy, 0);
+    const probePos = tileToScreen(playerTx + f.dx * 0.85, playerTy + f.dy * 0.85, 0);
+
+    let bestInCone: SpawnedProp | null = null;
+    let bestConeScore = Infinity;
+    let bestAdjacent: SpawnedProp | null = null;
+    let bestAdjDist = Infinity;
+
+    for (const sp of this.spawnedProps) {
+      if (sp.removed || !this.isMinableKind(sp.def.kind)) continue;
+      // Boulders have wider grounded footprints (rx=21px), so allow comfortable adjacent pickaxe reach
+      const distPlayer = Math.hypot(sp.colX - pPos.x, (sp.colY - pPos.y) * 2);
+      if (distPlayer > 78) continue;
+
+      if (distPlayer < 50 && distPlayer < bestAdjDist) {
+        bestAdjDist = distPlayer;
+        bestAdjacent = sp;
+      }
+
+      const distProbe = Math.hypot(sp.colX - probePos.x, (sp.colY - probePos.y) * 2);
+      if (distProbe <= 62) {
+        const score = distProbe * 0.72 + distPlayer * 0.28;
+        if (score < bestConeScore) {
+          bestConeScore = score;
+          bestInCone = sp;
+        }
+      }
+    }
+    return bestInCone ?? bestAdjacent;
+  }
+
+  /** Applies a Pickaxe strike to a boulder or iron ore deposit; shatters & returns stone/ore drops! */
+  mineTarget(sp: SpawnedProp, minePower: number): MineResult {
+    const isIron = sp.def.kind === 'ironOreNode';
+    sp.hp = Math.max(0, sp.hp - minePower);
+    sp.shakeTimer = 0.24;
+
+    const hitWorldX = sp.colX;
+    const hitWorldY = sp.colY - 12;
+    const drops: Array<{ itemId: ItemId; count: number }> = [];
+    let shattered = false;
+
+    if (sp.hp <= 0) {
+      shattered = true;
+      if (isIron) {
+        drops.push({ itemId: 'iron_ore', count: 3 });
+        drops.push({ itemId: 'rough_stone', count: 2 });
+      } else {
+        drops.push({ itemId: 'rough_stone', count: 3 });
+      }
+      sp.removed = true;
+      this.removedPropIds.add(sp.def.id);
+      this.syncPropCollider(sp);
+      this.objectLayer.removeChild(sp.sprite);
+    }
+
+    const dropTile = screenToTile(sp.colX, sp.colY, 0);
+    return {
+      hitWorldX,
+      hitWorldY,
+      shattered,
+      isIron,
+      drops,
+      dropTx: dropTile.x,
+      dropTy: dropTile.y,
+    };
   }
 
   /** Finds the closest choppable tree or stump using exact raw-PNG grounded trunk centers */
@@ -655,6 +769,7 @@ export class WorldMap implements WalkableWorld {
         // Chopping the remaining stump removes its collider & clears the ground cleanly for building!
         drops.push({ itemId: 'timber_log', count: 1 });
         sp.removed = true;
+        this.removedPropIds.add(sp.def.id);
         this.syncPropCollider(sp);
         this.objectLayer.removeChild(sp.sprite);
       }
@@ -785,16 +900,46 @@ export class WorldMap implements WalkableWorld {
         sp.sprite.x = sp.baseX;
       }
 
-      // Diegetic 2-stage pixel-art chop wedge & bark cracks carved directly onto the exact PNG trunk!
+      // Diegetic 2-to-3 stage pixel-art cracks carved directly onto damaged trees, stumps, boulders & iron ore!
       if (sp.maxHp > 0 && sp.hp > 0 && sp.hp < sp.maxHp) {
         const hitsTaken = sp.maxHp - sp.hp;
-        const stage = sp.maxHp <= 2 ? 2 : hitsTaken >= 2 ? 2 : 1;
+        const isRock = this.isMinableKind(sp.def.kind);
         const isStump = sp.def.kind === 'treeStump';
         const shakeDx = sp.sprite.x - sp.baseX;
         const cx = Math.round(sp.colX + shakeDx);
-        const cy = Math.round(sp.colY - (isStump ? 8 : 10));
+        const cy = Math.round(sp.colY - (isRock ? 13 : isStump ? 8 : 10));
 
-        if (isStump) {
+        if (isRock) {
+          // Stage 1: Initial jagged stone fracture from upper crest down the rock face
+          const stage = sp.maxHp >= 4 ? Math.min(3, hitsTaken) : Math.min(2, hitsTaken);
+          const chipCol = sp.def.kind === 'ironOreNode' ? PALETTE.ivory : PALETTE.plasterBase;
+          this.damageBarLayer.rect(cx - 2, cy - 7, 1, 4).fill({ color: PALETTE.ink });
+          this.damageBarLayer.rect(cx - 1, cy - 4, 2, 2).fill({ color: PALETTE.ink });
+          this.damageBarLayer.rect(cx, cy - 2, 1, 4).fill({ color: PALETTE.ink });
+          this.damageBarLayer.rect(cx - 1, cy - 6, 1, 2).fill({ color: chipCol });
+          this.damageBarLayer.rect(cx + 1, cy - 2, 1, 2).fill({ color: chipCol });
+
+          // Stage 2: Deep branching fault line splitting left & right faces of the boulder
+          if (stage >= 2) {
+            this.damageBarLayer.rect(cx - 7, cy - 3, 5, 1).fill({ color: PALETTE.ink });
+            this.damageBarLayer.rect(cx - 10, cy - 2, 4, 1).fill({ color: PALETTE.ink });
+            this.damageBarLayer.rect(cx - 9, cy - 1, 3, 1).fill({ color: chipCol });
+            this.damageBarLayer.rect(cx + 1, cy - 1, 5, 1).fill({ color: PALETTE.ink });
+            this.damageBarLayer.rect(cx + 5, cy, 4, 1).fill({ color: PALETTE.ink });
+            this.damageBarLayer.rect(cx + 4, cy + 1, 3, 1).fill({ color: chipCol });
+            this.damageBarLayer.rect(cx - 1, cy + 2, 2, 4).fill({ color: PALETTE.ink });
+          }
+
+          // Stage 3 (Iron Ore heavy seam): Webbed shatter cracks ready to burst open on the next strike!
+          if (stage >= 3) {
+            this.damageBarLayer.rect(cx - 5, cy + 1, 4, 2).fill({ color: PALETTE.ink });
+            this.damageBarLayer.rect(cx - 4, cy + 2, 3, 1).fill({ color: PALETTE.brickLight });
+            this.damageBarLayer.rect(cx + 4, cy - 6, 1, 4).fill({ color: PALETTE.ink });
+            this.damageBarLayer.rect(cx + 5, cy - 5, 1, 2).fill({ color: chipCol });
+            this.damageBarLayer.rect(cx - 7, cy - 7, 2, 3).fill({ color: PALETTE.ink });
+            this.damageBarLayer.rect(cx + 2, cy + 3, 5, 1).fill({ color: PALETTE.ink });
+          }
+        } else if (isStump) {
           // Crisp splitting crack across the cut rings of the stump
           this.damageBarLayer.rect(cx - 5, cy - 1, 4, 1).fill({ color: PALETTE.ink });
           this.damageBarLayer.rect(cx - 1, cy, 4, 1).fill({ color: PALETTE.ink });
@@ -802,6 +947,7 @@ export class WorldMap implements WalkableWorld {
           this.damageBarLayer.rect(cx - 4, cy, 3, 1).fill({ color: PALETTE.dirtLight });
           this.damageBarLayer.rect(cx, cy + 1, 3, 1).fill({ color: PALETTE.dirtLight });
         } else {
+          const stage = sp.maxHp <= 2 ? 2 : hitsTaken >= 2 ? 2 : 1;
           // Stage 1: Fresh diagonal axe bite on left side of trunk with exposed pale heartwood
           this.damageBarLayer.rect(cx - 6, cy - 1, 5, 3).fill({ color: PALETTE.ink });
           this.damageBarLayer.rect(cx - 5, cy, 4, 1).fill({ color: PALETTE.dirtLight });

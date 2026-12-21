@@ -12,6 +12,7 @@ export interface EnvTextureSet {
   campSupplies: Texture;
   forestPond: Texture;
   boulderCluster: Texture;
+  ironOreNode: Texture;
   fallenLog: Texture;
   treeStump: Texture;
   forestOak: Texture;
@@ -117,6 +118,11 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     shadow: { rx: 24, ry: 9, offsetX: 5, offsetY: -4, alpha: 0.28 },
   });
 
+  const ironOreNode = buildSpriteTextureFromImage(atlas.ironOreNode, {
+    winterRoofSnow: isWinter,
+    shadow: { rx: 24, ry: 9, offsetX: 5, offsetY: -4, alpha: 0.28 },
+  });
+
   const fallenLog = buildSpriteTextureFromImage(atlas.fallenLog, {
     seasonFoliage: season,
     winterRoofSnow: isWinter,
@@ -180,6 +186,7 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     campSupplies,
     forestPond,
     boulderCluster,
+    ironOreNode,
     fallenLog,
     treeStump,
     forestOak,

@@ -28,10 +28,11 @@ export class PlayerInventory {
   private readonly listeners = new Set<InventoryListener>();
 
   constructor() {
-    // Starter loadout: Woodsman's Axe (slot 1) & Frontier Short Sword (slot 2)
+    // Starter loadout: Axe (1), Pickaxe (2), Short Sword (3), Wild Berries (4)
     this.slots[0] = { itemId: 'hand_axe', count: 1 };
-    this.slots[1] = { itemId: 'rustic_sword', count: 1 };
-    this.slots[2] = { itemId: 'wild_berries', count: 4 };
+    this.slots[1] = { itemId: 'stone_pickaxe', count: 1 };
+    this.slots[2] = { itemId: 'rustic_sword', count: 1 };
+    this.slots[3] = { itemId: 'wild_berries', count: 4 };
   }
 
   get unlockedSlotCount(): number {

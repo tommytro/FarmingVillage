@@ -15,6 +15,7 @@ export const SPRITE_PATHS = {
   campSupplies: '/assets/sprites/camp_supplies.png',
   forestPond: '/assets/sprites/forest_pond.png',
   boulderCluster: '/assets/sprites/boulder_cluster.png',
+  ironOreNode: '/assets/sprites/iron_ore_node.png',
   fallenLog: '/assets/sprites/fallen_log.png',
   treeStump: '/assets/sprites/tree_stump.png',
   forestOak: '/assets/sprites/forest_oak.png',
@@ -31,6 +32,7 @@ export const SPRITE_PATHS = {
   pickupWood: '/assets/sprites/pickup_wood.png',
   pickupSapling: '/assets/sprites/pickup_sapling.png',
   pickupStone: '/assets/sprites/pickup_stone.png',
+  pickupIronOre: '/assets/sprites/pickup_iron_ore.png',
   pickupBerries: '/assets/sprites/pickup_berries.png',
   pickupMushroom: '/assets/sprites/pickup_mushroom.png',
   // Seamless Palette-Locked Forest Ground Swatches
