@@ -45,9 +45,9 @@ const ACTION_DURATIONS: Record<'attack' | 'tool' | 'dodge', number[]> = {
 };
 
 export class Player {
-  /** Position in continuous isometric tile coordinates */
-  tx = 9.5;
-  ty = 9.6;
+  /** Position in continuous isometric tile coordinates (starts in the open forest camp clearing) */
+  tx = 27.2;
+  ty = 28.2;
   z = 0;
 
   facing: FacingDir = 'SE';

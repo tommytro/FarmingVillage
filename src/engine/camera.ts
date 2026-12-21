@@ -1,29 +1,33 @@
 import type { Application, Container } from 'pixi.js';
 
 /**
- * Art Bible v1.1 Integer Zoom Tiers (exact 16:9 integer scaling on 720p/1080p/1440p/4K)
+ * Art Bible v1.1 Full-Viewport Adaptive Integer Zoom Tiers:
+ * Picks exact integer pixel scale `S` from window height + target vertical logical height,
+ * then dynamically expands logical width/height to fill 100% of ANY screen (4:3, 16:9, 21:9, 32:9+)
+ * with zero black bars, zero stretching, and zero mixels.
  */
 export type ZoomTier = 'closeup' | 'standard' | 'overview';
 
-export const ZOOM_TIERS: Record<ZoomTier, { width: number; height: number; label: string }> = {
-  closeup: { width: 480, height: 270, label: 'Close-Up (480×270)' },
-  standard: { width: 640, height: 360, label: 'Standard (640×360)' },
-  overview: { width: 960, height: 540, label: 'City View (960×540)' },
+export const ZOOM_TIERS: Record<ZoomTier, { targetH: number; label: string }> = {
+  closeup: { targetH: 270, label: 'Close-Up (~270p)' },
+  standard: { targetH: 360, label: 'Standard (~360p)' },
+  overview: { targetH: 540, label: 'Overview (~540p)' },
 };
 
-/**
- * Zero-Jitter Pixel-Art Smooth Camera:
- * Renders the canvas at the exact integer-scaled display size (viewW * scale x viewH * scale)
- * with nearest-neighbor sprites scaled by exact integer `scale`.
- * Every art pixel stays a razor-sharp `scale x scale` square (zero mixels/blur),
- * while camera & character motion pan smoothly 1 physical pixel at a time—completely
- * eliminating diagonal 3px/4px staircase judder!
- */
+export interface CameraBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
 export class PixelCamera {
   tier: ZoomTier = 'closeup';
   x = 0;
   y = 0;
-  scale = 1;
+  scale = 2;
+  viewportWidth = 480;
+  viewportHeight = 270;
 
   private readonly app: Application;
   private readonly worldContainer: Container;
@@ -31,6 +35,8 @@ export class PixelCamera {
   private readonly lightingLayer: Container;
   private readonly weatherLayer: Container;
   private readonly canvas: HTMLCanvasElement;
+  private readonly onResizeCallback?: (viewW: number, viewH: number) => void;
+  private bounds: CameraBounds | null = null;
 
   constructor(
     app: Application,
@@ -38,6 +44,7 @@ export class PixelCamera {
     worldGlowContainer: Container,
     lightingLayer: Container,
     weatherLayer: Container,
+    onResize?: (viewW: number, viewH: number) => void,
   ) {
     this.app = app;
     this.worldContainer = worldContainer;
@@ -45,16 +52,14 @@ export class PixelCamera {
     this.lightingLayer = lightingLayer;
     this.weatherLayer = weatherLayer;
     this.canvas = app.canvas;
+    this.onResizeCallback = onResize;
     window.addEventListener('resize', this.fitToWindow);
     this.applyTier('closeup');
   }
 
-  get viewportWidth(): number {
-    return ZOOM_TIERS[this.tier].width;
-  }
-
-  get viewportHeight(): number {
-    return ZOOM_TIERS[this.tier].height;
+  setWorldBounds(bounds: CameraBounds): void {
+    this.bounds = bounds;
+    this.applyWorldTransform();
   }
 
   applyTier(tier: ZoomTier): void {
@@ -63,52 +68,57 @@ export class PixelCamera {
   }
 
   /**
-   * Computes the largest exact integer display scale fitting the browser window,
-   * resizes the PixiJS renderer to exact physical display pixels (viewW*scale x viewH*scale),
-   * and applies exact integer scale to world & screen-effect containers.
+   * Computes exact integer art pixel scale from the current window height,
+   * then fills 100% of the browser window at any aspect ratio (4:3, 16:9, 21:9, 32:9+)
+   * with razor-sharp SxS square art pixels and smooth physical-pixel camera panning.
    */
   fitToWindow = (): void => {
-    const { width, height } = ZOOM_TIERS[this.tier];
-    const maxScaleX = Math.floor(window.innerWidth / width);
-    const maxScaleY = Math.floor(window.innerHeight / height);
-    const cssScale = Math.max(1, Math.min(maxScaleX, maxScaleY));
+    const { targetH } = ZOOM_TIERS[this.tier];
+    const winW = Math.max(320, window.innerWidth);
+    const winH = Math.max(200, window.innerHeight);
 
-    // Use at least 2x internal pixel resolution even in wide City View so camera panning stays smooth
+    // Exact integer CSS pixel scale anchored to vertical density
+    const cssScale = Math.max(1, Math.round(winH / targetH));
+    // Always keep at least 2x internal canvas resolution so diagonal camera panning is silky smooth
     const renderScale = Math.max(2, cssScale);
+
+    const viewW = Math.ceil(winW / cssScale);
+    const viewH = Math.ceil(winH / cssScale);
+
     this.scale = renderScale;
+    this.viewportWidth = viewW;
+    this.viewportHeight = viewH;
 
-    const pxW = width * renderScale;
-    const pxH = height * renderScale;
-    this.app.renderer.resize(pxW, pxH);
+    this.app.renderer.resize(viewW * renderScale, viewH * renderScale);
 
-    this.canvas.style.width = `${width * cssScale}px`;
-    this.canvas.style.height = `${height * cssScale}px`;
+    // Fill 100% of the viewport cleanly (CSS pixels = viewW*cssScale x viewH*cssScale >= winW x winH)
+    this.canvas.style.width = `${viewW * cssScale}px`;
+    this.canvas.style.height = `${viewH * cssScale}px`;
 
     this.worldContainer.scale.set(renderScale);
     this.worldGlowContainer.scale.set(renderScale);
     this.lightingLayer.scale.set(renderScale);
     this.weatherLayer.scale.set(renderScale);
+
+    this.onResizeCallback?.(viewW, viewH);
     this.applyWorldTransform();
   };
 
-  /** Smoothly tracks target in logical world coordinates with clean hamlet-bounds framing */
+  /** Smoothly tracks target in logical world coordinates, clamped safely inside forested world bounds */
   follow(targetX: number, targetY: number, dt: number, instant = false): void {
-    const { width, height } = ZOOM_TIERS[this.tier];
-
-    // Full 20x20 hamlet bounds including cottage roof/chimney (-70) and bottom diorama skirt (+500)
     let clampedX = targetX;
     let clampedY = targetY;
-    if (this.tier === 'overview') {
-      // City View (960x540): frame the whole village cleanly without clipping cottage chimney or drifting into void
-      clampedX = Math.max(-24, Math.min(24, targetX * 0.12));
-      clampedY = 216 + Math.max(-12, Math.min(12, (targetY - 216) * 0.08));
-    } else {
-      const minX = -480 + width / 2 - 16;
-      const maxX = 480 - width / 2 + 16;
-      const minY = -72 + height / 2;
-      const maxY = 506 - height / 2;
-      clampedX = minX <= maxX ? Math.max(minX, Math.min(maxX, targetX)) : 0;
-      clampedY = minY <= maxY ? Math.max(minY, Math.min(maxY, targetY)) : 216;
+
+    if (this.bounds) {
+      const halfW = this.viewportWidth / 2;
+      const halfH = this.viewportHeight / 2;
+      const loX = this.bounds.minX + halfW;
+      const hiX = this.bounds.maxX - halfW;
+      const loY = this.bounds.minY + halfH;
+      const hiY = this.bounds.maxY - halfH;
+
+      clampedX = loX <= hiX ? Math.max(loX, Math.min(hiX, targetX)) : (this.bounds.minX + this.bounds.maxX) / 2;
+      clampedY = loY <= hiY ? Math.max(loY, Math.min(hiY, targetY)) : (this.bounds.minY + this.bounds.maxY) / 2;
     }
 
     if (instant) {
@@ -123,10 +133,8 @@ export class PixelCamera {
   }
 
   private applyWorldTransform(): void {
-    const { width, height } = ZOOM_TIERS[this.tier];
-    // Snap to exact integer physical canvas pixels (1/scale logical precision = silky smooth!)
-    const wx = Math.round((width / 2 - this.x) * this.scale);
-    const wy = Math.round((height / 2 - this.y) * this.scale);
+    const wx = Math.round((this.viewportWidth / 2 - this.x) * this.scale);
+    const wy = Math.round((this.viewportHeight / 2 - this.y) * this.scale);
     this.worldContainer.x = wx;
     this.worldContainer.y = wy;
     this.worldGlowContainer.x = wx;

@@ -8,24 +8,30 @@ import type { Season } from '../engine/palette';
  */
 
 export const SPRITE_PATHS = {
-  cottageTier1: '/assets/sprites/cottage_tier1.png',
-  workshopTier0: '/assets/sprites/workshop_tier0.png',
-  treeOak: '/assets/sprites/tree_oak.png',
+  // Forest Starting Camp & Wilderness Sprites (Palette-Locked Clear-Sky Highland 40)
+  campTent: '/assets/sprites/camp_tent.png',
+  campfire: '/assets/sprites/campfire.png',
+  campBench: '/assets/sprites/camp_bench.png',
+  campSupplies: '/assets/sprites/camp_supplies.png',
+  forestPond: '/assets/sprites/forest_pond.png',
+  boulderCluster: '/assets/sprites/boulder_cluster.png',
+  fallenLog: '/assets/sprites/fallen_log.png',
+  treeStump: '/assets/sprites/tree_stump.png',
+  forestOak: '/assets/sprites/forest_oak.png',
+  forestWoodland: '/assets/sprites/forest_woodland.png',
+  forestPine: '/assets/sprites/forest_pine.png',
   treeCypress: '/assets/sprites/tree_cypress.png',
-  bush: '/assets/sprites/bush.png',
-  well: '/assets/sprites/well.png',
-  handcart: '/assets/sprites/handcart.png',
-  lanternPost: '/assets/sprites/lantern_post.png',
-  barrel: '/assets/sprites/barrel.png',
-  crate: '/assets/sprites/crate.png',
-  clayPots: '/assets/sprites/clay_pots.png',
+  berryBush: '/assets/sprites/berry_bush.png',
+  fernFlowers: '/assets/sprites/fern_flowers.png',
+  mushrooms: '/assets/sprites/mushrooms.png',
+  // Playable Hero Turnarounds (Palette-Locked)
   heroSE: '/assets/sprites/hero_se.png',
   heroNE: '/assets/sprites/hero_ne.png',
-  terrainGrass: '/assets/terrain/grass.png',
-  terrainDirt: '/assets/terrain/dirt.png',
-  terrainCobble: '/assets/terrain/cobble.png',
-  terrainStoneWall: '/assets/terrain/stone_wall.png',
-  stairsSW: '/assets/terrain/stairs_sw.png',
+  // Seamless Palette-Locked Forest Ground Swatches
+  forestGrass: '/assets/terrain/forest_grass.png',
+  forestMoss: '/assets/terrain/forest_moss.png',
+  forestDirt: '/assets/terrain/forest_dirt.png',
+  forestStones: '/assets/terrain/forest_stones.png',
 } as const;
 
 export type SpriteKey = keyof typeof SPRITE_PATHS;
@@ -58,6 +64,8 @@ export interface SpriteProcessOptions {
   isEvergreen?: boolean;
   /** Add crisp pixel snow dusting on upper sunlit surfaces in winter */
   winterRoofSnow?: boolean;
+  /** Freeze Highland teal pond water into crystalline winter ice */
+  winterWaterIce?: boolean;
   /** Optional grounded cast shadow ellipse underneath the sprite */
   shadow?: { rx: number; ry: number; offsetX?: number; offsetY?: number; alpha?: number };
 }
@@ -112,7 +120,7 @@ export function buildSpriteTextureFromImage(
   tctx.drawImage(img, 0, 0);
 
   const season = opts.seasonFoliage;
-  const needsPixelPass = (season && season !== 'summer') || opts.winterRoofSnow;
+  const needsPixelPass = (season && season !== 'summer') || opts.winterRoofSnow || opts.winterWaterIce;
 
   if (needsPixelPass) {
     const imgData = tctx.getImageData(0, 0, tmp.width, tmp.height);
@@ -174,12 +182,32 @@ export function buildSpriteTextureFromImage(
           }
         }
 
-        // Winter snow caps on upper roofs, awnings, well eaves, and stone stairs
-        if (opts.winterRoofSnow && y < tmp.height * 0.78) {
+        // Freeze Highland teal water pixels into smooth pale crystalline winter ice
+        if (opts.winterWaterIce) {
+          const isWaterTeal = b > r + 14 && g > r + 10 && b >= 85;
+          if (isWaterTeal) {
+            const band = (x + y * 2) % 37;
+            if (band === 0 || band === 1) {
+              r = 232;
+              g = 240;
+              b = 242;
+            } else if (b < 110) {
+              r = 143;
+              g = 162;
+              b = 178;
+            } else {
+              r = 198;
+              g = 214;
+              b = 224;
+            }
+          }
+        }
+
+        // Winter snow caps on upper roofs, tent ridge, boulders, and props
+        if (opts.winterRoofSnow && y < tmp.height * 0.72) {
           const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-          // Detect upward-facing silhouette rim (transparent pixel 1..4px directly above)
           let depthFromTop = 99;
-          for (let dy = 1; dy <= 4; dy++) {
+          for (let dy = 1; dy <= 5; dy++) {
             const upY = y - dy;
             if (upY < 0 || d[(upY * tmp.width + x) * 4 + 3] < 128) {
               depthFromTop = dy;
@@ -187,26 +215,20 @@ export function buildSpriteTextureFromImage(
             }
           }
           const isDarkOutline = lum < 36;
-          const isRoofWarm = r > b + 12 && r > 62 && g > 34;
-          const isStoneTop = Math.abs(r - b) < 26 && lum > 135;
-          const driftNoise = (x * 7 + y * 11 + Math.floor(x / 3) * 13) % 7;
-
-          if (!isDarkOutline) {
-            if (depthFromTop <= 3 && (depthFromTop <= 2 || driftNoise < 5)) {
-              // Crisp snow cap hugging roof ridges, eaves, awnings, and top ledges
-              const mix = depthFromTop === 1 ? 0.86 : 0.74;
+          const isWaterTeal = b > r + 14 && g > r + 10 && b >= 85;
+          if (!isDarkOutline && !isWaterTeal) {
+            const driftWave = Math.sin(x * 0.45) * 1.4;
+            if (depthFromTop <= 3.2 + driftWave) {
+              const mix = depthFromTop <= 2 ? 0.86 : 0.72;
               r = Math.round(r * (1 - mix) + 230 * mix);
               g = Math.round(g * (1 - mix) + 240 * mix);
               b = Math.round(b * (1 - mix) + 246 * mix);
-            } else if (y < tmp.height * 0.64 && (isRoofWarm || isStoneTop) && lum > 82) {
-              // Layered snow patches resting across sunlit roof shingles and stone treads
-              const patch = ((Math.floor(x / 2) * 3 + Math.floor(y / 2) * 5) % 6) < 4;
-              if (patch) {
-                const mix = lum > 125 ? 0.76 : 0.62;
-                r = Math.round(r * (1 - mix) + 224 * mix);
-                g = Math.round(g * (1 - mix) + 235 * mix);
-                b = Math.round(b * (1 - mix) + 244 * mix);
-              }
+            } else if (y < tmp.height * 0.55 && lum > 150) {
+              // Gentle smooth snow layer resting on sunlit upper tent/roof slopes
+              const mix = 0.55;
+              r = Math.round(r * (1 - mix) + 226 * mix);
+              g = Math.round(g * (1 - mix) + 236 * mix);
+              b = Math.round(b * (1 - mix) + 244 * mix);
             }
           }
         }

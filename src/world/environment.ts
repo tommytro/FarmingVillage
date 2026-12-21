@@ -1,5 +1,4 @@
 import { Container, Graphics } from 'pixi.js';
-import { screenToTile } from '../engine/iso';
 import { PALETTE } from '../engine/palette';
 
 export type TimePreset = 'dawn' | 'day' | 'dusk' | 'night';
@@ -26,6 +25,7 @@ interface SmokePuff {
   age: number;
   life: number;
   vx: number;
+  isEmber: boolean;
 }
 
 interface LightingGrade {
@@ -66,8 +66,8 @@ function lerpColor(c1: number, c2: number, t: number): number {
 }
 
 /**
- * Handles Day/Night color grading, emissive light strength, 1x pixel weather particles
- * clipped cleanly over the village island (with ground rain splashes), and cottage chimney smoke.
+ * Handles Day/Night color grading, emissive light strength, full-viewport 1x pixel weather
+ * (rain with ground splashes, winter snow), and rising campfire smoke + warm embers.
  */
 export class EnvironmentSystem {
   timeHours = 12.5; // 0..24
@@ -84,6 +84,7 @@ export class EnvironmentSystem {
   private splashes: RainSplash[] = [];
   private puffs: SmokePuff[] = [];
   private smokeTimer = 0;
+  private emberTimer = 0;
   private splashTimer = 0;
   private lastViewW = 480;
   private lastViewH = 270;
@@ -168,8 +169,8 @@ export class EnvironmentSystem {
     viewH: number,
     camX: number,
     camY: number,
-    chimneyX: number,
-    chimneyY: number,
+    fireX: number,
+    fireY: number,
   ): void {
     if (viewW !== this.lastViewW || viewH !== this.lastViewH) {
       this.lastViewW = viewW;
@@ -186,7 +187,6 @@ export class EnvironmentSystem {
     let alpha = grade.alpha;
     let emissive = grade.emissive;
 
-    // Weather ambient shift (cool overcast/rain cloud cover without milky haze)
     if (this.weather === 'overcast' || this.weather === 'rain') {
       const cloudWeight = this.weather === 'rain' ? 0.36 : 0.22;
       tint = lerpColor(tint, 0x62748c, cloudWeight);
@@ -199,21 +199,12 @@ export class EnvironmentSystem {
 
     this.emissiveStrength = emissive;
 
-    // Draw screen-space multiply ambient lighting grade
     this.lightingOverlay.clear();
     if (alpha > 0.01) {
       this.lightingOverlay.rect(0, 0, viewW, viewH).fill({ color: tint, alpha });
     }
 
-    // Helper: check if screen particle lies cleanly over the 20x20 village island diamond
-    const isOverIsland = (sx: number, sy: number): boolean => {
-      const wx = sx - viewW / 2 + camX;
-      const wy = sy - viewH / 2 + camY;
-      const t = screenToTile(wx, wy + 8, 0);
-      return t.x >= 0.0 && t.y >= 0.0 && t.x <= 20.0 && t.y <= 20.0;
-    };
-
-    // Draw crisp 1x logical pixel weather streaks / snow flakes clipped cleanly over the hamlet
+    // Full-viewport 1x logical pixel weather streaks / snow flakes
     this.weatherLayer.clear();
     if (this.weather === 'rain') {
       for (const p of this.particles) {
@@ -224,7 +215,6 @@ export class EnvironmentSystem {
           p.x = Math.random() * (viewW + 40);
         }
         if (p.x < -10) p.x += viewW + 20;
-        if (!isOverIsland(p.x, p.y)) continue;
 
         const ix = Math.round(p.x);
         const iy = Math.round(p.y);
@@ -244,7 +234,6 @@ export class EnvironmentSystem {
         }
         if (p.x < -4) p.x += viewW + 8;
         if (p.x > viewW + 4) p.x -= viewW + 8;
-        if (!isOverIsland(p.x, p.y)) continue;
 
         this.weatherLayer
           .rect(Math.round(p.x), Math.round(p.y), 1, 1)
@@ -252,17 +241,18 @@ export class EnvironmentSystem {
       }
     }
 
-    // Subtle 1x pixel ground rain splashes across the village during Rain
+    // Subtle 1x pixel rain ground splashes scattered across the visible camera clearing
     this.rainSplashLayer.clear();
     if (this.weather === 'rain') {
       this.splashTimer += dt;
-      while (this.splashTimer >= 0.035) {
-        this.splashTimer -= 0.035;
-        const rx = 1 + Math.random() * 18;
-        const ry = 1 + Math.random() * 18;
-        const wx = (rx - ry) * 24;
-        const wy = (rx + ry) * 12;
-        this.splashes.push({ wx, wy, age: 0, life: 0.24 });
+      while (this.splashTimer >= 0.03) {
+        this.splashTimer -= 0.03;
+        this.splashes.push({
+          wx: camX + (Math.random() - 0.5) * viewW,
+          wy: camY + (Math.random() - 0.5) * viewH,
+          age: 0,
+          life: 0.24,
+        });
       }
     }
     for (let i = this.splashes.length - 1; i >= 0; i--) {
@@ -275,7 +265,7 @@ export class EnvironmentSystem {
       const prog = sp.age / sp.life;
       const sx = Math.round(sp.wx);
       const sy = Math.round(sp.wy);
-      const a = (1 - prog) * 0.55;
+      const a = (1 - prog) * 0.52;
       if (prog < 0.45) {
         this.rainSplashLayer.rect(sx, sy, 2, 1).fill({ color: 0xcbe2ec, alpha: a });
       } else {
@@ -285,16 +275,29 @@ export class EnvironmentSystem {
       }
     }
 
-    // Cozy 1x pixel chimney smoke puffs rising gently from the Tier 1 Cottage
+    // Cozy 1x pixel campfire smoke & glowing embers rising from the camp hearth
     this.smokeTimer += dt;
-    if (this.smokeTimer >= 0.42) {
+    if (this.smokeTimer >= 0.36) {
       this.smokeTimer = 0;
       this.puffs.push({
-        x: chimneyX + (Math.random() - 0.5) * 2,
-        y: chimneyY,
+        x: fireX + (Math.random() - 0.5) * 4,
+        y: fireY - 4,
         age: 0,
-        life: 2.2 + Math.random() * 0.8,
-        vx: 4 + Math.random() * 3,
+        life: 2.0 + Math.random() * 0.7,
+        vx: 3 + Math.random() * 2.5,
+        isEmber: false,
+      });
+    }
+    this.emberTimer += dt;
+    if (this.emberTimer >= 0.28) {
+      this.emberTimer = 0;
+      this.puffs.push({
+        x: fireX + (Math.random() - 0.5) * 6,
+        y: fireY,
+        age: 0,
+        life: 0.9 + Math.random() * 0.5,
+        vx: (Math.random() - 0.35) * 8,
+        isEmber: true,
       });
     }
 
@@ -306,14 +309,19 @@ export class EnvironmentSystem {
         this.puffs.splice(i, 1);
         continue;
       }
-      pf.x += pf.vx * dt;
-      pf.y -= 9.5 * dt;
+      pf.x += (pf.vx + (pf.isEmber ? Math.sin(pf.age * 10) * 6 : 0)) * dt;
+      pf.y -= (pf.isEmber ? 18 : 11) * dt;
       const t = pf.age / pf.life;
-      const size = t < 0.35 ? 2 : t < 0.75 ? 3 : 2;
-      const puffAlpha = (1 - t) * 0.55;
-      this.smokeLayer
-        .rect(Math.round(pf.x), Math.round(pf.y), size, size)
-        .fill({ color: PALETTE.plasterLight, alpha: puffAlpha });
+      if (pf.isEmber) {
+        this.smokeLayer
+          .rect(Math.round(pf.x), Math.round(pf.y), 1, 1)
+          .fill({ color: t < 0.4 ? PALETTE.ivory : PALETTE.amberBase, alpha: (1 - t) * 0.9 });
+      } else {
+        const size = t < 0.35 ? 2 : t < 0.75 ? 3 : 2;
+        this.smokeLayer
+          .rect(Math.round(pf.x), Math.round(pf.y), size, size)
+          .fill({ color: PALETTE.plasterLight, alpha: (1 - t) * 0.42 });
+      }
     }
   }
 }

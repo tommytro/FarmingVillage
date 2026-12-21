@@ -1,7 +1,7 @@
 import './style.css';
 import { Application, Container, TextureSource } from 'pixi.js';
 import { loadAllSpriteImages } from './art/spriteLoader';
-import { PixelCamera, ZOOM_TIERS, type ZoomTier } from './engine/camera';
+import { PixelCamera, type ZoomTier } from './engine/camera';
 import { InputManager } from './engine/input';
 import type { Season } from './engine/palette';
 import { PrototypeHud } from './ui/hud';
@@ -23,9 +23,9 @@ async function bootstrap(): Promise<void> {
     (async () => {
       const a = new Application();
       await a.init({
-        width: ZOOM_TIERS.closeup.width,
-        height: ZOOM_TIERS.closeup.height,
-        backgroundColor: 0x243428,
+        width: 480,
+        height: 270,
+        backgroundColor: 0x1e322c,
         antialias: false,
         roundPixels: true,
         resolution: 1,
@@ -71,7 +71,18 @@ async function bootstrap(): Promise<void> {
   app.stage.addChild(worldGlowContainer);
   app.stage.addChild(weatherLayer);
 
-  const camera = new PixelCamera(app, worldContainer, worldGlowContainer, lightingLayer, weatherLayer);
+  let hud: PrototypeHud | null = null;
+  const camera = new PixelCamera(
+    app,
+    worldContainer,
+    worldGlowContainer,
+    lightingLayer,
+    weatherLayer,
+    (viewW, viewH) => {
+      hud?.setActiveZoom(camera.tier, viewW, viewH);
+    },
+  );
+  camera.setWorldBounds(world.cameraBounds);
   const input = new InputManager(app.canvas);
   const env = new EnvironmentSystem(lightingLayer, weatherLayer, worldEffectsLayer);
 
@@ -86,40 +97,40 @@ async function bootstrap(): Promise<void> {
 
   const setZoom = (tier: ZoomTier) => {
     camera.applyTier(tier);
-    hud.setActiveZoom(tier);
+    hud?.setActiveZoom(tier, camera.viewportWidth, camera.viewportHeight);
   };
 
   const setSeason = (season: Season) => {
     currentSeason = season;
     world.rebuildTextures(season);
+    camera.setWorldBounds(world.cameraBounds);
     // Keep player inside objectLayer after rebuild
     if (!world.objectLayer.children.includes(player.sprite)) {
       world.objectLayer.addChild(player.sprite);
     }
-    hud.setActiveSeason(season);
-    // Match cozy winter ambiance if switching into Winter from Clear
+    hud?.setActiveSeason(season);
     if (season === 'winter' && env.weather === 'rain') {
       env.setWeather('snow');
-      hud.setActiveWeather('snow');
+      hud?.setActiveWeather('snow');
     }
   };
 
   const setTimePreset = (preset: TimePreset) => {
     env.setTimePreset(preset);
-    hud.setActiveTime(preset);
+    hud?.setActiveTime(preset);
   };
 
   const setWeather = (weather: WeatherKind) => {
     env.setWeather(weather);
-    hud.setActiveWeather(weather);
+    hud?.setActiveWeather(weather);
   };
 
-  const hud = new PrototypeHud(hudEl, {
+  hud = new PrototypeHud(hudEl, {
     onSeasonChange: setSeason,
     onTimePreset: setTimePreset,
     onToggleAutoCycle: () => {
       env.autoCycle = !env.autoCycle;
-      hud.setActiveTime(env.autoCycle ? 'auto' : 'day');
+      hud?.setActiveTime(env.autoCycle ? 'auto' : 'day');
     },
     onWeatherChange: setWeather,
     onZoomChange: setZoom,
@@ -129,7 +140,7 @@ async function bootstrap(): Promise<void> {
   hud.setActiveSeason('summer');
   hud.setActiveTime('day');
   hud.setActiveWeather('clear');
-  hud.setActiveZoom('closeup');
+  hud.setActiveZoom('closeup', camera.viewportWidth, camera.viewportHeight);
 
   // Keyboard shortcuts for integer zoom tiers
   input.onPress('Digit1', () => setZoom('closeup'));
@@ -154,12 +165,12 @@ async function bootstrap(): Promise<void> {
       camera.viewportHeight,
       camera.x,
       camera.y,
-      world.chimneyWorldPos.x,
-      world.chimneyWorldPos.y,
+      world.campfireWorldPos.x,
+      world.campfireWorldPos.y,
     );
     world.update(dt, env.emissiveStrength, elapsedSec);
 
-    hud.updateStatus(
+    hud?.updateStatus(
       env.getFormattedTime(),
       player.tx,
       player.ty,

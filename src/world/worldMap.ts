@@ -1,41 +1,39 @@
 import { Container, Graphics, Sprite } from 'pixi.js';
 import { buildEnvTextures, type EnvTextureSet } from '../art/envSprites';
-import { buildSpriteTextureFromImage, type RawImageAtlas } from '../art/spriteLoader';
+import type { RawImageAtlas } from '../art/spriteLoader';
+import type { CameraBounds } from '../engine/camera';
 import { isoDepth, tileToScreen } from '../engine/iso';
 import { PALETTE, type Season } from '../engine/palette';
 import { hash2D } from '../engine/pixelCanvas';
-import { bakeOrganicTerrain } from './terrainBaker';
+import { bakeForestTerrain } from './terrainBaker';
 
-export type GroundKind = 'grass' | 'cobble' | 'dirt' | 'soil' | 'water' | 'stairs_sw';
+export type GroundKind = 'grass' | 'moss' | 'dirt' | 'stones';
 
 export interface MapTile {
   kind: GroundKind;
-  elevation: 0 | 1;
+  elevation: 0;
   solid: boolean;
-  variant: number;
 }
 
 export interface PropDef {
   id: string;
   kind:
-    | 'cottageTier1'
-    | 'workshopTier0'
-    | 'oakTree'
+    | 'campTent'
+    | 'campfire'
+    | 'campBench'
+    | 'campSupplies'
+    | 'boulderCluster'
+    | 'fallenLog'
+    | 'treeStump'
+    | 'forestOak'
+    | 'forestWoodland'
+    | 'forestPine'
     | 'cypressTree'
-    | 'bush'
-    | 'well'
-    | 'handcart'
-    | 'lanternPost'
-    | 'barrel'
-    | 'crate'
-    | 'clayPots'
-    | 'fenceNE'
-    | 'fenceNW'
-    | 'cropSprout'
-    | 'cropCabbage';
+    | 'berryBush'
+    | 'fernFlowers'
+    | 'mushrooms';
   tx: number;
   ty: number;
-  z: number;
   solidTiles?: Array<[number, number]>;
   anchorX: number;
   anchorY: number;
@@ -48,15 +46,16 @@ export interface SpawnedProp {
   def: PropDef;
   sprite: Sprite;
   glowSprite?: Sprite;
-  baseAlpha: number;
 }
 
-/** Exact pixel socket of the chimney flue hole measured inside public/assets/sprites/cottage_tier1.png */
-const COTTAGE_CHIMNEY_SOCKET = { x: 157, y: 15 };
+/** Exact flame pixel socket measured inside public/assets/sprites/campfire.png (43x58) */
+const CAMPFIRE_FLAME_SOCKET = { x: 21, y: 36 };
 
 export class WorldMap {
-  readonly width = 20;
-  readonly height = 20;
+  readonly width = 56;
+  readonly height = 56;
+  readonly centerTx = 28;
+  readonly centerTy = 28;
   readonly tiles: MapTile[][] = [];
   readonly props: PropDef[] = [];
 
@@ -65,6 +64,9 @@ export class WorldMap {
   readonly objectLayer = new Container();
   readonly glowLayer = new Container();
 
+  readonly campfireWorldPos = { x: 0, y: 0 };
+  cameraBounds: CameraBounds = { minX: -740, maxX: 740, minY: 290, maxY: 1050 };
+
   private readonly atlas: RawImageAtlas;
   private envTextures!: EnvTextureSet;
   private spawnedProps: SpawnedProp[] = [];
@@ -72,291 +74,262 @@ export class WorldMap {
   private pondRippleLayer = new Graphics();
   private currentSeason: Season = 'summer';
 
-  readonly chimneyWorldPos = { x: 0, y: 0 };
+  // Forest pond anchor (spaced peacefully southeast of camp with open meadow & path between!)
+  private readonly pondTile = { tx: 34.0, ty: 30.8 };
 
   constructor(atlas: RawImageAtlas, season: Season) {
     this.atlas = atlas;
     this.objectLayer.sortableChildren = true;
     this.glowLayer.sortableChildren = true;
 
-    this.generateStarterHamletLayout();
+    this.generateForestClearingLayout();
     this.rebuildTextures(season);
   }
 
-  private generateStarterHamletLayout(): void {
+  private generateForestClearingLayout(): void {
+    const cx = this.centerTx;
+    const cy = this.centerTy;
+
+    // 1. Base terrain: spacious sunlit Highland meadow clearing surrounded by deep shaded mossy forest floor
     for (let y = 0; y < this.height; y++) {
       const row: MapTile[] = [];
       for (let x = 0; x < this.width; x++) {
-        const variant = Math.floor(hash2D(x, y, 77) * 4);
+        const dx = (x - (cx + 0.8)) / 12.2;
+        const dy = (y - (cy + 0.5)) / 10.6;
+        const n = (hash2D(x, y, 31) - 0.5) * 0.22;
+        const dist = Math.hypot(dx, dy) + n;
+        const kind: GroundKind = dist > 0.96 ? 'moss' : 'grass';
         row.push({
-          kind: 'grass',
+          kind,
           elevation: 0,
-          solid: false,
-          variant,
+          solid: dist > 1.28,
         });
       }
       this.tiles.push(row);
     }
 
-    // 1. Raised Northwest Stone Terrace (z = 1, 24px stone retaining wall!)
-    for (let y = 2; y <= 7; y++) {
-      for (let x = 2; x <= 9; x++) {
-        this.tiles[y][x].elevation = 1;
-        this.tiles[y][x].kind = y >= 6 || x >= 8 ? 'cobble' : 'grass';
+    // 2. Open warm sandy camp clearing floor around tent & campfire + hearth stepping stones
+    for (let y = cy - 4; y <= cy + 2; y++) {
+      for (let x = cx - 4; x <= cx + 2; x++) {
+        const d = Math.hypot((x - (cx - 1.0)) / 3.4, (y - (cy - 0.8)) / 2.9);
+        if (d <= 1.05) {
+          this.tiles[y][x].kind = 'dirt';
+        }
+      }
+    }
+    // Gentle stepping stones right around the campfire hearth and curving toward the pond
+    const stoneCoords: Array<[number, number]> = [
+      [cx, cy - 1],
+      [cx + 1, cy - 1],
+      [cx + 1, cy],
+      [cx + 2, cy],
+      [cx + 3, cy + 1],
+    ];
+    for (const [sx, sy] of stoneCoords) {
+      this.tiles[sy][sx].kind = 'stones';
+    }
+
+    // Winding sandy woodland trails branching into the NE/SW forest and down to the pond bank
+    const dirtTrail: Array<[number, number]> = [
+      [cx + 2, cy - 2],
+      [cx + 3, cy - 3],
+      [cx + 4, cy - 4],
+      [cx + 5, cy - 5],
+      [cx + 6, cy - 6],
+      [cx + 7, cy - 7],
+      [cx + 8, cy - 8],
+      [cx - 2, cy + 2],
+      [cx - 3, cy + 3],
+      [cx - 4, cy + 4],
+      [cx - 5, cy + 5],
+      [cx - 6, cy + 6],
+      [cx - 7, cy + 7],
+      [cx + 3, cy + 2],
+      [cx + 4, cy + 2],
+      [cx + 5, cy + 2],
+    ];
+    for (const [tx, ty] of dirtTrail) {
+      if (tx >= 0 && ty >= 0 && tx < this.width && ty < this.height) {
+        this.tiles[ty][tx].kind = 'dirt';
+        this.tiles[ty][tx].solid = false;
       }
     }
 
-    // Properly oriented SW Stone Stairs descending down-left (+ty) from terrace (y=7, z=1) to lane (y=9, z=0)
-    this.tiles[8][6] = { kind: 'stairs_sw', elevation: 0, solid: false, variant: 0 };
-    this.tiles[8][7] = { kind: 'stairs_sw', elevation: 0, solid: false, variant: 0 };
-
-    // 2. Winding Cobblestone & Packed-Dirt Village Crossroads (no isolated pebble islands!)
-    for (let x = 6; x <= 17; x++) {
-      this.tiles[9][x].kind = (x + 9) % 4 === 0 ? 'dirt' : 'cobble';
-      this.tiles[10][x].kind = (x + 10) % 4 === 0 ? 'dirt' : 'cobble';
-    }
-    // Warm dirt lane branching cleanly from crossroads to the garden gate (x=6, y=12)
-    for (let y = 10; y <= 12; y++) {
-      this.tiles[y][6].kind = 'dirt';
-      this.tiles[y][7].kind = 'dirt';
-    }
-    this.tiles[11][8].kind = 'dirt';
-    for (let y = 9; y <= 18; y++) {
-      this.tiles[y][9].kind = y % 4 === 0 ? 'dirt' : 'cobble';
-      this.tiles[y][10].kind = y % 4 === 1 ? 'dirt' : 'cobble';
-    }
-    for (let y = 4; y <= 8; y++) {
-      this.tiles[y][11].kind = y % 2 === 0 ? 'dirt' : 'cobble';
-    }
-
-    // 3. Fenced Starter Garden Plot (southwest)
-    for (let y = 13; y <= 15; y++) {
-      for (let x = 4; x <= 7; x++) {
-        this.tiles[y][x].kind = 'soil';
-      }
-    }
-
-    // 4. Small Highland Teal Pond (southeast)
-    for (let y = 14; y <= 15; y++) {
-      for (let x = 14; x <= 16; x++) {
-        this.tiles[y][x].kind = 'water';
+    // 3. Inner deep water solid tiles for future NPC pathfinding (exact 360-deg shoreline handled in canMoveBetween!)
+    for (let y = 29; y <= 32; y++) {
+      for (let x = 32; x <= 36; x++) {
         this.tiles[y][x].solid = true;
       }
     }
 
-    // 5. Place Real PNG Buildings, Trees & Village Props
-    const cottageSolid: Array<[number, number]> = [];
-    for (let y = 3; y <= 5; y++) {
-      for (let x = 3; x <= 6; x++) cottageSolid.push([x, y]);
-    }
-    // Include side porch footprint so the player cannot walk inside/hide behind the porch roof
-    cottageSolid.push([3, 6], [4, 6]);
+    // 4. Spacious Starting Camp Centerpiece Props (generous breathing room around every object!)
     this.props.push({
-      id: 'cottage-1',
-      kind: 'cottageTier1',
-      tx: 5.1,
-      ty: 5.2,
-      z: 1,
-      solidTiles: cottageSolid,
+      id: 'camp-tent',
+      kind: 'campTent',
+      tx: 25.4,
+      ty: 25.4,
+      solidTiles: [
+        [24, 24],
+        [25, 24],
+        [26, 24],
+        [24, 25],
+        [25, 25],
+        [26, 25],
+        [24, 26],
+        [25, 26],
+      ],
       anchorX: 0.48,
       anchorY: 0.82,
-      depthBias: 150,
+      depthBias: 110,
       occluder: true,
-      occludeBox: { dx: -96, dy: -152, w: 192, h: 136 },
-    });
-
-    const workshopSolid: Array<[number, number]> = [];
-    // Include striped awning, workbench & log-shed footprint (x=12..15, y=5..8)
-    for (let y = 5; y <= 8; y++) {
-      for (let x = 12; x <= 15; x++) workshopSolid.push([x, y]);
-    }
-    this.props.push({
-      id: 'workshop-0',
-      kind: 'workshopTier0',
-      tx: 14.4,
-      ty: 7.2,
-      z: 0,
-      solidTiles: workshopSolid,
-      anchorX: 0.48,
-      anchorY: 0.82,
-      depthBias: 140,
-      occluder: true,
-      occludeBox: { dx: -94, dy: -140, w: 188, h: 124 },
+      occludeBox: { dx: -56, dy: -78, w: 112, h: 66 },
     });
 
     this.props.push({
-      id: 'well-1',
-      kind: 'well',
-      tx: 12.2,
-      ty: 12.3,
-      z: 0,
-      solidTiles: [[12, 12]],
-      anchorX: 0.48,
-      anchorY: 0.84,
-    });
-
-    // Wooden handcart parked cleanly beside the workshop road (unobstructed!)
-    this.props.push({
-      id: 'handcart-1',
-      kind: 'handcart',
-      tx: 15.0,
-      ty: 10.6,
-      z: 0,
-      solidTiles: [[15, 10]],
+      id: 'camp-fire',
+      kind: 'campfire',
+      tx: 28.6,
+      ty: 27.4,
+      solidTiles: [[28, 27]],
       anchorX: 0.5,
-      anchorY: 0.8,
+      anchorY: 0.84,
+      depthBias: 24,
     });
 
-    // Lantern Posts spaced cleanly from well, awning & stairs
-    const lanterns: Array<[number, number, number]> = [
-      [8.5, 7.4, 1],
-      [11.2, 9.7, 0],
-      [8.4, 12.2, 0],
-    ];
-    lanterns.forEach(([tx, ty, z], i) => {
-      this.props.push({
-        id: `lantern-${i}`,
-        kind: 'lanternPost',
-        tx,
-        ty,
-        z,
-        solidTiles: [[Math.floor(tx), Math.floor(ty)]],
-        anchorX: 0.52,
-        anchorY: 0.88,
-      });
+    this.props.push({
+      id: 'camp-supplies',
+      kind: 'campSupplies',
+      tx: 23.0,
+      ty: 26.8,
+      solidTiles: [[23, 26]],
+      anchorX: 0.5,
+      anchorY: 0.82,
     });
 
-    const propItems: Array<[PropDef['kind'], number, number, number, boolean]> = [
-      ['barrel', 7.3, 5.2, 1, true],
-      ['clayPots', 7.6, 5.8, 1, false],
-      ['clayPots', 3.3, 7.2, 1, false],
-      ['crate', 16.4, 8.2, 0, true],
-      ['barrel', 16.0, 8.9, 0, true],
-      ['crate', 11.4, 12.6, 0, false],
-      ['barrel', 8.3, 13.4, 0, true],
+    this.props.push({
+      id: 'camp-bench',
+      kind: 'campBench',
+      tx: 25.8,
+      ty: 29.8,
+      solidTiles: [
+        [25, 29],
+        [26, 29],
+      ],
+      anchorX: 0.5,
+      anchorY: 0.82,
+    });
+
+    // 5. Light, Intentional Clearing Accents tucked cleanly along pond banks & outer forest edge (zero floor clutter!)
+    const clearingDecor: Array<[PropDef['kind'], number, number, boolean]> = [
+      ['fallenLog', 21.6, 30.8, true],
+      ['treeStump', 22.8, 32.8, true],
+      ['boulderCluster', 31.6, 23.4, true],
+      ['boulderCluster', 37.6, 29.8, true],
+      ['berryBush', 21.8, 23.6, false],
+      ['berryBush', 37.2, 33.4, false],
+      ['berryBush', 28.6, 22.2, false],
+      ['fernFlowers', 31.4, 33.4, false],
+      ['fernFlowers', 36.2, 27.8, false],
+      ['fernFlowers', 22.0, 28.6, false],
+      ['mushrooms', 22.4, 31.6, false],
+      ['mushrooms', 36.8, 32.2, false],
     ];
-    propItems.forEach(([kind, tx, ty, z, solid], i) => {
+
+    clearingDecor.forEach(([kind, tx, ty, solid], i) => {
       this.props.push({
-        id: `prop-${i}`,
+        id: `decor-${i}`,
         kind,
         tx,
         ty,
-        z,
         solidTiles: solid ? [[Math.floor(tx), Math.floor(ty)]] : undefined,
-        anchorX: 0.48,
+        anchorX: 0.5,
         anchorY: 0.84,
+        depthBias: kind === 'fernFlowers' || kind === 'mushrooms' ? -14 : 8,
       });
     });
 
-    // Garden fence with a genuine open gate at x=6 (all drawn fence segments are solid!)
-    for (const x of [4, 5, 7]) {
-      this.props.push({
-        id: `fence-n-${x}`,
-        kind: 'fenceNE',
-        tx: x + 0.1,
-        ty: 12.6,
-        z: 0,
-        solidTiles: [[x, 12]],
-        anchorX: 0.5,
-        anchorY: 0.78,
-      });
-    }
-    for (let y = 13; y <= 15; y++) {
-      this.props.push({
-        id: `fence-w-${y}`,
-        kind: 'fenceNW',
-        tx: 3.55,
-        ty: y + 0.1,
-        z: 0,
-        solidTiles: [[3, y]],
-        anchorX: 0.5,
-        anchorY: 0.78,
-      });
-    }
+    // 6. Dense Multi-Layered Highland Forest Surrounding the Clearing
+    // Populates the ENTIRE visible world rectangle so even 32:9 ultrawide in Overview zoom
+    // sees rich lush forest canopy on every edge—never bare ground or void!
+    const centerScreen = tileToScreen(cx, cy, 0);
+    const treeKinds: Array<PropDef['kind']> = ['forestOak', 'forestWoodland', 'forestPine', 'forestOak', 'cypressTree'];
 
-    for (let y = 13; y <= 15; y++) {
-      for (let x = 4; x <= 7; x++) {
+    // Deterministic forest tree grid with organic jitter
+    const step = 2.6;
+    let treeId = 0;
+    for (let gy = 4; gy < this.height - 4; gy += step) {
+      for (let gx = 4; gx < this.width - 4; gx += step) {
+        const jx = (hash2D(Math.floor(gx * 3), Math.floor(gy * 3), 101) - 0.5) * 1.45;
+        const jy = (hash2D(Math.floor(gx * 3), Math.floor(gy * 3), 211) - 0.5) * 1.45;
+        const tx = gx + jx;
+        const ty = gy + jy;
+
+        const scr = tileToScreen(tx, ty, 0);
+        // Only spawn trees inside our 1600x880 baked forest terrain (+140px crown margin)
+        if (
+          Math.abs(scr.x - centerScreen.x) > 840 ||
+          Math.abs(scr.y - centerScreen.y) > 490
+        ) {
+          continue;
+        }
+
+        // Keep central sunlit clearing & full pond shoreline generously open!
+        const clearDist = Math.hypot((tx - (cx + 1.0)) / 10.8, (ty - (cy + 0.6)) / 9.2);
+        if (clearDist < 1.0) continue;
+        const pondClear = Math.hypot((tx - 35.0) / 5.4, (ty - 33.2) / 5.2);
+        if (pondClear < 1.0) continue;
+
+        // Keep the two winding woodland trails (NE and SW) open so the forest invites exploration!
+        const onNeTrail = tx > cx + 1 && ty < cy - 1 && Math.abs((tx - cx) + (ty - cy)) < 2.2 && clearDist < 1.55;
+        const onSwTrail = tx < cx - 1 && ty > cy + 1 && Math.abs((tx - cx) + (ty - cy)) < 2.2 && clearDist < 1.55;
+        if (onNeTrail || onSwTrail) continue;
+
+        // Slightly sparser right around the clearing edge, denser deeper into the woods
+        const roll = hash2D(Math.floor(gx * 7), Math.floor(gy * 7), 307);
+        if (clearDist < 1.2 && roll < 0.25) continue;
+
+        const kindIdx = Math.floor(hash2D(Math.floor(gx * 11), Math.floor(gy * 11), 419) * treeKinds.length);
+        const kind = treeKinds[kindIdx];
+        const ix = Math.floor(tx);
+        const iy = Math.floor(ty);
+
+        const occludeBox =
+          kind === 'forestOak'
+            ? { dx: -50, dy: -120, w: 100, h: 96 }
+            : kind === 'forestWoodland'
+              ? { dx: -46, dy: -106, w: 92, h: 84 }
+              : kind === 'forestPine'
+                ? { dx: -32, dy: -116, w: 64, h: 96 }
+                : { dx: -16, dy: -88, w: 32, h: 74 };
+
         this.props.push({
-          id: `crop-${x}-${y}`,
-          kind: x <= 5 ? 'cropCabbage' : 'cropSprout',
-          tx: x + 0.35,
-          ty: y + 0.35,
-          z: 0,
-          anchorX: 0.5,
-          anchorY: 0.78,
-          depthBias: -18,
+          id: `forest-tree-${treeId++}`,
+          kind,
+          tx,
+          ty,
+          solidTiles: ix >= 0 && iy >= 0 && ix < this.width && iy < this.height ? [[ix, iy]] : undefined,
+          anchorX: 0.48,
+          anchorY: 0.9,
+          occluder: true,
+          occludeBox,
         });
+
+        // Add occasional woodland bush or fern nestled along the forest edge
+        if (clearDist < 1.38 && roll > 0.62) {
+          this.props.push({
+            id: `edge-foliage-${treeId}`,
+            kind: roll > 0.8 ? 'berryBush' : 'fernFlowers',
+            tx: tx + (tx < cx ? 0.8 : -0.8),
+            ty: ty + (ty < cy ? 0.7 : -0.7),
+            anchorX: 0.5,
+            anchorY: 0.86,
+            depthBias: -8,
+          });
+        }
       }
     }
 
-    // Tall Cypress Trees positioned clearly along skyline & perimeter (zero awkward overlap behind foreground oaks!)
-    const cypressCoords: Array<[number, number, number]> = [
-      [2.5, 11.2, 0],
-      [10.8, 2.8, 0],
-      [17.2, 2.8, 0],
-      [17.6, 15.2, 0],
-    ];
-    cypressCoords.forEach(([tx, ty, z], i) => {
-      this.props.push({
-        id: `cypress-${i}`,
-        kind: 'cypressTree',
-        tx,
-        ty,
-        z,
-        solidTiles: [[Math.floor(tx), Math.floor(ty)]],
-        anchorX: 0.46,
-        anchorY: 0.9,
-        occluder: true,
-        occludeBox: { dx: -18, dy: -86, w: 36, h: 74 },
-      });
-    });
-
-    // Lush Highland Oak Trees cleanly framing the perimeter (zero overlap with pond, garden, handcart, or roads!)
-    const oakCoords: Array<[number, number, number]> = [
-      [1.3, 5.2, 0],
-      [1.4, 7.8, 0],
-      [8.6, 1.9, 0],
-      [12.6, 2.3, 0],
-      [17.6, 4.4, 0],
-      [18.8, 10.8, 0],
-      [1.7, 13.4, 0],
-      [3.4, 18.2, 0],
-      [14.2, 18.8, 0],
-    ];
-    oakCoords.forEach(([tx, ty, z], i) => {
-      this.props.push({
-        id: `oak-${i}`,
-        kind: 'oakTree',
-        tx,
-        ty,
-        z,
-        solidTiles: [[Math.floor(tx), Math.floor(ty)]],
-        anchorX: 0.46,
-        anchorY: 0.9,
-        occluder: true,
-        occludeBox: { dx: -48, dy: -112, w: 96, h: 86 },
-      });
-    });
-
-    const bushCoords: Array<[number, number, number]> = [
-      [2.5, 6.4, 1],
-      [13.4, 13.6, 0],
-      [16.5, 13.2, 0],
-      [7.8, 17.8, 0],
-      [3.2, 8.6, 0],
-    ];
-    bushCoords.forEach(([tx, ty, z], i) => {
-      this.props.push({
-        id: `bush-${i}`,
-        kind: 'bush',
-        tx,
-        ty,
-        z,
-        anchorX: 0.48,
-        anchorY: 0.84,
-      });
-    });
-
+    // Apply all prop solid tiles to collision map
     for (const p of this.props) {
       if (!p.solidTiles) continue;
       for (const [sx, sy] of p.solidTiles) {
@@ -383,53 +356,58 @@ export class WorldMap {
     this.spawnedProps = [];
     this.groundGlows = [];
 
-    // 1. Bake seamless organic hand-painted terrain chunk (single crisp nearest-neighbor texture!)
-    const baked = bakeOrganicTerrain(this.atlas, this.tiles, this.width, this.height, season);
+    // 1. Bake full-bleed seamless palette-locked forest clearing terrain
+    const centerScr = tileToScreen(this.centerTx, this.centerTy, 0);
+    const baked = bakeForestTerrain(
+      this.atlas,
+      this.tiles,
+      this.width,
+      this.height,
+      centerScr.x,
+      centerScr.y,
+      season,
+    );
+    this.cameraBounds = baked.bounds;
+
     const groundSprite = new Sprite(baked.texture);
     groundSprite.x = baked.originX;
     groundSprite.y = baked.originY;
     this.groundLayer.addChild(groundSprite);
 
-    // 2. Place 70x60 SW Stone Stairs flush into the 6.34..7.66 retaining wall opening
-    // Exact pixel match: rightCheek bottom (66, 42) aligns to wall bottom (-8, 188) => top-left (-74, 146)!
-    const stairsTex = buildSpriteTextureFromImage(this.atlas.stairsSW, {
-      winterRoofSnow: season === 'winter',
-    });
-    const stairsSprite = new Sprite(stairsTex);
-    stairsSprite.anchor.set(0, 0);
-    stairsSprite.x = -74;
-    stairsSprite.y = 146;
-    this.groundLayer.addChild(stairsSprite);
+    // 2. Place complete handcrafted pixel-art Forest Pond sprite flush on groundLayer
+    const pondPos = tileToScreen(this.pondTile.tx, this.pondTile.ty, 0);
+    const pondSprite = new Sprite(this.envTextures.forestPond);
+    pondSprite.anchor.set(0.5, 0.54);
+    pondSprite.x = Math.round(pondPos.x);
+    pondSprite.y = Math.round(pondPos.y);
+    this.groundLayer.addChild(pondSprite);
 
-    // Animated water shimmer overlay inside pond
+    // Animated water glints overlay inside the forest pond
     this.decalLayer.addChild(this.pondRippleLayer);
 
-    // 3. Spawn all real PNG buildings, trees, props & emissive glow overlays
+    // 3. Spawn all palette-locked forest camp & woodland sprites + campfire/tent glows
     for (const def of this.props) {
       const tex = this.envTextures[def.kind];
       const spr = new Sprite(tex);
       spr.anchor.set(def.anchorX, def.anchorY);
-      const pos = tileToScreen(def.tx, def.ty, def.z);
+      const pos = tileToScreen(def.tx, def.ty, 0);
       spr.x = Math.round(pos.x);
       spr.y = Math.round(pos.y);
-      spr.zIndex = isoDepth(def.tx, def.ty, def.z, def.depthBias ?? 0);
+      spr.zIndex = isoDepth(def.tx, def.ty, 0, def.depthBias ?? 0);
       this.objectLayer.addChild(spr);
 
-      // Compute exact chimney flue world position from measured PNG sprite socket!
-      if (def.id === 'cottage-1') {
+      if (def.id === 'camp-fire') {
         const spriteTopLeftX = spr.x - spr.texture.width * def.anchorX;
         const spriteTopLeftY = spr.y - spr.texture.height * def.anchorY;
-        this.chimneyWorldPos.x = Math.round(spriteTopLeftX + COTTAGE_CHIMNEY_SOCKET.x);
-        this.chimneyWorldPos.y = Math.round(spriteTopLeftY + COTTAGE_CHIMNEY_SOCKET.y);
+        this.campfireWorldPos.x = Math.round(spriteTopLeftX + CAMPFIRE_FLAME_SOCKET.x);
+        this.campfireWorldPos.y = Math.round(spriteTopLeftY + CAMPFIRE_FLAME_SOCKET.y);
       }
 
       let glowSprite: Sprite | undefined;
-      if (def.kind === 'cottageTier1') {
-        glowSprite = new Sprite(this.envTextures.cottageTier1Glow);
-      } else if (def.kind === 'workshopTier0') {
-        glowSprite = new Sprite(this.envTextures.workshopTier0Glow);
-      } else if (def.kind === 'lanternPost') {
-        glowSprite = new Sprite(this.envTextures.lanternGlow);
+      if (def.kind === 'campfire') {
+        glowSprite = new Sprite(this.envTextures.campfireGlow);
+      } else if (def.kind === 'campTent') {
+        glowSprite = new Sprite(this.envTextures.campTentGlow);
       }
 
       if (glowSprite) {
@@ -437,121 +415,51 @@ export class WorldMap {
         glowSprite.x = spr.x;
         glowSprite.y = spr.y;
         glowSprite.blendMode = 'add';
-        glowSprite.alpha = 0;
+        glowSprite.alpha = def.kind === 'campfire' ? 0.32 : 0;
         this.glowLayer.addChild(glowSprite);
 
-        // Cast a warm radial ground light pool onto cobbles & surroundings at dusk/night
-        const pool = new Sprite(this.envTextures.groundLightPool);
-        pool.anchor.set(0.5, 0.5);
-        pool.blendMode = 'add';
-        pool.alpha = 0;
-        if (def.kind === 'lanternPost') {
-          pool.x = spr.x - 6;
-          pool.y = spr.y + 2;
-        } else if (def.kind === 'cottageTier1') {
-          pool.x = spr.x + 28;
-          pool.y = spr.y - 6;
-          pool.scale.set(1.3, 1.15);
-        } else {
-          pool.x = spr.x - 16;
-          pool.y = spr.y + 8;
-          pool.scale.set(1.15, 1.0);
+        if (def.kind === 'campfire') {
+          const pool = new Sprite(this.envTextures.groundLightPool);
+          pool.anchor.set(0.5, 0.5);
+          pool.x = spr.x;
+          pool.y = spr.y - 2;
+          pool.blendMode = 'add';
+          pool.alpha = 0;
+          this.glowLayer.addChild(pool);
+          this.groundGlows.push(pool);
         }
-        this.glowLayer.addChild(pool);
-        this.groundGlows.push(pool);
       }
 
-      this.spawnedProps.push({
-        def,
-        sprite: spr,
-        glowSprite,
-        baseAlpha: 1,
-      });
+      this.spawnedProps.push({ def, sprite: spr, glowSprite });
     }
   }
 
-  /** Continuous elevation lookup: smooth SW ramp on stair tiles from z=1 (ty=8.0) down to z=0 (ty=9.0) */
-  getElevationAt(tx: number, ty: number): number {
-    const ix = Math.floor(tx);
-    const iy = Math.floor(ty);
-    if (ix < 0 || iy < 0 || ix >= this.width || iy >= this.height) return 0;
-    const tile = this.tiles[iy][ix];
-    if (tile.kind === 'stairs_sw') {
-      const frac = Math.max(0, Math.min(1, ty - iy));
-      return 1 - frac;
-    }
-    return tile.elevation;
+  getElevationAt(_tx: number, _ty: number): number {
+    return 0;
   }
 
-  private isStairTile(tx: number, ty: number): boolean {
-    const ix = Math.floor(tx);
-    const iy = Math.floor(ty);
-    if (ix < 0 || iy < 0 || ix >= this.width || iy >= this.height) return false;
-    return this.tiles[iy][ix].kind === 'stairs_sw';
-  }
-
-  /**
-   * Directional walkability & stair side-wall collision:
-   * - Prevents walking through buildings, trees, water, or 24px terrace cliffs.
-   * - Prevents entering/exiting stairs through their solid stone side walls (x=6 / x=8 edges),
-   *   so approaching the stairs from the side slides smoothly along the stone balustrade and NEVER traps the player!
-   */
-  canMoveBetween(fromTx: number, fromTy: number, toTx: number, toTy: number): boolean {
-    const margin = 0.2;
-    const fromOnStair = this.isStairTile(fromTx, fromTy);
-    const toOnStair = this.isStairTile(toTx, toTy);
-    const fromZ = this.getElevationAt(fromTx, fromTy);
-    const toZ = this.getElevationAt(toTx, toTy);
-
-    // Block crossing sideways across the stone side walls of the SW staircase (x < 6.2 or x > 7.8 while inside y in 8..9)
-    if (fromOnStair !== toOnStair) {
-      const crossingSideWall =
-        (fromTx < 6.0 && toTx >= 6.0) ||
-        (fromTx >= 6.0 && toTx < 6.0) ||
-        (fromTx > 8.0 && toTx <= 8.0) ||
-        (fromTx <= 8.0 && toTx > 8.0);
-      if (crossingSideWall) {
-        return false;
-      }
-      // Also require smooth elevation match when stepping onto/off top or bottom of stairs
-      if (Math.abs(toZ - fromZ) > 0.35) {
-        return false;
-      }
-    }
-
-    // Keep player centered cleanly on the stone treads between the two balustrades
-    if (toOnStair && (toTx < 6.42 || toTx > 7.58)) {
+  canMoveBetween(_fromTx: number, _fromTy: number, toTx: number, toTy: number): boolean {
+    // 1. Exact 360-degree screen-space elliptical shoreline collision matching forest_pond.png (228x114)
+    const pondPos = tileToScreen(this.pondTile.tx, this.pondTile.ty, 0);
+    const playerPos = tileToScreen(toTx, toTy, 0);
+    const pdx = (playerPos.x - pondPos.x) / 104;
+    const pdy = (playerPos.y - (pondPos.y - 2)) / 46;
+    if (pdx * pdx + pdy * pdy < 1.0) {
       return false;
     }
 
+    const margin = 0.22;
     const samples: Array<[number, number]> = [
       [toTx - margin, toTy - margin],
       [toTx + margin, toTy - margin],
       [toTx - margin, toTy + margin],
       [toTx + margin, toTy + margin],
     ];
-
     for (const [sx, sy] of samples) {
       const ix = Math.floor(sx);
       const iy = Math.floor(sy);
-      if (ix < 1 || iy < 1 || ix >= this.width - 1 || iy >= this.height - 1) {
-        return false;
-      }
-      const tile = this.tiles[iy][ix];
-      if (tile.solid) return false;
-
-      // Ignore cliff mismatch on footprint corners ONLY while smoothly traversing stairs top/bottom
-      if (!fromOnStair && !toOnStair) {
-        if (tile.kind === 'stairs_sw') {
-          // Don't let side-approaching corners snag on stair side walls
-          if (fromTx < 6.0 || fromTx > 8.0) return false;
-        } else {
-          const sampleZ = this.getElevationAt(sx, sy);
-          if (Math.abs(sampleZ - fromZ) > 0.45) {
-            return false;
-          }
-        }
-      }
+      if (ix < 2 || iy < 2 || ix >= this.width - 2 || iy >= this.height - 2) return false;
+      if (this.tiles[iy][ix].solid) return false;
     }
     return true;
   }
@@ -577,28 +485,32 @@ export class WorldMap {
   }
 
   update(_dt: number, emissiveStrength: number, timeSec: number): void {
-    // Gentle animated pixel ripples on the unfrozen Highland pond (dimmed at night, frozen in winter)
+    // Gentle animated pixel glints across the unfrozen forest pond
     this.pondRippleLayer.clear();
     if (this.currentSeason !== 'winter') {
-      const pCenter = tileToScreen(15.35, 15.05, 0);
-      const shift = Math.round(Math.sin(timeSec * 2.2) * 3);
+      const pCenter = tileToScreen(this.pondTile.tx, this.pondTile.ty, 0);
+      const shift = Math.round(Math.sin(timeSec * 2.0) * 4);
       const nightDim = 1 - emissiveStrength * 0.72;
       this.pondRippleLayer
-        .rect(Math.round(pCenter.x - 14 + shift), Math.round(pCenter.y - 3), 7, 1)
-        .fill({ color: PALETTE.waterLight, alpha: 0.65 * nightDim });
+        .rect(Math.round(pCenter.x - 24 + shift), Math.round(pCenter.y - 6), 8, 1)
+        .fill({ color: PALETTE.waterLight, alpha: 0.62 * nightDim });
       this.pondRippleLayer
-        .rect(Math.round(pCenter.x + 4 - shift), Math.round(pCenter.y + 3), 8, 1)
-        .fill({ color: PALETTE.waterLight, alpha: 0.58 * nightDim });
+        .rect(Math.round(pCenter.x + 12 - shift), Math.round(pCenter.y + 8), 10, 1)
+        .fill({ color: PALETTE.waterLight, alpha: 0.56 * nightDim });
     }
 
-    const flicker = 0.92 + Math.sin(timeSec * 6.5) * 0.05 + Math.sin(timeSec * 13.7) * 0.03;
+    const flicker = 0.88 + Math.sin(timeSec * 7.5) * 0.07 + Math.sin(timeSec * 15.3) * 0.05;
     for (const sp of this.spawnedProps) {
-      if (sp.glowSprite) {
-        sp.glowSprite.alpha = emissiveStrength * flicker;
+      if (!sp.glowSprite) continue;
+      if (sp.def.kind === 'campfire') {
+        // Campfire flickers subtly even in daylight and glows vividly at dusk & night!
+        sp.glowSprite.alpha = Math.min(1, (0.28 + emissiveStrength * 0.72) * flicker);
+      } else {
+        sp.glowSprite.alpha = emissiveStrength * flicker * 0.85;
       }
     }
     for (const pool of this.groundGlows) {
-      pool.alpha = emissiveStrength * flicker * 0.85;
+      pool.alpha = emissiveStrength * flicker * 0.92;
     }
   }
 }

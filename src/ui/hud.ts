@@ -35,7 +35,7 @@ export class PrototypeHud {
       <div class="title-crest"></div>
       <div>
         <div class="title-main">FarmingVillage</div>
-        <div class="title-sub">Highland Sandbox · 480×270 · 48×24 Iso</div>
+        <div class="title-sub">Forest Camp · 480×270 · 48×24 Iso</div>
       </div>
     `;
     this.subtitleEl = titlePanel.querySelector('.title-sub') as HTMLElement;
@@ -168,13 +168,13 @@ export class PrototypeHud {
     }
   }
 
-  setActiveZoom(tier: ZoomTier): void {
+  setActiveZoom(tier: ZoomTier, viewW?: number, viewH?: number): void {
     for (const [k, btn] of this.zoomButtons) {
       btn.classList.toggle('active', k === tier);
     }
-    const resLabel =
-      tier === 'closeup' ? '480×270' : tier === 'standard' ? '640×360' : '960×540';
-    this.subtitleEl.textContent = `Highland Sandbox · ${resLabel} · 48×24 Iso`;
+    const w = viewW ?? (tier === 'closeup' ? 480 : tier === 'standard' ? 640 : 960);
+    const h = viewH ?? (tier === 'closeup' ? 270 : tier === 'standard' ? 360 : 540);
+    this.subtitleEl.textContent = `Forest Camp · ${w}×${h} · 48×24 Iso`;
   }
 
   updateStatus(

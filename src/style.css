@@ -38,21 +38,22 @@ body {
   position: relative;
   width: 100vw;
   height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: radial-gradient(circle at center, #1e2328 0%, #121518 100%);
+  overflow: hidden;
+  background: #1e322c;
 }
 
 #canvas-stage {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 0 0 3px var(--ink), 0 0 0 6px var(--slate-mid), 0 18px 48px rgba(0, 0, 0, 0.65);
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
 }
 
 #canvas-stage canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
   display: block;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
