@@ -1379,6 +1379,7 @@ body {
 }
 
 .dot-hero { background: #62f28a; border-radius: 50%; }
+.dot-villager { background: #62c8ff; border-radius: 50%; }
 .dot-bld { background: #d6886e; }
 .dot-chest { background: #c09266; }
 .dot-farm { background: #7e644c; }
@@ -1470,4 +1471,363 @@ body {
 
 .scene-fade-curtain.active {
   opacity: 1;
+}
+
+
+/* Town Task Board, Village Roster & Villager Talk/Gift Modals */
+.hud-town-btn {
+  margin-left: 8px;
+  padding: 4px 8px;
+  font-size: 10.5px;
+  border-color: var(--amber);
+  background: rgba(88, 60, 34, 0.92);
+}
+
+.hud-town-btn:hover {
+  background: #8a5e32;
+}
+
+.village-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(12, 14, 18, 0.68);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 48;
+  pointer-events: auto;
+}
+
+.village-modal-card {
+  width: min(880px, 95vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  background: rgba(30, 32, 36, 0.97);
+  border: 2px solid var(--amber-deep);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.62);
+  color: var(--parchment);
+  font-family: monospace;
+  overflow-y: auto;
+}
+
+.villager-talk-card {
+  width: min(560px, 94vw);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 15px 17px;
+  background: rgba(30, 32, 36, 0.97);
+  border: 2px solid var(--amber-deep);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+  color: var(--parchment);
+  font-family: monospace;
+}
+
+.village-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--slate-mid);
+  padding-bottom: 8px;
+}
+
+.village-modal-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--parchment);
+  letter-spacing: 0.05em;
+}
+
+.village-modal-meta {
+  font-size: 11px;
+  color: var(--amber);
+  margin-top: 3px;
+}
+
+.village-modal-body {
+  display: grid;
+  grid-template-columns: 1.05fr 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+.village-tasks-col,
+.village-roster-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.village-section-head {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--amber);
+  letter-spacing: 0.05em;
+}
+
+.village-section-sub {
+  font-size: 10.5px;
+  color: var(--parchment-dim);
+  line-height: 1.4;
+}
+
+.village-task-list,
+.village-roster-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.village-task-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  background: rgba(20, 22, 26, 0.92);
+  border: 1px solid var(--slate-mid);
+}
+
+.village-task-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.village-task-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--parchment);
+}
+
+.village-task-desc {
+  font-size: 10.5px;
+  color: var(--parchment-dim);
+  line-height: 1.35;
+}
+
+.village-prio-group {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.village-prio-btn {
+  padding: 4px 7px;
+  font-size: 9.5px;
+  font-family: monospace;
+  font-weight: 700;
+  color: var(--parchment-dim);
+  background: #23262b;
+  border: 1px solid var(--slate-mid);
+  cursor: pointer;
+}
+
+.village-prio-btn.prio-high.active {
+  background: #5b7f36;
+  border-color: #b0d676;
+  color: #f5f2e0;
+}
+
+.village-prio-btn.prio-normal.active {
+  background: #8a6428;
+  border-color: #f6d878;
+  color: #f5f2e0;
+}
+
+.village-prio-btn.prio-off.active {
+  background: #5e2a28;
+  border-color: #d6886e;
+  color: #f5f2e0;
+}
+
+.village-roster-card {
+  padding: 9px 10px;
+  background: rgba(20, 22, 26, 0.92);
+  border: 1px solid var(--slate-mid);
+}
+
+.village-roster-card.is-visitor {
+  border-color: var(--amber);
+  background: rgba(44, 36, 24, 0.94);
+}
+
+.village-roster-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.village-portrait-sm {
+  width: 30px;
+  height: 44px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  background: rgba(30, 32, 36, 0.9);
+  border: 1px solid var(--slate-mid);
+  padding: 2px;
+  flex-shrink: 0;
+}
+
+.village-roster-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.village-roster-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.village-trait-pill {
+  font-size: 9.5px;
+  padding: 1px 6px;
+  border: 1px solid var(--grass);
+  background: rgba(50, 84, 50, 0.72);
+  color: #f5f2e0;
+}
+
+.village-roster-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  font-size: 10.5px;
+  color: var(--parchment-dim);
+}
+
+.village-skills-mini {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 9.5px;
+  color: #cfcbb6;
+}
+
+.villager-hearts {
+  display: inline-flex;
+  gap: 2px;
+  font-size: 11px;
+}
+
+.villager-hearts .heart-on {
+  color: #d65852;
+}
+
+.villager-hearts .heart-off {
+  color: #4a4d50;
+}
+
+.village-empty-note,
+.village-captive-hint {
+  font-size: 11px;
+  line-height: 1.45;
+  padding: 10px 11px;
+  background: rgba(20, 22, 26, 0.85);
+  border: 1px dashed var(--slate-mid);
+  color: var(--parchment-dim);
+}
+
+.villager-talk-profile {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.villager-portrait-box {
+  width: 72px;
+  height: 92px;
+  background: rgba(20, 22, 26, 0.92);
+  border: 2px solid var(--slate-mid);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.village-portrait-lg {
+  width: 54px;
+  height: 80px;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+
+.villager-talk-stats {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.villager-hp-pill {
+  font-size: 10px;
+  color: #b0d676;
+}
+
+.villager-current-job {
+  font-size: 11px;
+  color: var(--parchment);
+}
+
+.villager-skill-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.villager-skill-chip {
+  background: rgba(20, 22, 26, 0.9);
+  border: 1px solid var(--slate-mid);
+  padding: 4px 3px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 9px;
+  color: var(--parchment-dim);
+}
+
+.villager-skill-chip strong {
+  font-size: 9.5px;
+  color: var(--amber);
+}
+
+.villager-dialogue-box {
+  padding: 11px 13px;
+  background: rgba(18, 20, 24, 0.95);
+  border: 2px solid var(--slate-mid);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #f5f2e0;
+}
+
+.villager-talk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.village-primary-btn {
+  background: #4e7b3c !important;
+  border-color: #b0d676 !important;
+  color: #f5f2e0 !important;
+}
+
+.village-gift-btn {
+  background: #8a6428 !important;
+  border-color: #f6d878 !important;
+  color: #f5f2e0 !important;
 }

@@ -3,6 +3,7 @@ import type { Season } from '../engine/palette';
 import type { BuildingInstance } from './buildings';
 import type { ItemStack } from './inventory';
 import type { ItemId } from './items';
+import type { VillagersSaveState } from './villagers';
 
 /**
  * Pure TypeScript Versioned Save-File Schema & Migration Pipeline (`src/sim/`).
@@ -128,6 +129,8 @@ export interface WorldSaveState {
   enemies?: EnemySaveState[];
   /** Fog-of-war exploration mask, discovered POIs & player custom Waypoint Pins */
   mapDiscovery?: MapDiscoverySaveState;
+  /** Recruited/visiting/captive villagers & Town Task Board priority settings */
+  villagers?: VillagersSaveState;
 }
 
 export interface BuildingsSaveState {
@@ -489,6 +492,7 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
       droppedPacks,
       enemies,
       mapDiscovery,
+      villagers: isRecord(raw.world.villagers) ? (raw.world.villagers as unknown as VillagersSaveState) : undefined,
     },
     buildings: {
       instances,

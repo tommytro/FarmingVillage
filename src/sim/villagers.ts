@@ -1,0 +1,1200 @@
+import type { FacingDir } from '../art/playerSprites';
+import type { Season } from '../engine/palette';
+import { BUILDING_DEFS, type BuildingInstance, type BuildingManager } from './buildings';
+import type { EnemyInstance, EnemyManager } from './enemies';
+import { getCropStage, type FarmManager } from './farming';
+import { getItemDef, type ItemId } from './items';
+import type { StorageManager } from './storage';
+import { TOWN_CENTER_TX, TOWN_CENTER_TY } from './storage';
+
+/**
+ * Pure TypeScript Authoritative Villager, Town Task Board & Social Simulation (`src/sim/`).
+ * Zero PixiJS or DOM dependencies so solo play, 2-4 co-op, and dedicated friend servers share one source of truth!
+ *
+ * Confirmed Design Pillars:
+ *  - Housing + Outer-World Rescues: Each completed Small House adds 2 beds that attract wandering travelers,
+ *    PLUS players can rescue unique-trait captives in the wild (starting with Elara at the NE Bandit Scout Camp).
+ *  - Town Task Board (`HIGH` / `NORMAL` / `OFF` priorities) across Haul & Build, Farm & Water, Woodcut & Gather, Village Guard.
+ *  - Natural Traits + Learn-by-Doing Role XP (`Novice → Apprentice → Journeyman → Master`).
+ *  - Male & Female Adult villagers with Talk (`E`), Gift Items, Friendship Hearts (`0–5 ♥`), and full Save/Load.
+ */
+
+export type VillagerGender = 'female' | 'male';
+export type VillagerLifeStage = 'baby' | 'child' | 'teenager' | 'adult';
+export type VillagerTraitId = 'sturdy_mason' | 'green_thumb' | 'keen_forester' | 'gentle_hands' | 'stalwart_heart';
+export type TownTaskCategory = 'build' | 'farm' | 'gather' | 'guard';
+export type VillagerRoleId = TownTaskCategory | 'healer';
+export type TaskPriority = 'high' | 'normal' | 'off';
+export type VillagerStatus = 'captive' | 'visiting' | 'resident';
+
+export type VillagerActivityKind =
+  | 'captive'
+  | 'visiting'
+  | 'idle'
+  | 'haul_pickup'
+  | 'haul_deliver'
+  | 'build_hammer'
+  | 'farm_water'
+  | 'farm_harvest'
+  | 'gather_work'
+  | 'gather_return'
+  | 'guard_fight';
+
+export interface VillagerTraitDef {
+  readonly id: VillagerTraitId;
+  readonly name: string;
+  readonly description: string;
+  readonly bonusRole: VillagerRoleId;
+  readonly workSpeedMultiplier: number;
+  readonly bonusMaxHp: number;
+}
+
+export const VILLAGER_TRAITS: Record<VillagerTraitId, VillagerTraitDef> = {
+  sturdy_mason: {
+    id: 'sturdy_mason',
+    name: 'Sturdy Mason',
+    description: '+50% Haul & Build speed; swings a heavy hammer on village construction.',
+    bonusRole: 'build',
+    workSpeedMultiplier: 1.5,
+    bonusMaxHp: 10,
+  },
+  green_thumb: {
+    id: 'green_thumb',
+    name: 'Green Thumb',
+    description: '+50% Farm & Water speed; keeps Highland crops lush and harvested.',
+    bonusRole: 'farm',
+    workSpeedMultiplier: 1.5,
+    bonusMaxHp: 0,
+  },
+  keen_forester: {
+    id: 'keen_forester',
+    name: 'Keen Forester',
+    description: '+50% Woodcut & Gather speed; brings timber and berries back to storage.',
+    bonusRole: 'gather',
+    workSpeedMultiplier: 1.5,
+    bonusMaxHp: 5,
+  },
+  gentle_hands: {
+    id: 'gentle_hands',
+    name: 'Gentle Hands',
+    description: 'Natural Village Healer affinity (+50% self-recovery & future Infirmary specialist).',
+    bonusRole: 'healer',
+    workSpeedMultiplier: 1.25,
+    bonusMaxHp: 10,
+  },
+  stalwart_heart: {
+    id: 'stalwart_heart',
+    name: 'Stalwart Heart',
+    description: '+25 Max HP & stronger Village Guard strikes against raiders and beasts.',
+    bonusRole: 'guard',
+    workSpeedMultiplier: 1.4,
+    bonusMaxHp: 25,
+  },
+};
+
+export interface TownTaskMeta {
+  readonly id: TownTaskCategory;
+  readonly name: string;
+  readonly shortName: string;
+  readonly description: string;
+}
+
+export const TOWN_TASK_LIST: readonly TownTaskMeta[] = [
+  {
+    id: 'build',
+    name: 'Haul & Build',
+    shortName: 'Build',
+    description: 'Haul materials from Town Chests to staked plans & hammer active scaffolding.',
+  },
+  {
+    id: 'farm',
+    name: 'Farm & Water',
+    shortName: 'Farm',
+    description: 'Water dry farmland plots & harvest ripe crops into Town Storage Chests.',
+  },
+  {
+    id: 'gather',
+    name: 'Woodcut & Gather',
+    shortName: 'Gather',
+    description: 'Gather timber logs & wild berries along the clearing rim into Town Chests.',
+  },
+  {
+    id: 'guard',
+    name: 'Village Guard',
+    shortName: 'Guard',
+    description: 'Intercept wild beasts or bandits approaching camp and fight alongside you.',
+  },
+];
+
+export const ROLE_RANK_NAMES = ['Novice', 'Apprentice', 'Journeyman', 'Master'] as const;
+export const ROLE_XP_THRESHOLDS = [0, 30, 80, 160] as const;
+
+export function getRoleLevel(xp: number): { level: number; rankName: string; nextXp: number | null } {
+  let idx = 0;
+  for (let i = ROLE_XP_THRESHOLDS.length - 1; i >= 0; i--) {
+    if (xp >= ROLE_XP_THRESHOLDS[i]) {
+      idx = i;
+      break;
+    }
+  }
+  return {
+    level: idx + 1,
+    rankName: ROLE_RANK_NAMES[idx],
+    nextXp: idx + 1 < ROLE_XP_THRESHOLDS.length ? ROLE_XP_THRESHOLDS[idx + 1] : null,
+  };
+}
+
+export function getFriendshipHearts(friendship: number): number {
+  return Math.max(0, Math.min(5, Math.floor(friendship / 20)));
+}
+
+export interface VillagerRoleSkills {
+  build: number;
+  farm: number;
+  gather: number;
+  guard: number;
+  healer: number;
+}
+
+export interface VillagerCarryStack {
+  itemId: ItemId;
+  count: number;
+}
+
+export interface VillagerRecord {
+  readonly id: string;
+  name: string;
+  gender: VillagerGender;
+  lifeStage: VillagerLifeStage;
+  trait: VillagerTraitId;
+  status: VillagerStatus;
+  homeBuildingId: string | null;
+  tx: number;
+  ty: number;
+  facing: FacingDir;
+  hp: number;
+  maxHp: number;
+  friendship: number; // 0..100 (20 pts per heart -> 0..5 hearts)
+  giftsReceived: number;
+  rescuedFromWild: boolean;
+  /** Subtle Clear-Sky Highland 40 tunic tint hex so individuals are visually distinct */
+  tintHex: number;
+  roleSkills: VillagerRoleSkills;
+  // Transient runtime AI fields
+  activity: VillagerActivityKind;
+  taskLabel: string;
+  targetTx: number;
+  targetTy: number;
+  targetBuildingId: string | null;
+  targetChestId: string | null;
+  targetPlotKey: string | null;
+  targetEnemyId: string | null;
+  carryItem: VillagerCarryStack | null;
+  workTimer: number;
+  idleTimer: number;
+  walkPhase: number;
+  hitFlashTimer: number;
+  attackCooldown: number;
+}
+
+export interface VillagerSaveRecord {
+  id: string;
+  name: string;
+  gender: VillagerGender;
+  lifeStage: VillagerLifeStage;
+  trait: VillagerTraitId;
+  status: VillagerStatus;
+  homeBuildingId: string | null;
+  tx: number;
+  ty: number;
+  facing: FacingDir;
+  hp: number;
+  maxHp: number;
+  friendship: number;
+  giftsReceived: number;
+  rescuedFromWild: boolean;
+  tintHex: number;
+  roleSkills: VillagerRoleSkills;
+}
+
+export interface VillagersSaveState {
+  villagers: VillagerSaveRecord[];
+  taskPriorities: Record<TownTaskCategory, TaskPriority>;
+  nextRecruitIndex: number;
+  visitorArrivalTimer: number;
+}
+
+export interface VillagerWorldEvent {
+  type:
+    | 'visitor_arrived'
+    | 'hauled_material'
+    | 'hammer_hit'
+    | 'build_complete'
+    | 'farm_watered'
+    | 'farm_harvested'
+    | 'gathered_resource'
+    | 'guard_hit'
+    | 'guard_kill'
+    | 'villager_downed';
+  villagerId: string;
+  villagerName: string;
+  tx: number;
+  ty: number;
+  message?: string;
+  buildingId?: string;
+  itemId?: ItemId;
+  count?: number;
+  damage?: number;
+  drops?: readonly { itemId: ItemId; count: number }[];
+}
+
+interface RecruitTemplate {
+  readonly id: string;
+  readonly name: string;
+  readonly gender: VillagerGender;
+  readonly trait: VillagerTraitId;
+  readonly tintHex: number;
+}
+
+const RECRUIT_POOL: readonly RecruitTemplate[] = [
+  { id: 'villager-rowan', name: 'Rowan', gender: 'male', trait: 'sturdy_mason', tintHex: 0xffffff },
+  { id: 'villager-mira', name: 'Mira', gender: 'female', trait: 'green_thumb', tintHex: 0xf4f0dc },
+  { id: 'villager-bram', name: 'Bram', gender: 'male', trait: 'keen_forester', tintHex: 0xe6f0de },
+  { id: 'villager-tessa', name: 'Tessa', gender: 'female', trait: 'stalwart_heart', tintHex: 0xf6e6dc },
+  { id: 'villager-gareth', name: 'Gareth', gender: 'male', trait: 'stalwart_heart', tintHex: 0xe4eaf4 },
+  { id: 'villager-wren', name: 'Wren', gender: 'female', trait: 'sturdy_mason', tintHex: 0xf6edd4 },
+  { id: 'villager-cedric', name: 'Cedric', gender: 'male', trait: 'green_thumb', tintHex: 0xecf4e2 },
+  { id: 'villager-faye', name: 'Faye', gender: 'female', trait: 'keen_forester', tintHex: 0xf2e4e4 },
+];
+
+/** Exact tile location of the Bandit Captive Rope Post at the NE Bandit Scout Camp */
+export const CAPTIVE_CAMP_TX = 35.4;
+export const CAPTIVE_CAMP_TY = 18.0;
+
+/** Rustic Town Task Board location in the central Forest Clearing Camp (clear of tent, campfire, pond & walking paths) */
+export const TASK_BOARD_TX = 29.4;
+export const TASK_BOARD_TY = 25.0;
+
+const GATHER_SPOTS: readonly { tx: number; ty: number; itemId: ItemId }[] = [
+  { tx: 22.0, ty: 24.5, itemId: 'timber_log' },
+  { tx: 22.5, ty: 29.5, itemId: 'wild_berries' },
+  { tx: 31.8, ty: 24.2, itemId: 'timber_log' },
+  { tx: 25.5, ty: 31.8, itemId: 'wild_berries' },
+  { tx: 29.5, ty: 22.4, itemId: 'timber_log' },
+];
+
+const CAMP_IDLE_SPOTS: readonly { tx: number; ty: number }[] = [
+  { tx: 27.6, ty: 27.2 },
+  { tx: 26.2, ty: 28.4 },
+  { tx: 28.8, ty: 26.8 },
+  { tx: 29.4, ty: 28.2 },
+  { tx: 26.0, ty: 26.4 },
+];
+
+export class VillagerManager {
+  readonly villagers: VillagerRecord[] = [];
+  taskPriorities: Record<TownTaskCategory, TaskPriority> = {
+    build: 'high',
+    farm: 'normal',
+    gather: 'normal',
+    guard: 'normal',
+  };
+  private nextRecruitIndex = 0;
+  private visitorArrivalTimer = 10;
+  private gatherSpotCursor = 0;
+  private listeners = new Set<() => void>();
+
+  constructor() {
+    this.reset();
+  }
+
+  subscribe(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private emit(): void {
+    for (const fn of this.listeners) fn();
+  }
+
+  reset(): void {
+    this.villagers.length = 0;
+    this.taskPriorities = {
+      build: 'high',
+      farm: 'normal',
+      gather: 'normal',
+      guard: 'normal',
+    };
+    this.nextRecruitIndex = 0;
+    this.visitorArrivalTimer = 10;
+    this.gatherSpotCursor = 0;
+
+    // Unique-trait captive traveler Elara held at the NE Bandit Scout Camp!
+    const elaraTrait = VILLAGER_TRAITS.gentle_hands;
+    this.villagers.push(
+      this.createRecord({
+        id: 'villager-elara',
+        name: 'Elara',
+        gender: 'female',
+        lifeStage: 'adult',
+        trait: 'gentle_hands',
+        status: 'captive',
+        homeBuildingId: null,
+        tx: CAPTIVE_CAMP_TX,
+        ty: CAPTIVE_CAMP_TY,
+        facing: 'SW',
+        hp: 80 + elaraTrait.bonusMaxHp,
+        maxHp: 80 + elaraTrait.bonusMaxHp,
+        friendship: 15,
+        giftsReceived: 0,
+        rescuedFromWild: true,
+        tintHex: 0xffffff,
+        roleSkills: { build: 0, farm: 10, gather: 5, guard: 0, healer: 35 },
+      }),
+    );
+    this.emit();
+  }
+
+  private createRecord(s: VillagerSaveRecord): VillagerRecord {
+    return {
+      ...s,
+      roleSkills: { ...s.roleSkills },
+      activity: s.status === 'captive' ? 'captive' : s.status === 'visiting' ? 'visiting' : 'idle',
+      taskLabel:
+        s.status === 'captive'
+          ? 'Bound Captive (Needs Rescue!)'
+          : s.status === 'visiting'
+            ? 'Wandering Traveler (At Campfire)'
+            : 'Resting at Camp',
+      targetTx: s.tx,
+      targetTy: s.ty,
+      targetBuildingId: null,
+      targetChestId: null,
+      targetPlotKey: null,
+      targetEnemyId: null,
+      carryItem: null,
+      workTimer: 0,
+      idleTimer: 1.5,
+      walkPhase: 0,
+      hitFlashTimer: 0,
+      attackCooldown: 0,
+    };
+  }
+
+  getById(id: string): VillagerRecord | undefined {
+    return this.villagers.find((v) => v.id === id);
+  }
+
+  getResidents(): VillagerRecord[] {
+    return this.villagers.filter((v) => v.status === 'resident');
+  }
+
+  getVisitors(): VillagerRecord[] {
+    return this.villagers.filter((v) => v.status === 'visiting');
+  }
+
+  getCaptives(): VillagerRecord[] {
+    return this.villagers.filter((v) => v.status === 'captive');
+  }
+
+  /** Each completed permanent Small House provides 2 villager beds! */
+  getHousingBeds(buildings: BuildingManager): number {
+    let beds = 0;
+    for (const inst of buildings.getAll()) {
+      if (inst.defId === 'small_house' && inst.state === 'active' && inst.tier >= 1) {
+        beds += 2;
+      }
+    }
+    return beds;
+  }
+
+  setTaskPriority(cat: TownTaskCategory, priority: TaskPriority): void {
+    if (this.taskPriorities[cat] === priority) return;
+    this.taskPriorities[cat] = priority;
+    this.emit();
+  }
+
+  cycleTaskPriority(cat: TownTaskCategory): TaskPriority {
+    const cur = this.taskPriorities[cat];
+    const next: TaskPriority = cur === 'high' ? 'normal' : cur === 'normal' ? 'off' : 'high';
+    this.taskPriorities[cat] = next;
+    this.emit();
+    return next;
+  }
+
+  /** Trigger faster traveler arrival as soon as the player completes a Small House! */
+  notifyHousingBuilt(): void {
+    if (this.visitorArrivalTimer > 3.0) {
+      this.visitorArrivalTimer = 2.5;
+    }
+  }
+
+  /** Rescue a captive traveler in the outer woods (e.g., Elara at the NE Bandit Scout Camp) */
+  rescueCaptive(villagerId: string): { rescued: boolean; xpReward: number; villager?: VillagerRecord } {
+    const v = this.getById(villagerId);
+    if (!v || v.status !== 'captive') return { rescued: false, xpReward: 0 };
+    v.status = 'resident';
+    v.friendship = Math.min(100, v.friendship + 25); // Starts with 2 Hearts of gratitude!
+    v.activity = 'idle';
+    v.taskLabel = 'Heading Home to Camp';
+    v.targetTx = TOWN_CENTER_TX + 0.6;
+    v.targetTy = TOWN_CENTER_TY + 1.2;
+    v.idleTimer = 0.2;
+    this.emit();
+    return { rescued: true, xpReward: 35, villager: v };
+  }
+
+  /** Welcome a visiting traveler into the village (assigns them to an open Small House bed!) */
+  recruitVisitor(
+    villagerId: string,
+    buildings: BuildingManager,
+  ): { recruited: boolean; reason?: string; villager?: VillagerRecord } {
+    const v = this.getById(villagerId);
+    if (!v || v.status !== 'visiting') return { recruited: false, reason: 'No longer visiting.' };
+    const beds = this.getHousingBeds(buildings);
+    const housedCount = this.getResidents().filter((r) => r.homeBuildingId !== null).length;
+    if (beds <= 0 || housedCount >= beds) {
+      return { recruited: false, reason: 'Build a Small House to provide a bed first!' };
+    }
+    // Find a Small House with fewer than 2 residents assigned
+    const openHouse = buildings
+      .getAll()
+      .find(
+        (b) =>
+          b.defId === 'small_house' &&
+          b.state === 'active' &&
+          b.tier >= 1 &&
+          this.villagers.filter((r) => r.homeBuildingId === b.id).length < 2,
+      );
+    v.status = 'resident';
+    v.homeBuildingId = openHouse?.id ?? null;
+    v.friendship = Math.min(100, v.friendship + 10);
+    v.activity = 'idle';
+    v.taskLabel = 'Settling into Camp';
+    v.idleTimer = 1.0;
+    this.visitorArrivalTimer = 18;
+    this.emit();
+    return { recruited: true, villager: v };
+  }
+
+  declineVisitor(villagerId: string): boolean {
+    const idx = this.villagers.findIndex((v) => v.id === villagerId && v.status === 'visiting');
+    if (idx === -1) return false;
+    this.villagers.splice(idx, 1);
+    this.visitorArrivalTimer = 28;
+    this.emit();
+    return true;
+  }
+
+  /** Gift 1 item to a resident or visitor to raise Friendship Hearts! */
+  giftItem(
+    villagerId: string,
+    itemId: ItemId,
+  ): { ok: boolean; reason?: string; pointsGained: number; newHearts: number; reaction: string } {
+    const v = this.getById(villagerId);
+    if (!v || v.status === 'captive') {
+      return { ok: false, reason: 'Rescue them first!', pointsGained: 0, newHearts: 0, reaction: '' };
+    }
+    const def = getItemDef(itemId);
+    if (def.category === 'tool' || def.category === 'weapon') {
+      return {
+        ok: false,
+        reason: 'Keep your tools & weapons — gift food, crops, or materials instead!',
+        pointsGained: 0,
+        newHearts: getFriendshipHearts(v.friendship),
+        reaction: '',
+      };
+    }
+
+    let gain = 10;
+    let reaction = `"Thank you kindly for the ${def.name} — this will come in handy around camp!"`;
+    if (itemId === 'root_stew' || itemId === 'berry_tart' || itemId === 'roasted_meat') {
+      gain = 22;
+      reaction = `"Whoa, fresh ${def.name}?! That's the best meal I've had in seasons — thank you!"`;
+    } else if (def.category === 'consumable' || def.category === 'seed') {
+      gain = 14;
+      reaction = `"Fresh ${def.name}! Nothing beats Highland harvests — I appreciate you thinking of me."`;
+    } else if (v.trait === 'sturdy_mason' && (itemId === 'timber_log' || itemId === 'rough_stone' || itemId === 'iron_ingot')) {
+      gain = 18;
+      reaction = `"Fine ${def.name}! With supplies like this we'll turn this clearing into a real town in no time!"`;
+    }
+
+    v.friendship = Math.min(100, v.friendship + gain);
+    v.giftsReceived += 1;
+    this.emit();
+    return {
+      ok: true,
+      pointsGained: gain,
+      newHearts: getFriendshipHearts(v.friendship),
+      reaction,
+    };
+  }
+
+  /** Context-aware Highland dialogue reflecting status, trait, task, weather & friendship! */
+  getDialogue(v: VillagerRecord, season: Season, weather: string): string {
+    if (v.status === 'visiting') {
+      const traitDef = VILLAGER_TRAITS[v.trait];
+      return `"Greetings, traveler! I spotted your smoke rising over the Highland pines and saw you've built sturdy shelter. I'm ${v.name} — folks call me a ${traitDef.name}. Mind if I settle in and pitch in on the Town Task Board?"`;
+    }
+    const hearts = getFriendshipHearts(v.friendship);
+    if (weather === 'rain') {
+      return `"Good Highland rain saves us trips to the pond! Don't worry, I'll keep an eye on the Task Board while you explore."`;
+    }
+    if (season === 'winter') {
+      return `"Crisp winter air out here, eh? Good thing the crops rest safe under the frost and our campfire stays roaring."`;
+    }
+    if (v.rescuedFromWild && hearts <= 2) {
+      return `"I still can't thank you enough for pulling me out of that bandit camp! Once we build an Infirmary someday, I'll make sure nobody in this town goes without a Healer."`;
+    }
+    if (v.activity === 'build_hammer' || v.activity === 'haul_pickup' || v.activity === 'haul_deliver') {
+      return `"Making steady progress on the construction site! Check the Town Task Board anytime if you want me shifting priorities."`;
+    }
+    if (v.activity === 'farm_water' || v.activity === 'farm_harvest') {
+      return `"The soil in this clearing is rich as gold. I'll keep the plots watered and stash ripe harvests straight into our Town Chests!"`;
+    }
+    if (v.activity === 'guard_fight') {
+      return `"Stay sharp — trouble crept too close to camp! Together we'll drive them back into the deep woods!"`;
+    }
+    if (hearts >= 4) {
+      return `"This clearing really feels like home now, friend. Whatever you want to build next — homes, walls, farms — count me in!"`;
+    }
+    return `"Good day! Set whatever jobs you need on the Town Task Board (E at the board or press V) and I'll get right to work."`;
+  }
+
+  findNearbyVillager(playerTx: number, playerTy: number, maxDist = 1.9): VillagerRecord | null {
+    let best: VillagerRecord | null = null;
+    let bestD = maxDist;
+    for (const v of this.villagers) {
+      const d = Math.hypot(v.tx - playerTx, v.ty - playerTy);
+      if (d < bestD) {
+        bestD = d;
+        best = v;
+      }
+    }
+    return best;
+  }
+
+  private getWorkSpeed(v: VillagerRecord, role: VillagerRoleId): number {
+    const trait = VILLAGER_TRAITS[v.trait];
+    const traitMult = trait.bonusRole === role ? trait.workSpeedMultiplier : 1.0;
+    const rank = getRoleLevel(v.roleSkills[role]).level;
+    return traitMult * (1 + (rank - 1) * 0.2);
+  }
+
+  private moveToward(
+    v: VillagerRecord,
+    tx: number,
+    ty: number,
+    speed: number,
+    dt: number,
+    resolveMove: (x: number, y: number) => { x: number; y: number },
+  ): boolean {
+    const dx = tx - v.tx;
+    const dy = ty - v.ty;
+    const dist = Math.hypot(dx, dy);
+    if (dist <= 0.16) {
+      return true;
+    }
+    const step = Math.min(dist, speed * dt);
+    const nx = v.tx + (dx / dist) * step;
+    const ny = v.ty + (dy / dist) * step;
+    const resolved = resolveMove(nx, ny);
+    v.tx = resolved.x;
+    v.ty = resolved.y;
+    v.walkPhase += dt * 9.5;
+    v.facing = facingFromDelta(dx, dy);
+    // If blocked by an obstacle very close to target, treat as reached so villagers never get permanently stuck
+    if (Math.hypot(resolved.x - nx, resolved.y - ny) > 0.08 && dist < 1.35) {
+      return true;
+    }
+    return dist <= 0.28;
+  }
+
+  /** Main authoritative per-tick update for villager spawning, hauling, building, farming, gathering & guarding */
+  update(
+    dt: number,
+    buildings: BuildingManager,
+    farm: FarmManager,
+    storage: StorageManager,
+    enemies: EnemyManager,
+    resolveMove: (tx: number, ty: number) => { x: number; y: number },
+  ): VillagerWorldEvent[] {
+    const events: VillagerWorldEvent[] = [];
+
+    // 1. Auto-assign any homeless resident (e.g. rescued Elara!) if an open Small House bed becomes available
+    const completedHouses = buildings
+      .getAll()
+      .filter((b) => b.defId === 'small_house' && b.state === 'active' && b.tier >= 1);
+    for (const v of this.villagers) {
+      if (v.status === 'resident' && !v.homeBuildingId) {
+        const openHouse = completedHouses.find(
+          (h) => this.villagers.filter((r) => r.homeBuildingId === h.id).length < 2,
+        );
+        if (openHouse) {
+          v.homeBuildingId = openHouse.id;
+        }
+      }
+    }
+
+    // 2. Check if open Housing Beds attract a Wandering Traveler to camp!
+    const totalBeds = this.getHousingBeds(buildings);
+    const residentsCount = this.getResidents().length;
+    const hasVisitor = this.villagers.some((v) => v.status === 'visiting');
+    if (totalBeds > residentsCount && !hasVisitor && this.nextRecruitIndex < RECRUIT_POOL.length) {
+      this.visitorArrivalTimer -= dt;
+      if (this.visitorArrivalTimer <= 0) {
+        const tpl = RECRUIT_POOL[this.nextRecruitIndex++];
+        const traitDef = VILLAGER_TRAITS[tpl.trait];
+        const maxHp = 80 + traitDef.bonusMaxHp;
+        const visitor = this.createRecord({
+          id: tpl.id,
+          name: tpl.name,
+          gender: tpl.gender,
+          lifeStage: 'adult',
+          trait: tpl.trait,
+          status: 'visiting',
+          homeBuildingId: null,
+          tx: 26.8,
+          ty: 31.8,
+          facing: 'NE',
+          hp: maxHp,
+          maxHp,
+          friendship: 10,
+          giftsReceived: 0,
+          rescuedFromWild: false,
+          tintHex: tpl.tintHex,
+          roleSkills: {
+            build: tpl.trait === 'sturdy_mason' ? 20 : 0,
+            farm: tpl.trait === 'green_thumb' ? 20 : 0,
+            gather: tpl.trait === 'keen_forester' ? 20 : 0,
+            guard: tpl.trait === 'stalwart_heart' ? 20 : 0,
+            healer: tpl.trait === 'gentle_hands' ? 20 : 0,
+          },
+        });
+        visitor.targetTx = 28.0;
+        visitor.targetTy = 27.6;
+        this.villagers.push(visitor);
+        this.visitorArrivalTimer = 24;
+        events.push({
+          type: 'visitor_arrived',
+          villagerId: visitor.id,
+          villagerName: visitor.name,
+          tx: visitor.tx,
+          ty: visitor.ty,
+          message: `A wandering traveler (${visitor.name}) arrived at camp! Walk up & press E to welcome them.`,
+        });
+        this.emit();
+      }
+    }
+
+    // 3. Update every villager's state machine
+    for (const v of this.villagers) {
+      if (v.hitFlashTimer > 0) v.hitFlashTimer = Math.max(0, v.hitFlashTimer - dt);
+      if (v.attackCooldown > 0) v.attackCooldown = Math.max(0, v.attackCooldown - dt);
+
+      if (v.status === 'captive') {
+        v.activity = 'captive';
+        v.taskLabel = 'Bound Captive (Press E to Rescue!)';
+        continue;
+      }
+
+      if (v.status === 'visiting') {
+        v.activity = 'visiting';
+        v.taskLabel = 'Wandering Traveler (Press E to Welcome)';
+        this.moveToward(v, v.targetTx, v.targetTy, 1.85, dt, resolveMove);
+        continue;
+      }
+
+      // Passive camp HP recovery while healthy/resting
+      if (v.hp < v.maxHp && v.activity === 'idle') {
+        const healRate = v.trait === 'gentle_hands' ? 3.5 : 1.8;
+        v.hp = Math.min(v.maxHp, v.hp + healRate * dt);
+      }
+
+      // Check immediate Guard interrupt if enabled and an enemy is threatening camp!
+      if (this.taskPriorities.guard !== 'off' && v.activity !== 'guard_fight') {
+        const threat = this.findTownThreat(v, enemies);
+        if (threat) {
+          v.activity = 'guard_fight';
+          v.targetEnemyId = threat.id;
+          v.taskLabel = 'Defending Camp!';
+        }
+      }
+
+      switch (v.activity) {
+        case 'guard_fight': {
+          const enemy = enemies.enemies.find((e) => e.id === v.targetEnemyId && e.state !== 'dead');
+          if (!enemy || Math.hypot(enemy.tx - TOWN_CENTER_TX, enemy.ty - TOWN_CENTER_TY) > 16) {
+            v.activity = 'idle';
+            v.targetEnemyId = null;
+            v.taskLabel = 'Camp Clear';
+            v.idleTimer = 0.8;
+            break;
+          }
+          const dist = Math.hypot(enemy.tx - v.tx, enemy.ty - v.ty);
+          if (dist > 1.35) {
+            this.moveToward(v, enemy.tx, enemy.ty, 2.55, dt, resolveMove);
+          } else if (v.attackCooldown <= 0) {
+            v.facing = facingFromDelta(enemy.tx - v.tx, enemy.ty - v.ty);
+            const rank = getRoleLevel(v.roleSkills.guard).level;
+            const dmg = 6 + rank * 2 + (v.trait === 'stalwart_heart' ? 3 : 0);
+            const res = enemies.applyDirectDamage(enemy.id, dmg, v.tx, v.ty);
+            v.attackCooldown = 1.15 / this.getWorkSpeed(v, 'guard');
+            if (res.hit) {
+              v.roleSkills.guard += res.killed ? 16 : 6;
+              events.push({
+                type: res.killed ? 'guard_kill' : 'guard_hit',
+                villagerId: v.id,
+                villagerName: v.name,
+                tx: enemy.tx,
+                ty: enemy.ty,
+                damage: res.damageDealt,
+                drops: res.drops,
+                message: res.killed ? `${v.name} drove off an attacker near camp!` : undefined,
+              });
+            }
+          }
+          break;
+        }
+
+        case 'build_hammer': {
+          const inst = v.targetBuildingId ? buildings.get(v.targetBuildingId) : undefined;
+          if (!inst || inst.state !== 'building') {
+            v.activity = 'idle';
+            v.targetBuildingId = null;
+            v.idleTimer = 0.6;
+            break;
+          }
+          const approach = this.getBuildingApproachPoint(inst, buildings);
+          const arrived = this.moveToward(v, approach.tx, approach.ty, 2.15, dt, resolveMove);
+          if (arrived) {
+            v.facing = facingFromDelta(inst.tx - v.tx, inst.ty - v.ty);
+            v.workTimer -= dt;
+            if (v.workTimer <= 0) {
+              v.workTimer = 1.65 / this.getWorkSpeed(v, 'build');
+              const outcome = buildings.applyHammerHit(inst.id, 1);
+              if (outcome.applied) {
+                v.roleSkills.build += outcome.completed ? 18 : 7;
+                events.push({
+                  type: outcome.completed ? 'build_complete' : 'hammer_hit',
+                  villagerId: v.id,
+                  villagerName: v.name,
+                  tx: approach.tx,
+                  ty: approach.ty,
+                  buildingId: inst.id,
+                  message: outcome.completed
+                    ? `${v.name} finished building ${outcome.newTierName}!`
+                    : undefined,
+                });
+                if (outcome.completed) {
+                  v.activity = 'idle';
+                  v.targetBuildingId = null;
+                  v.taskLabel = 'Construction Complete!';
+                  v.idleTimer = 1.2;
+                  this.emit();
+                }
+              }
+            }
+          }
+          break;
+        }
+
+        case 'haul_pickup': {
+          const inst = v.targetBuildingId ? buildings.get(v.targetBuildingId) : undefined;
+          const chest = v.targetChestId ? storage.getChest(v.targetChestId) : undefined;
+          if (!inst || inst.state !== 'supplying' || !chest) {
+            v.activity = 'idle';
+            v.targetBuildingId = null;
+            v.targetChestId = null;
+            v.idleTimer = 0.6;
+            break;
+          }
+          const chestTx = chest.scene === 'overworld' ? chest.tx : TOWN_CENTER_TX - 1.2;
+          const chestTy = chest.scene === 'overworld' ? chest.ty + 0.5 : TOWN_CENTER_TY - 0.5;
+          const arrived = this.moveToward(v, chestTx, chestTy, 2.1, dt, resolveMove);
+          if (arrived) {
+            const need = this.findMissingMaterialForBuilding(inst, buildings);
+            if (!need) {
+              v.activity = 'idle';
+              v.targetBuildingId = null;
+              v.targetChestId = null;
+              break;
+            }
+            const takeAmt = Math.min(3, need.remaining);
+            const taken = storage.removeItemFromChest(chest.id, need.itemId, takeAmt);
+            if (taken > 0) {
+              v.carryItem = { itemId: need.itemId, count: taken };
+              v.activity = 'haul_deliver';
+              v.taskLabel = `Hauling ${taken}× ${getItemDef(need.itemId).name}`;
+            } else {
+              v.activity = 'idle';
+              v.targetBuildingId = null;
+              v.targetChestId = null;
+              v.idleTimer = 1.0;
+            }
+          }
+          break;
+        }
+
+        case 'haul_deliver': {
+          const inst = v.targetBuildingId ? buildings.get(v.targetBuildingId) : undefined;
+          if (!inst || !v.carryItem) {
+            if (v.carryItem) {
+              storage.addItemToTownChests(v.carryItem.itemId, v.carryItem.count);
+              v.carryItem = null;
+            }
+            v.activity = 'idle';
+            v.targetBuildingId = null;
+            v.idleTimer = 0.6;
+            break;
+          }
+          const approach = this.getBuildingApproachPoint(inst, buildings);
+          const arrived = this.moveToward(v, approach.tx, approach.ty, 2.0, dt, resolveMove);
+          if (arrived) {
+            const carried = v.carryItem;
+            v.carryItem = null;
+            const deposited = buildings.depositDirect(inst.id, carried.itemId, carried.count);
+            const leftover = carried.count - deposited;
+            if (leftover > 0) {
+              storage.addItemToTownChests(carried.itemId, leftover);
+            }
+            if (deposited > 0) {
+              v.roleSkills.build += 6;
+              events.push({
+                type: 'hauled_material',
+                villagerId: v.id,
+                villagerName: v.name,
+                tx: approach.tx,
+                ty: approach.ty,
+                buildingId: inst.id,
+                itemId: carried.itemId,
+                count: deposited,
+                message: `${v.name} hauled ${deposited}× ${getItemDef(carried.itemId).name} to a building plan.`,
+              });
+            }
+            v.activity = 'idle';
+            v.targetBuildingId = null;
+            v.targetChestId = null;
+            v.idleTimer = 0.6;
+            this.emit();
+          }
+          break;
+        }
+
+        case 'farm_water': {
+          const plot = v.targetPlotKey ? farm.getAllPlots().find((p) => `${p.tileTx},${p.tileTy}` === v.targetPlotKey) : undefined;
+          if (!plot || plot.wateredTimer > 0) {
+            v.activity = 'idle';
+            v.targetPlotKey = null;
+            v.idleTimer = 0.5;
+            break;
+          }
+          const arrived = this.moveToward(v, plot.tileTx + 0.5, plot.tileTy + 0.5, 2.1, dt, resolveMove);
+          if (arrived) {
+            v.workTimer -= dt;
+            if (v.workTimer <= 0) {
+              farm.waterTileByVillager(plot.tileTx, plot.tileTy);
+              v.roleSkills.farm += 5;
+              events.push({
+                type: 'farm_watered',
+                villagerId: v.id,
+                villagerName: v.name,
+                tx: plot.tileTx + 0.5,
+                ty: plot.tileTy + 0.5,
+              });
+              v.activity = 'idle';
+              v.targetPlotKey = null;
+              v.idleTimer = 0.4;
+            }
+          }
+          break;
+        }
+
+        case 'farm_harvest': {
+          const plot = v.targetPlotKey ? farm.getAllPlots().find((p) => `${p.tileTx},${p.tileTy}` === v.targetPlotKey) : undefined;
+          if (!plot || !plot.cropId || getCropStage(plot) < 3) {
+            v.activity = 'idle';
+            v.targetPlotKey = null;
+            v.idleTimer = 0.5;
+            break;
+          }
+          const arrived = this.moveToward(v, plot.tileTx + 0.5, plot.tileTy + 0.5, 2.1, dt, resolveMove);
+          if (arrived) {
+            v.workTimer -= dt;
+            if (v.workTimer <= 0) {
+              const res = farm.harvestPlot(plot.tileTx, plot.tileTy);
+              if (res.harvested && res.cropDef) {
+                v.roleSkills.farm += 10;
+                const overflowDrops: Array<{ itemId: ItemId; count: number }> = [];
+                for (const d of res.drops) {
+                  const left = storage.addItemToTownChests(d.itemId, d.count);
+                  if (left > 0) overflowDrops.push({ itemId: d.itemId, count: left });
+                }
+                events.push({
+                  type: 'farm_harvested',
+                  villagerId: v.id,
+                  villagerName: v.name,
+                  tx: plot.tileTx + 0.5,
+                  ty: plot.tileTy + 0.5,
+                  drops: overflowDrops,
+                  message:
+                    overflowDrops.length === 0
+                      ? `${v.name} harvested ${res.cropDef.name} into Town Storage!`
+                      : `${v.name} harvested ${res.cropDef.name}!`,
+                });
+              }
+              v.activity = 'idle';
+              v.targetPlotKey = null;
+              v.idleTimer = 0.5;
+              this.emit();
+            }
+          }
+          break;
+        }
+
+        case 'gather_work': {
+          const arrived = this.moveToward(v, v.targetTx, v.targetTy, 2.0, dt, resolveMove);
+          if (arrived) {
+            v.workTimer -= dt;
+            if (v.workTimer <= 0) {
+              const chosen = v.carryItem?.itemId ?? 'timber_log';
+              v.carryItem = { itemId: chosen, count: 2 };
+              v.activity = 'gather_return';
+              v.taskLabel = `Returning ${getItemDef(chosen).name}`;
+              const dropChest = storage.getOverworldChests()[0];
+              v.targetTx = dropChest ? dropChest.tx : TOWN_CENTER_TX + 0.4;
+              v.targetTy = dropChest ? dropChest.ty + 0.5 : TOWN_CENTER_TY + 0.6;
+            }
+          }
+          break;
+        }
+
+        case 'gather_return': {
+          const arrived = this.moveToward(v, v.targetTx, v.targetTy, 2.0, dt, resolveMove);
+          if (arrived) {
+            const carried = v.carryItem;
+            v.carryItem = null;
+            if (carried) {
+              v.roleSkills.gather += 7;
+              const left = storage.addItemToTownChests(carried.itemId, carried.count);
+              events.push({
+                type: 'gathered_resource',
+                villagerId: v.id,
+                villagerName: v.name,
+                tx: v.tx,
+                ty: v.ty,
+                itemId: carried.itemId,
+                count: carried.count,
+                drops: left > 0 ? [{ itemId: carried.itemId, count: left }] : [],
+                message:
+                  left === 0
+                    ? `${v.name} stored ${carried.count}× ${getItemDef(carried.itemId).name} in Town Storage.`
+                    : `${v.name} gathered ${carried.count}× ${getItemDef(carried.itemId).name} at camp.`,
+              });
+            }
+            v.activity = 'idle';
+            v.taskLabel = 'Resting at Camp';
+            v.idleTimer = 4.0;
+            this.emit();
+          }
+          break;
+        }
+
+        case 'idle':
+        default: {
+          // Gently walk toward idle spot first
+          const distToIdle = Math.hypot(v.targetTx - v.tx, v.targetTy - v.ty);
+          if (distToIdle > 0.35) {
+            this.moveToward(v, v.targetTx, v.targetTy, 1.75, dt, resolveMove);
+          }
+          v.idleTimer -= dt;
+          if (v.idleTimer <= 0) {
+            const assigned = this.pickNextTaskForVillager(v, buildings, farm, storage, enemies);
+            if (!assigned) {
+              // Pick a cozy stroll spot around camp
+              const spot = CAMP_IDLE_SPOTS[Math.floor(Math.random() * CAMP_IDLE_SPOTS.length)];
+              v.targetTx = spot.tx + (Math.random() - 0.5) * 1.4;
+              v.targetTy = spot.ty + (Math.random() - 0.5) * 1.4;
+              v.taskLabel = 'Strolling around Camp';
+              v.idleTimer = 3.2 + Math.random() * 2.4;
+            }
+          }
+          break;
+        }
+      }
+    }
+
+    return events;
+  }
+
+  private pickNextTaskForVillager(
+    v: VillagerRecord,
+    buildings: BuildingManager,
+    farm: FarmManager,
+    storage: StorageManager,
+    enemies: EnemyManager,
+  ): boolean {
+    const tiers: TaskPriority[] = ['high', 'normal'];
+    for (const tier of tiers) {
+      for (const cat of ['guard', 'build', 'farm', 'gather'] as TownTaskCategory[]) {
+        if (this.taskPriorities[cat] !== tier) continue;
+        if (cat === 'guard') {
+          const threat = this.findTownThreat(v, enemies);
+          if (threat) {
+            v.activity = 'guard_fight';
+            v.targetEnemyId = threat.id;
+            v.taskLabel = 'Defending Camp!';
+            return true;
+          }
+        } else if (cat === 'build') {
+          // 1. Active construction scaffolding -> grab hammer!
+          const activeBuild = buildings.getAll().find((b) => b.state === 'building');
+          if (activeBuild) {
+            v.activity = 'build_hammer';
+            v.targetBuildingId = activeBuild.id;
+            v.workTimer = 0.6;
+            v.taskLabel = 'Building Structure';
+            return true;
+          }
+          // 2. Staked plan needing materials that exist in Town Storage Chests -> haul!
+          for (const bld of buildings.getAll()) {
+            if (bld.state !== 'supplying') continue;
+            const need = this.findMissingMaterialForBuilding(bld, buildings);
+            if (!need) continue;
+            const chest = storage.findChestWithItem(need.itemId);
+            if (chest) {
+              v.activity = 'haul_pickup';
+              v.targetBuildingId = bld.id;
+              v.targetChestId = chest.id;
+              v.taskLabel = `Fetching ${getItemDef(need.itemId).name}`;
+              return true;
+            }
+          }
+        } else if (cat === 'farm') {
+          // 1. Harvest ripe crops first
+          const ripe = farm.getAllPlots().find((p) => p.cropId && getCropStage(p) >= 3);
+          if (ripe) {
+            v.activity = 'farm_harvest';
+            v.targetPlotKey = `${ripe.tileTx},${ripe.tileTy}`;
+            v.workTimer = 0.9 / this.getWorkSpeed(v, 'farm');
+            v.taskLabel = 'Harvesting Crops';
+            return true;
+          }
+          // 2. Water dry farmland plots
+          const dry = farm.getAllPlots().find((p) => p.wateredTimer <= 0);
+          if (dry) {
+            v.activity = 'farm_water';
+            v.targetPlotKey = `${dry.tileTx},${dry.tileTy}`;
+            v.workTimer = 0.75 / this.getWorkSpeed(v, 'farm');
+            v.taskLabel = 'Watering Farmland';
+            return true;
+          }
+        } else if (cat === 'gather') {
+          const spot = GATHER_SPOTS[this.gatherSpotCursor++ % GATHER_SPOTS.length];
+          v.activity = 'gather_work';
+          v.targetTx = spot.tx;
+          v.targetTy = spot.ty;
+          v.carryItem = { itemId: spot.itemId, count: 0 };
+          v.workTimer = 3.0 / this.getWorkSpeed(v, 'gather');
+          v.taskLabel = spot.itemId === 'timber_log' ? 'Gathering Timber' : 'Foraging Berries';
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private findTownThreat(v: VillagerRecord, enemies: EnemyManager): EnemyInstance | null {
+    let best: EnemyInstance | null = null;
+    let bestDist = Infinity;
+    for (const e of enemies.enemies) {
+      if (e.state === 'dead') continue;
+      const dTown = Math.hypot(e.tx - TOWN_CENTER_TX, e.ty - TOWN_CENTER_TY);
+      const dSelf = Math.hypot(e.tx - v.tx, e.ty - v.ty);
+      if (dTown <= 12.5 || dSelf <= 6.0) {
+        if (dSelf < bestDist) {
+          bestDist = dSelf;
+          best = e;
+        }
+      }
+    }
+    return best;
+  }
+
+  private findMissingMaterialForBuilding(
+    inst: BuildingInstance,
+    buildings: BuildingManager,
+  ): { itemId: ItemId; remaining: number } | null {
+    const nextTier = buildings.getNextTierDef(inst);
+    if (!nextTier?.upgradeCost) return null;
+    for (const req of nextTier.upgradeCost) {
+      const have = inst.delivered[req.itemId] ?? 0;
+      if (have < req.count) {
+        return { itemId: req.itemId, remaining: req.count - have };
+      }
+    }
+    return null;
+  }
+
+  private getBuildingApproachPoint(inst: BuildingInstance, buildings: BuildingManager): { tx: number; ty: number } {
+    const def = BUILDING_DEFS[inst.defId];
+    const tier = buildings.getCurrentTierDef(inst);
+    const cx = def.placeableOnGrid ? inst.tx + tier.footprintTiles.w / 2 : inst.tx;
+    const cy = def.placeableOnGrid ? inst.ty + tier.footprintTiles.h + 0.65 : inst.ty + 1.45;
+    return { tx: cx, ty: cy };
+  }
+
+  serialize(): VillagersSaveState {
+    return {
+      villagers: this.villagers.map((v) => ({
+        id: v.id,
+        name: v.name,
+        gender: v.gender,
+        lifeStage: v.lifeStage,
+        trait: v.trait,
+        status: v.status,
+        homeBuildingId: v.homeBuildingId,
+        tx: v.tx,
+        ty: v.ty,
+        facing: v.facing,
+        hp: Math.round(v.hp),
+        maxHp: v.maxHp,
+        friendship: v.friendship,
+        giftsReceived: v.giftsReceived,
+        rescuedFromWild: v.rescuedFromWild,
+        tintHex: v.tintHex,
+        roleSkills: { ...v.roleSkills },
+      })),
+      taskPriorities: { ...this.taskPriorities },
+      nextRecruitIndex: this.nextRecruitIndex,
+      visitorArrivalTimer: this.visitorArrivalTimer,
+    };
+  }
+
+  deserialize(saved: VillagersSaveState | undefined): void {
+    if (!saved || !Array.isArray(saved.villagers)) {
+      this.reset();
+      return;
+    }
+    this.villagers.length = 0;
+    for (const rec of saved.villagers) {
+      this.villagers.push(this.createRecord(rec));
+    }
+    this.taskPriorities = {
+      build: saved.taskPriorities?.build ?? 'high',
+      farm: saved.taskPriorities?.farm ?? 'normal',
+      gather: saved.taskPriorities?.gather ?? 'normal',
+      guard: saved.taskPriorities?.guard ?? 'normal',
+    };
+    this.nextRecruitIndex = Math.max(0, Math.floor(saved.nextRecruitIndex ?? 0));
+    this.visitorArrivalTimer = typeof saved.visitorArrivalTimer === 'number' ? saved.visitorArrivalTimer : 10;
+    this.emit();
+  }
+}
+
+function facingFromDelta(dx: number, dy: number): FacingDir {
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    return dx >= 0 ? 'SE' : 'NW';
+  }
+  return dy >= 0 ? 'SW' : 'NE';
+}

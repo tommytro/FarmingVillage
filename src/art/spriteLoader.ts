@@ -36,6 +36,13 @@ export const SPRITE_PATHS = {
   // Playable Hero Turnarounds (Palette-Locked)
   heroSE: '/assets/sprites/hero_se.png',
   heroNE: '/assets/sprites/hero_ne.png',
+  // Highland Villagers (Male & Female Adult Turnarounds) & Village Props (Palette-Locked Clear-Sky Highland 40)
+  villagerFemaleSE: '/assets/sprites/villager_female_se.png',
+  villagerFemaleNE: '/assets/sprites/villager_female_ne.png',
+  villagerMaleSE: '/assets/sprites/villager_male_se.png',
+  villagerMaleNE: '/assets/sprites/villager_male_ne.png',
+  townTaskBoard: '/assets/sprites/town_task_board.png',
+  captivePost: '/assets/sprites/captive_post.png',
   // Wild Animals & Bandit Scout Enemy Turnarounds (Palette-Locked Clear-Sky Highland 40)
   enemyBoarSE: '/assets/sprites/enemy_boar_se.png',
   enemyBoarNE: '/assets/sprites/enemy_boar_ne.png',

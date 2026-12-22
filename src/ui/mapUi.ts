@@ -11,6 +11,7 @@ import {
   TOWN_CENTER_TY,
   type StorageManager,
 } from '../sim/storage';
+import { VILLAGER_TRAITS, type VillagerManager } from '../sim/villagers';
 import {
   WORLD_POIS,
   type CustomMapPin,
@@ -34,6 +35,7 @@ export interface MapSnapshot {
   buildings: BuildingManager;
   farm: FarmManager;
   storage: StorageManager;
+  villagers: VillagerManager;
   droppedPacks: readonly DroppedPackRecord[];
 }
 
@@ -182,6 +184,7 @@ export class MapUi {
       <div class="inv-section-label">Map Key</div>
       <div class="map-legend-grid">
         <span><i class="map-dot dot-hero"></i> You</span>
+        <span><i class="map-dot dot-villager"></i> Villager</span>
         <span><i class="map-dot dot-bld"></i> Building</span>
         <span><i class="map-dot dot-chest"></i> Chest</span>
         <span><i class="map-dot dot-farm"></i> Farmland</span>
@@ -490,6 +493,36 @@ export class MapUi {
         radius: 10,
         title: `Dropped Travel Pack (${totalItems} items)`,
         detail: `Return here and press E to reclaim your dropped resources (Tile ${Math.floor(pack.tx)}, ${Math.floor(pack.ty)})`,
+      });
+    }
+
+    // 8b. Live Villagers (Residents, Visitors & Discovered Captives)
+    for (const v of snap.villagers.villagers) {
+      if (v.status === 'captive' && !this.mapState.isTileRevealed(v.tx, v.ty)) continue;
+      const scr = tileToScreen(v.tx, v.ty, 0);
+      const pt = this.worldToCanvas(scr.x, scr.y);
+      const x = Math.round(pt.x);
+      const y = Math.round(pt.y);
+      const isCaptive = v.status === 'captive';
+      const isVisitor = v.status === 'visiting';
+      const fillCol = isCaptive ? '#EAB444' : isVisitor ? '#B0D676' : '#62C8FF';
+
+      ctx.fillStyle = '#1E2024';
+      ctx.beginPath();
+      ctx.arc(x, y, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = fillCol;
+      ctx.beginPath();
+      ctx.arc(x, y, 3.3, 0, Math.PI * 2);
+      ctx.fill();
+
+      const trait = VILLAGER_TRAITS[v.trait];
+      this.hitTargets.push({
+        x,
+        y,
+        radius: 9,
+        title: isCaptive ? `${v.name} (Captive — Rescue!)` : `${v.name} (${trait.name})`,
+        detail: `${v.taskLabel} · Tile ${Math.floor(v.tx)}, ${Math.floor(v.ty)}`,
       });
     }
 

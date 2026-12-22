@@ -19,6 +19,8 @@ export type EnvPropKind =
   | 'campSupplies'
   | 'storageChest'
   | 'workbench'
+  | 'townTaskBoard'
+  | 'captivePost'
   | 'boulderCluster'
   | 'ironOreNode'
   | 'fallenLog'
@@ -48,6 +50,8 @@ export interface EnvTextureSet {
   campSupplies: Texture;
   storageChest: Texture;
   workbench: Texture;
+  townTaskBoard: Texture;
+  captivePost: Texture;
   forestPond: Texture;
   boulderCluster: Texture;
   ironOreNode: Texture;
@@ -220,6 +224,16 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
   });
 
   const workbench = buildSpriteTextureFromImage(atlas.workbench, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
+  const townTaskBoard = buildSpriteTextureFromImage(atlas.townTaskBoard, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
+  const captivePost = buildSpriteTextureFromImage(atlas.captivePost, {
     winterRoofSnow: isWinter,
     groundContactAO: true,
   });
@@ -643,6 +657,20 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
       maxCastHeight: 14,
       southShadowDepth: 4,
     }),
+    townTaskBoard: buildGroundShadowAsset(atlas.townTaskBoard, 0.5, 0.92, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.2,
+      maxCastHeight: 38,
+      southShadowDepth: 5,
+    }),
+    captivePost: buildGroundShadowAsset(atlas.captivePost, 0.5, 0.92, {
+      mode: 'grounded',
+      sunDx: 0.34,
+      sunDy: 0.18,
+      maxCastHeight: 28,
+      southShadowDepth: 4,
+    }),
   };
 
   return {
@@ -659,6 +687,8 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     campSupplies,
     storageChest,
     workbench,
+    townTaskBoard,
+    captivePost,
     forestPond,
     boulderCluster,
     ironOreNode,

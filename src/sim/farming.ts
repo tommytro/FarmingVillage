@@ -170,6 +170,15 @@ export class FarmManager {
     return { watered: true, outOfWater: false, alreadyWet };
   }
 
+  /** Waters a tilled plot on behalf of a Farmer villager without consuming player Watering Can charges */
+  waterTileByVillager(tx: number, ty: number): boolean {
+    const plot = this.plots.get(this.key(tx, ty));
+    if (!plot) return false;
+    plot.wateredTimer = SOIL_WET_DURATION_SEC;
+    this.emit();
+    return true;
+  }
+
   refillWateringCan(): boolean {
     if (this.waterCharges >= WATERING_CAN_MAX_CHARGES) return false;
     this.waterCharges = WATERING_CAN_MAX_CHARGES;

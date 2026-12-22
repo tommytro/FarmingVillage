@@ -10,6 +10,7 @@ export interface HudCallbacks {
   onZoomChange: (tier: ZoomTier) => void;
   onOpenSystemMenu: () => void;
   onOpenMap?: () => void;
+  onOpenTownBoard?: () => void;
   onDebugDamage?: (amount: number) => void;
 }
 
@@ -64,6 +65,15 @@ export class PrototypeHud {
       mapBtn.blur();
       callbacks.onOpenMap?.();
     });
+    const townBtn = document.createElement('button');
+    townBtn.type = 'button';
+    townBtn.className = 'pixel-btn hud-town-btn';
+    townBtn.textContent = 'Town [V]';
+    townBtn.title = 'Open Town Task Board & Village Roster (V)';
+    townBtn.addEventListener('click', () => {
+      townBtn.blur();
+      callbacks.onOpenTownBoard?.();
+    });
     const menuBtn = document.createElement('button');
     menuBtn.type = 'button';
     menuBtn.className = 'pixel-btn hud-menu-btn';
@@ -73,7 +83,7 @@ export class PrototypeHud {
       menuBtn.blur();
       callbacks.onOpenSystemMenu();
     });
-    titlePanel.append(mapBtn, menuBtn);
+    titlePanel.append(townBtn, mapBtn, menuBtn);
 
     // Hero Vitality (HP) Bar right below Title Badge
     this.hpBarPanelEl = document.createElement('div');
@@ -235,6 +245,7 @@ export class PrototypeHud {
       <span><span class="keycap">1-9</span> Quickbar</span>
       <span><span class="keycap">I</span> Pack</span>
       <span><span class="keycap">B</span> Build</span>
+      <span><span class="keycap">V</span> Town</span>
       <span><span class="keycap">M</span> Map</span>
       <span><span class="keycap">F5</span> Save</span>
       <span><span class="keycap">Esc</span> Menu</span>

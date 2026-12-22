@@ -20,6 +20,7 @@ import type { ItemId } from '../sim/items';
 import type { DroppedPackRecord } from '../sim/playerStats';
 import type { DynamicPropSaveState, PropOverrideSaveState, WorldSaveState } from '../sim/saveSchema';
 import type { StorageChest, StorageManager } from '../sim/storage';
+import { CAPTIVE_CAMP_TX, CAPTIVE_CAMP_TY, TASK_BOARD_TX, TASK_BOARD_TY, type VillagerManager } from '../sim/villagers';
 import type { WorldMapState } from '../sim/worldMapState';
 import type { ShadowLightState } from './environment';
 import type { WalkableWorld } from './interiorScene';
@@ -67,6 +68,8 @@ const SPRITE_COLLIDERS: Partial<Record<PropDef['kind'], RawColliderSpec>> = {
   campSupplies: { cx: 28, cy: 32, rx: 21, ry: 11 },
   storageChest: { cx: 16, cy: 23, rx: 14, ry: 7 },
   workbench: { cx: 32, cy: 38, rx: 29, ry: 13 },
+  townTaskBoard: { cx: 21, cy: 48, rx: 18, ry: 8 },
+  captivePost: { cx: 11.5, cy: 38, rx: 10, ry: 5 },
   boulderCluster: { cx: 28, cy: 31, rx: 21, ry: 10 },
   ironOreNode: { cx: 28, cy: 31, rx: 21, ry: 10 },
   fallenLog: { cx: 29, cy: 31, rx: 24, ry: 11 },
@@ -90,6 +93,8 @@ export interface PropDef {
     | 'campSupplies'
     | 'storageChest'
     | 'workbench'
+    | 'townTaskBoard'
+    | 'captivePost'
     | 'boulderCluster'
     | 'ironOreNode'
     | 'fallenLog'
@@ -409,7 +414,18 @@ export class WorldMap implements WalkableWorld {
       anchorY: 0.92,
     });
 
-    // NE Woodland Trail Bandit Scout Camp (atmospheric frontier outpost guarded by 2 Bandit Scouts!)
+    // Rustic Highland Town Task Board (E to manage Villager Priorities & Roster, or press V anytime!)
+    this.props.push({
+      id: 'town-task-board',
+      kind: 'townTaskBoard',
+      tx: TASK_BOARD_TX,
+      ty: TASK_BOARD_TY,
+      anchorX: 0.5,
+      anchorY: 0.92,
+      depthBias: 18,
+    });
+
+    // NE Woodland Trail Bandit Scout Camp (atmospheric frontier outpost guarded by 2 Bandit Scouts + Captive Post!)
     this.props.push({
       id: 'bandit-camp-fire',
       kind: 'campfire',
@@ -426,6 +442,15 @@ export class WorldMap implements WalkableWorld {
       ty: 17.6,
       anchorX: 0.5,
       anchorY: 0.92,
+    });
+    this.props.push({
+      id: 'bandit-captive-post',
+      kind: 'captivePost',
+      tx: CAPTIVE_CAMP_TX + 0.45,
+      ty: CAPTIVE_CAMP_TY - 0.15,
+      anchorX: 0.5,
+      anchorY: 0.92,
+      depthBias: 12,
     });
 
     // 5. Light, Intentional Clearing Accents + Minable Highland Rock Boulders & Surface Iron Ore Deposits
@@ -2175,6 +2200,14 @@ export class WorldMap implements WalkableWorld {
     return Math.hypot(sp.colX - pPos.x, (sp.colY - pPos.y) * 2) <= 58;
   }
 
+  /** Checks whether the hero is standing beside the rustic Town Task Board (`[E] Open Town Task Board`) */
+  findNearbyTaskBoard(playerTx: number, playerTy: number): boolean {
+    const sp = this.spawnedProps.find((p) => p.def.id === 'town-task-board' && !p.removed);
+    if (!sp) return false;
+    const pPos = tileToScreen(playerTx, playerTy, 0);
+    return Math.hypot(sp.colX - pPos.x, (sp.colY - pPos.y) * 2) <= 62;
+  }
+
   /** Synchronizes persistent Dropped Travel Packs left behind on player defeat for corpse-run recovery */
   syncDroppedPackVisuals(packs: readonly DroppedPackRecord[]): void {
     const activeIds = new Set(packs.map((p) => p.id));
@@ -3152,7 +3185,7 @@ export class WorldMap implements WalkableWorld {
     };
   }
 
-  /** Serializes compact world deltas (removed props, mutated stumps/bushes/damage, planted saplings, farmland, chests, dropped packs, enemies, map discovery & blended ground) */
+  /** Serializes compact world deltas (removed props, mutated stumps/bushes/damage, planted saplings, farmland, chests, dropped packs, enemies, map discovery, villagers & blended ground) */
   serializeWorldState(
     buildings: BuildingManager,
     farm?: FarmManager,
@@ -3160,6 +3193,7 @@ export class WorldMap implements WalkableWorld {
     droppedPacks?: readonly DroppedPackRecord[],
     enemies?: EnemyManager,
     mapState?: WorldMapState,
+    villagers?: VillagerManager,
   ): WorldSaveState {
     const buildingIds = new Set(buildings.getAll().map((b) => b.id));
     const chestIds = new Set(storage ? storage.getOverworldChests().map((c) => c.id) : []);
@@ -3215,6 +3249,7 @@ export class WorldMap implements WalkableWorld {
       })),
       enemies: enemies?.serialize(),
       mapDiscovery: mapState?.serialize(),
+      villagers: villagers?.serialize(),
     };
   }
 

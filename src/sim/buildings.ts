@@ -309,6 +309,18 @@ export class BuildingManager {
     return { itemId: stack.itemId, added: removed };
   }
 
+  /** Direct material deposit used by hauling Villagers delivering supplies from Town Storage Chests */
+  depositDirect(instId: string, itemId: ItemId, count: number): number {
+    const inst = this.instances.get(instId);
+    if (!inst || inst.state === 'building' || count <= 0) return 0;
+    const needed = this.getRemainingCount(inst, itemId);
+    if (needed <= 0) return 0;
+    const added = Math.min(needed, count);
+    inst.delivered[itemId] = (inst.delivered[itemId] ?? 0) + added;
+    this.emit();
+    return added;
+  }
+
   /** Starts active scaffolding construction once 100% of required resources have been delivered! */
   startBuild(instId: string): boolean {
     const inst = this.instances.get(instId);

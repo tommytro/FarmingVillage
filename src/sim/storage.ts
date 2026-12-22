@@ -143,6 +143,48 @@ export class StorageManager {
     return remaining;
   }
 
+  /** Finds the first Town Storage Chest containing at least 1 of `itemId` (for hauling Villagers) */
+  findChestWithItem(itemId: ItemId): StorageChest | undefined {
+    for (const chest of this.chests.values()) {
+      for (const s of chest.slots) {
+        if (s && s.itemId === itemId && s.count > 0) return chest;
+      }
+    }
+    return undefined;
+  }
+
+  /** Removes up to `count` of `itemId` from a specific Storage Chest, returning actual amount removed */
+  removeItemFromChest(chestId: string, itemId: ItemId, count: number): number {
+    const chest = this.chests.get(chestId);
+    if (!chest || count <= 0) return 0;
+    let remaining = count;
+    for (let i = 0; i < chest.slots.length && remaining > 0; i++) {
+      const s = chest.slots[i];
+      if (!s || s.itemId !== itemId) continue;
+      const take = Math.min(remaining, s.count);
+      s.count -= take;
+      remaining -= take;
+      if (s.count <= 0) chest.slots[i] = null;
+    }
+    const taken = count - remaining;
+    if (taken > 0) this.emit();
+    return taken;
+  }
+
+  /** Deposits items across any available Town Storage Chests (overworld chests first); returns leftover count */
+  addItemToTownChests(itemId: ItemId, count: number): number {
+    let remaining = count;
+    const ordered = [
+      ...this.getOverworldChests(),
+      ...Array.from(this.chests.values()).filter((c) => c.scene !== 'overworld'),
+    ];
+    for (const chest of ordered) {
+      if (remaining <= 0) break;
+      remaining = this.addItemToChest(chest.id, itemId, remaining);
+    }
+    return remaining;
+  }
+
   /** Swaps or merges two slots within the SAME chest */
   swapOrMergeChestSlots(chestId: string, fromIdx: number, toIdx: number): void {
     if (fromIdx === toIdx) return;

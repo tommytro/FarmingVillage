@@ -469,6 +469,33 @@ export class EnemyManager {
     return results;
   }
 
+  /** Direct damage helper used by Village Guard villagers defending camp alongside the player */
+  applyDirectDamage(
+    enemyId: string,
+    damage: number,
+    fromTx: number,
+    fromTy: number,
+  ): { hit: boolean; killed: boolean; damageDealt: number; drops: readonly { itemId: ItemId; count: number }[] } {
+    const e = this.enemies.find((en) => en.id === enemyId && en.state !== 'dead');
+    if (!e) return { hit: false, killed: false, damageDealt: 0, drops: [] };
+    const dmg = Math.max(1, Math.round(damage));
+    e.hp = Math.max(0, e.hp - dmg);
+    e.hitFlashTimer = 0.2;
+    const dx = e.tx - fromTx;
+    const dy = e.ty - fromTy;
+    const len = Math.max(0.01, Math.hypot(dx, dy));
+    e.knockVx = (dx / len) * 4.2;
+    e.knockVy = (dy / len) * 4.2;
+    const def = ENEMY_DEFS[e.kind];
+    let killed = false;
+    if (e.hp <= 0) {
+      killed = true;
+      e.state = 'dead';
+      e.respawnTimer = def.respawnSec;
+    }
+    return { hit: true, killed, damageDealt: dmg, drops: killed ? def.drops : [] };
+  }
+
   serialize(): EnemySaveState[] {
     return this.enemies.map((e) => ({
       id: e.id,
