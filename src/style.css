@@ -398,7 +398,9 @@ body {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  min-width: 530px;
+  width: min(538px, 95vw);
+  max-width: 95vw;
+  box-sizing: border-box;
   background: rgba(30, 32, 36, 0.97);
 }
 
@@ -438,12 +440,19 @@ body {
 }
 
 .inv-tooltip {
-  min-height: 54px;
+  height: 84px;
+  min-height: 84px;
+  max-height: 84px;
+  width: 100%;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  overflow: hidden;
   background: rgba(20, 22, 26, 0.9);
   border: 2px solid var(--slate-mid);
-  padding: 8px 10px;
+  padding: 7px 10px;
   display: flex;
   flex-direction: column;
+  justify-content: flex-start;
   gap: 3px;
 }
 
@@ -472,11 +481,17 @@ body {
 
 .inv-tooltip-desc {
   font-size: 11px;
+  line-height: 1.32;
   color: var(--parchment-dim);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
 
 .inv-tooltip-muted {
   font-size: 11px;
+  line-height: 1.35;
   color: var(--slate-light);
 }
 
@@ -1330,11 +1345,17 @@ body {
 
 .map-tooltip {
   font-size: 11px;
+  line-height: 1.3;
   color: var(--parchment);
   background: rgba(18, 20, 24, 0.92);
   border: 1px solid var(--slate-mid);
-  padding: 6px 9px;
-  min-height: 28px;
+  padding: 5px 9px;
+  width: 540px;
+  height: 38px;
+  min-height: 38px;
+  max-height: 38px;
+  box-sizing: border-box;
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 4px;
