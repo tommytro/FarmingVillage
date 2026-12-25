@@ -6,6 +6,7 @@ import { BUILDING_DEFS, type BuildingManager } from '../sim/buildings';
 import { getCropStage, type FarmManager } from '../sim/farming';
 import type { DroppedPackRecord } from '../sim/playerStats';
 import {
+  isBanditLootChestId,
   TOWN_BOUNDARY_RADIUS_TILES,
   TOWN_CENTER_TX,
   TOWN_CENTER_TY,
@@ -430,17 +431,41 @@ export class MapUi {
       });
     }
 
-    // 6. Placed Overworld Wooden Storage Chests
+    // 5b. Walled Far-NE Bandit King's Fortress Perimeter Outline (shown once revealed from fog!)
+    if (this.mapState.isTileRevealed(96, 38) || this.mapState.isTileRevealed(96, 43)) {
+      const f1 = this.worldToCanvas(tileToScreen(91, 33, 0).x, tileToScreen(91, 33, 0).y);
+      const f2 = this.worldToCanvas(tileToScreen(101, 33, 0).x, tileToScreen(101, 33, 0).y);
+      const f3 = this.worldToCanvas(tileToScreen(101, 43, 0).x, tileToScreen(101, 43, 0).y);
+      const f4 = this.worldToCanvas(tileToScreen(91, 43, 0).x, tileToScreen(91, 43, 0).y);
+      ctx.save();
+      ctx.strokeStyle = '#6E4730';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(f1.x, f1.y);
+      ctx.lineTo(f2.x, f2.y);
+      ctx.lineTo(f3.x, f3.y);
+      ctx.lineTo(f4.x, f4.y);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.strokeStyle = '#C24A44';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 6. Placed Overworld Wooden Storage Chests & Bandit Camp/Fortress Treasure Chests (hidden under fog until revealed!)
     for (const chest of snap.storage.getOverworldChests()) {
+      if (!this.mapState.isTileRevealed(chest.tx, chest.ty)) continue;
       const scr = tileToScreen(chest.tx, chest.ty, 0);
       const pt = this.worldToCanvas(scr.x, scr.y);
       const x = Math.round(pt.x);
       const y = Math.round(pt.y);
+      const isBanditLoot = isBanditLootChestId(chest.id);
       ctx.fillStyle = '#1E2024';
       ctx.fillRect(x - 4, y - 3, 8, 7);
-      ctx.fillStyle = '#C09266';
+      ctx.fillStyle = isBanditLoot ? '#EAB444' : '#C09266';
       ctx.fillRect(x - 3, y - 2, 6, 5);
-      ctx.fillStyle = '#EAB444';
+      ctx.fillStyle = isBanditLoot ? '#F5F2E0' : '#EAB444';
       ctx.fillRect(x - 1, y - 1, 2, 2);
 
       this.hitTargets.push({
@@ -448,7 +473,9 @@ export class MapUi {
         y,
         radius: 8,
         title: chest.label,
-        detail: `18-Slot Storage Chest (Tile ${Math.floor(chest.tx)}, ${Math.floor(chest.ty)})`,
+        detail: isBanditLoot
+          ? `Bandit Warlord's Loot Chest (Tile ${Math.floor(chest.tx)}, ${Math.floor(chest.ty)})`
+          : `18-Slot Storage Chest (Tile ${Math.floor(chest.tx)}, ${Math.floor(chest.ty)})`,
       });
     }
 

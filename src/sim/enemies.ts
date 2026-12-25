@@ -14,7 +14,7 @@ import type { EnemySaveState } from './saveSchema';
  *     - `RMB` Parry (negates damage, staggers attacker for 1.35s, primes 1.75x CRIT counter-strike!)
  */
 
-export type EnemyKind = 'wild_boar' | 'highland_wolf' | 'bandit_scout';
+export type EnemyKind = 'wild_boar' | 'highland_wolf' | 'bandit_scout' | 'bandit_swordsman' | 'bandit_archer' | 'bandit_king';
 
 export type EnemyAiState = 'patrol' | 'chase' | 'windup' | 'lunge' | 'staggered' | 'returning' | 'dead';
 
@@ -34,7 +34,22 @@ export interface EnemyDef {
   readonly respawnSec: number;
   readonly colliderRx: number;
   readonly colliderRy: number;
+  /** True for ranged bowmen firing physical dodgeable/parryable arrows */
+  readonly isRanged?: boolean;
+  /** True for larger boss encounters (Bandit King) */
+  readonly isBoss?: boolean;
   readonly drops: ReadonlyArray<{ readonly itemId: ItemId; readonly count: number }>;
+}
+
+export interface EnemyProjectile {
+  readonly id: number;
+  readonly ownerId: string;
+  tx: number;
+  ty: number;
+  vx: number;
+  vy: number;
+  damage: number;
+  lifeSec: number;
 }
 
 export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
@@ -101,6 +116,72 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
       { itemId: 'wild_berries', count: 2 },
     ],
   },
+  bandit_swordsman: {
+    kind: 'bandit_swordsman',
+    name: 'Bandit Swordsman',
+    maxHp: 54,
+    damage: 14,
+    xpReward: 42,
+    patrolSpeed: 1.6,
+    chaseSpeed: 2.9,
+    aggroRange: 7.5,
+    attackRange: 1.85,
+    windupSec: 0.52,
+    attackCooldownSec: 1.25,
+    leashRange: 11.5,
+    respawnSec: 180,
+    colliderRx: 10,
+    colliderRy: 5,
+    drops: [
+      { itemId: 'iron_ore', count: 2 },
+      { itemId: 'raw_meat', count: 1 },
+    ],
+  },
+  bandit_archer: {
+    kind: 'bandit_archer',
+    name: 'Bandit Archer',
+    maxHp: 38,
+    damage: 11,
+    xpReward: 40,
+    patrolSpeed: 1.5,
+    chaseSpeed: 2.55,
+    aggroRange: 9.5,
+    attackRange: 7.4,
+    windupSec: 0.68,
+    attackCooldownSec: 1.85,
+    leashRange: 12.0,
+    respawnSec: 180,
+    colliderRx: 10,
+    colliderRy: 5,
+    isRanged: true,
+    drops: [
+      { itemId: 'timber_log', count: 2 },
+      { itemId: 'wild_berries', count: 2 },
+    ],
+  },
+  bandit_king: {
+    kind: 'bandit_king',
+    name: 'Bandit King',
+    maxHp: 180,
+    damage: 22,
+    xpReward: 160,
+    patrolSpeed: 1.25,
+    chaseSpeed: 2.45,
+    aggroRange: 8.2,
+    attackRange: 2.35,
+    windupSec: 0.68,
+    attackCooldownSec: 1.55,
+    leashRange: 10.5,
+    respawnSec: 360,
+    colliderRx: 14,
+    colliderRy: 7,
+    isBoss: true,
+    drops: [
+      { itemId: 'iron_ingot', count: 3 },
+      { itemId: 'wild_hide', count: 3 },
+      { itemId: 'roasted_meat', count: 2 },
+    ],
+  },
 };
 
 export interface EnemyInstance {
@@ -132,6 +213,7 @@ export interface EnemyInstance {
 export interface EnemyStrikeEvent {
   enemy: EnemyInstance;
   damage: number;
+  isProjectile?: boolean;
 }
 
 export interface EnemyDamageOutcome {
@@ -144,20 +226,49 @@ export interface EnemyDamageOutcome {
 }
 
 /** Safe sanctuary radius around the central Forest Camp clearing where wild enemies never intrude */
-const CAMP_SAFE_CENTER_TX = 27.5;
-const CAMP_SAFE_CENTER_TY = 27.5;
-const CAMP_SAFE_RADIUS_TILES = 7.4;
+const CAMP_SAFE_CENTER_TX = 89.5;
+const CAMP_SAFE_CENTER_TY = 89.5;
+const CAMP_SAFE_RADIUS_TILES = 10.5;
 
 const INITIAL_ENEMY_SPAWNS: ReadonlyArray<{ id: string; kind: EnemyKind; tx: number; ty: number }> = [
-  // Outer SW & NW mossy woodland rim: Wild Forest Boars
-  { id: 'boar-sw', kind: 'wild_boar', tx: 19.2, ty: 35.6 },
-  { id: 'boar-nw', kind: 'wild_boar', tx: 19.4, ty: 20.6 },
-  // Outer SE & South forest rim: Highland Wolves
-  { id: 'wolf-se', kind: 'highland_wolf', tx: 39.0, ty: 35.8 },
-  { id: 'wolf-south', kind: 'highland_wolf', tx: 28.0, ty: 38.6 },
-  // NE Woodland Trail Bandit Scout Camp (guarding the bandit campfire & loot!)
-  { id: 'bandit-ne-1', kind: 'bandit_scout', tx: 35.6, ty: 19.6 },
-  { id: 'bandit-ne-2', kind: 'bandit_scout', tx: 38.0, ty: 18.4 },
+  // Spacious Wilderness — Wild Forest Boars (well-spaced across western & northern timberlands)
+  { id: 'boar-west-1', kind: 'wild_boar', tx: 66.0, ty: 95.5 },
+  { id: 'boar-nw-1', kind: 'wild_boar', tx: 70.5, ty: 62.5 },
+  { id: 'boar-nw-2', kind: 'wild_boar', tx: 68.0, ty: 66.0 },
+  { id: 'boar-sw-1', kind: 'wild_boar', tx: 72.5, ty: 112.0 },
+  // Spacious Wilderness — Highland Wolves (southern, southeastern & eastern quarry woods)
+  { id: 'wolf-se-1', kind: 'highland_wolf', tx: 113.5, ty: 111.0 },
+  { id: 'wolf-south-1', kind: 'highland_wolf', tx: 92.0, ty: 117.5 },
+  { id: 'wolf-south-2', kind: 'highland_wolf', tx: 96.5, ty: 119.5 },
+  { id: 'wolf-east-1', kind: 'highland_wolf', tx: 116.5, ty: 91.5 },
+
+  // BANDIT CAMP #1 — Mid-NE Bandit Scout Outpost (guarding captive Elara ~21 tiles NE of Camp!)
+  { id: 'bandit-outpost-1', kind: 'bandit_scout', tx: 94.2, ty: 69.8 },
+  { id: 'bandit-outpost-2', kind: 'bandit_scout', tx: 95.6, ty: 68.4 },
+
+  // BANDIT CAMP #2 — Far-NE WALLED BANDIT KING'S FORTRESS (3 Swordsmen + 2 Archers + Bandit King BOSS!)
+  { id: 'bandit-sword-1', kind: 'bandit_swordsman', tx: 94.0, ty: 40.6 },
+  { id: 'bandit-sword-2', kind: 'bandit_swordsman', tx: 98.0, ty: 40.6 },
+  { id: 'bandit-sword-3', kind: 'bandit_swordsman', tx: 96.0, ty: 39.3 },
+  { id: 'bandit-archer-1', kind: 'bandit_archer', tx: 93.2, ty: 37.0 },
+  { id: 'bandit-archer-2', kind: 'bandit_archer', tx: 98.8, ty: 37.0 },
+  { id: 'bandit-king', kind: 'bandit_king', tx: 96.0, ty: 37.1 },
+
+  // BANDIT CAMP #3 — Western Raider Stockade (~37 tiles NW of Camp: 2 Swordsmen + 1 Archer!)
+  { id: 'bandit-west-sword-1', kind: 'bandit_swordsman', tx: 55.2, ty: 83.4 },
+  { id: 'bandit-west-sword-2', kind: 'bandit_swordsman', tx: 53.0, ty: 83.2 },
+  { id: 'bandit-west-archer-1', kind: 'bandit_archer', tx: 54.4, ty: 80.8 },
+
+  // BANDIT CAMP #4 — Southern Toll Camp (~39 tiles SW of Camp: 2 Swordsmen + 1 Archer!)
+  { id: 'bandit-south-sword-1', kind: 'bandit_swordsman', tx: 83.0, ty: 127.0 },
+  { id: 'bandit-south-sword-2', kind: 'bandit_swordsman', tx: 81.2, ty: 129.6 },
+  { id: 'bandit-south-archer-1', kind: 'bandit_archer', tx: 80.4, ty: 127.8 },
+
+  // BANDIT CAMP #5 — Eastern Quarry Raider Camp (~42 tiles SE/East of Camp: 2 Swordsmen + 2 Archers!)
+  { id: 'bandit-east-sword-1', kind: 'bandit_swordsman', tx: 130.6, ty: 88.6 },
+  { id: 'bandit-east-sword-2', kind: 'bandit_swordsman', tx: 132.4, ty: 89.6 },
+  { id: 'bandit-east-archer-1', kind: 'bandit_archer', tx: 131.8, ty: 86.4 },
+  { id: 'bandit-east-archer-2', kind: 'bandit_archer', tx: 134.2, ty: 87.8 },
 ];
 
 function facingFromDelta(dtx: number, dty: number, fallback: FacingDir): FacingDir {
@@ -171,6 +282,8 @@ function facingFromDelta(dtx: number, dty: number, fallback: FacingDir): FacingD
 
 export class EnemyManager {
   readonly enemies: EnemyInstance[] = [];
+  readonly projectiles: EnemyProjectile[] = [];
+  private nextProjectileId = 1;
 
   constructor() {
     this.resetToInitialSpawns();
@@ -178,6 +291,7 @@ export class EnemyManager {
 
   resetToInitialSpawns(): void {
     this.enemies.length = 0;
+    this.projectiles.length = 0;
     for (const sp of INITIAL_ENEMY_SPAWNS) {
       const def = ENEMY_DEFS[sp.kind];
       this.enemies.push({
@@ -273,11 +387,28 @@ export class EnemyManager {
         e.stateTimer -= dt;
         if (e.stateTimer <= 0) {
           const len = Math.max(0.01, distPlayer);
-          e.lungeDirX = dpx / len;
-          e.lungeDirY = dpy / len;
-          e.lungeDidHit = false;
-          e.state = 'lunge';
-          e.stateTimer = 0.2;
+          if (def.isRanged) {
+            // Bandit Archer fires a real physical flying arrow!
+            const arrowSpeed = 8.6;
+            this.projectiles.push({
+              id: this.nextProjectileId++,
+              ownerId: e.id,
+              tx: e.tx,
+              ty: e.ty,
+              vx: (dpx / len) * arrowSpeed,
+              vy: (dpy / len) * arrowSpeed,
+              damage: def.damage,
+              lifeSec: 1.55,
+            });
+            e.attackCooldown = def.attackCooldownSec;
+            e.state = 'chase';
+          } else {
+            e.lungeDirX = dpx / len;
+            e.lungeDirY = dpy / len;
+            e.lungeDidHit = false;
+            e.state = 'lunge';
+            e.stateTimer = def.isBoss ? 0.24 : 0.2;
+          }
         }
         continue;
       }
@@ -336,6 +467,25 @@ export class EnemyManager {
           e.stateTimer = def.windupSec;
           continue;
         }
+        // Ranged archers kite back gently if the hero gets right in their face, otherwise hold firing range!
+        if (def.isRanged) {
+          if (distPlayer < 3.4) {
+            const nx = -dpx / Math.max(0.01, distPlayer);
+            const ny = -dpy / Math.max(0.01, distPlayer);
+            const moved = resolveMove(e.tx + nx * def.chaseSpeed * 0.72 * dt, e.ty + ny * def.chaseSpeed * 0.72 * dt);
+            e.tx = moved.tx;
+            e.ty = moved.ty;
+            e.walkPhase += dt * 7;
+          } else if (distPlayer > def.attackRange * 0.88) {
+            const nx = dpx / Math.max(0.01, distPlayer);
+            const ny = dpy / Math.max(0.01, distPlayer);
+            const moved = resolveMove(e.tx + nx * def.chaseSpeed * dt, e.ty + ny * def.chaseSpeed * dt);
+            e.tx = moved.tx;
+            e.ty = moved.ty;
+            e.walkPhase += dt * 8;
+          }
+          continue;
+        }
         if (distPlayer > def.attackRange * 0.72) {
           const nx = dpx / Math.max(0.01, distPlayer);
           const ny = dpy / Math.max(0.01, distPlayer);
@@ -381,6 +531,34 @@ export class EnemyManager {
           e.patrolTargetTy = candTy;
         }
         e.stateTimer = 2.2 + Math.random() * 2.4;
+      }
+    }
+
+    // Advance flying Bandit Archer arrows (blocked cleanly by palisade walls/trees; hits player for Dodge/Parry!)
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      p.lifeSec -= dt;
+      if (p.lifeSec <= 0) {
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+      const nextTx = p.tx + p.vx * dt;
+      const nextTy = p.ty + p.vy * dt;
+      const moved = resolveMove(nextTx, nextTy);
+      // Stop arrow cleanly if it slams into a solid wall, gate, or tree!
+      if (Math.hypot(moved.tx - nextTx, moved.ty - nextTy) > 0.09) {
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+      p.tx = moved.tx;
+      p.ty = moved.ty;
+
+      if (playerAlive && Math.hypot(playerTx - p.tx, playerTy - p.ty) <= 0.78) {
+        const owner = this.enemies.find((en) => en.id === p.ownerId) ?? this.enemies[0];
+        if (owner) {
+          strikes.push({ enemy: owner, damage: p.damage, isProjectile: true });
+        }
+        this.projectiles.splice(i, 1);
       }
     }
 

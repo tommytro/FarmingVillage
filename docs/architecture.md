@@ -7,6 +7,7 @@
 - **Renderer**: PixiJS (WebGL 2D sprite/tile rendering with nearest-neighbor pixel scaling)
 - **Build & Dev Tooling**: Vite
 - **UI Layer**: HTML/CSS overlay positioned over the game canvas (for crisp RPG menus: inventory, character customization, skill trees, city build menus, HUD, tooltips)
+- **Cloud Hosting & Deployment**: **Cloudflare Workers Static Assets** via the official `cf` CLI (`cloudflare.config.ts`, `npm run deploy` -> `https://farmingvillage.trovinger.us`) — global edge HTTPS serving `dist/` with a clean future path to Cloudflare Workers/Durable Objects if needed.
 - **Desktop Packaging (Future)**: Tauri or Electron (TBD when targeting standalone desktop distribution)
 
 ## 2. Rendering & Pixel-Art Principles (Confirmed Specs — See `docs/art-style.md`)
@@ -59,14 +60,27 @@
   - Per-scene/chunk interest filtering so independent interior visits and larger friend groups stay low-bandwidth.
   - Finer multiplayer rules (sleep voting, pause-when-empty, chest permissions, nearby-player combat scaling) will be finalized as each corresponding gameplay system is built.
 
-## 4. Save & Load Persistence Architecture *(Confirmed)*
-- **Pure-TS Versioned Schema (`src/sim/saveSchema.ts`)**: `SAVE_SCHEMA_VERSION = 1` with `migrateSaveData(raw)` validation & safe forward-compatible defaults (`extensions?: Record<string, unknown>`) so future systems (villagers, tasks, crops, diplomacy, combat stats) never break existing worlds.
-- **Delta-Based World Persistence**: Saves compact world deltas (`removedPropIds`, `propOverrides` for felled stumps / picked berry bushes / damaged cracks, `dynamicProps` for planted saplings / young trees / mature player-grown trees, and `blendedBuildingIds`) rather than dumping every static forest tree—keeping saves tiny, fast, and resilient across future map updates.
+## 4. Procedural Seeded World Generation Architecture *(Confirmed)*
+- **Pure-TS Deterministic Generator (`src/sim/worldGen.ts`)**: All world layout generation lives in pure TypeScript with **zero PixiJS / DOM dependencies**, taking `{ seed: string | number, genVersion: number, width: number, height: number }` and producing a deterministic `GeneratedWorldBlueprint` using a seeded PRNG (e.g., `mulberry32` / `xoshiro128**`) + deterministic 2D fractal noise.
+- **Layered Generation Pipeline**:
+  1. **Macro Noise & Biome/Elevation Fields**: Seeded 2D moisture, temperature, elevation, and forest-density fields (supporting current Highland meadow/moss/forest plus upcoming biomes, rivers, cliffs, and elevation terraces).
+  2. **Guaranteed Safe Starter Anchor**: Carves the central **Forest Clearing Camp** (Adventurer's Tent, Campfire, Bench, Supplies, Town Task Board, flat buildable meadow ring) and nearby **Highland Forest Pond** within a guaranteed safe radius (`0` hostile spawns).
+  3. **Distance-Ring POI & Encounter Placement (Poisson-Disc / Min-Spacing Validation)**: Places all registered structures & camps across radial difficulty rings with minimum separation constraints so camps never clump or overlap:
+     - *Existing Registered Templates*: **Bandit Scout Captive Outpost** (with captive **Elara**), **Raider Stockade**, **Toll Roadblock Camp**, **Quarry Raider Camp**, walled **Bandit King's Fortress** (4-sided palisade, interactive Gate, 3 Swordsmen, 2 Archers, Bandit King Boss, **`Highland Steel Sword`** Treasure Chest), **Iron Ore Ridges**, **Wild Boar** glades, and **Highland Wolf** thickets.
+     - *Pluggable Future Templates*: **Enterable Cave Entrances**, **Neighboring Cities** (Neutral/Friendly/Hostile diplomacy hubs), **Ancient Ruins / Blueprint Shrines**, **Rescuable Unique-Trait Villager Camps**, **Exotic Farm Animal Habitats**, and outer-ring **Faction Strongholds**.
+  4. **Organic Road & Trail Routing**: Connects the central camp to placed POIs, camps, ridges, and future cities via smooth organic dirt trails (stored as spline/segment data queried directly by `terrainBaker.ts` for seamless chunk baking AND by future physical trade caravans for macro pathing).
+  5. **Ecology, Resources & Dynamic POI Registration**: Scatters trees (Oak, Woodland, Pine, Cypress), fallen logs, stumps, rocks, iron ore nodes, berry bushes, mushrooms, and cosmetic foliage respecting road/camp/camp-clearing exclusions, and outputs dynamic `WorldPoiDef[]` (for `WorldMapState`), `EnemySpawnSpec[]` (for `EnemyManager`), `LootChestSpec[]` (for `StorageManager`), and `CaptiveSpawnSpec[]` (for `VillagerManager`).
+- **Chunk-Streaming Compatibility**: `ForestTerrainStreamer` (`src/world/terrainBaker.ts`) queries the seeded blueprint's ground/biome/road fields lazily per `800 × 800` chunk on demand—supporting huge seeded maps (`180 × 180` and beyond) with instant startup and zero pop-in.
+- **Multiplayer & Save Synergy**: Because generation is 100% deterministic from `(worldSeed, worldGenVersion)`, Save & Load only stores the seed + compact player-made deltas, and multiplayer clients reconstruct the identical base world locally from the host's/server's seed before applying live deltas.
+
+## 5. Save & Load Persistence Architecture *(Confirmed)*
+- **Pure-TS Versioned Schema (`src/sim/saveSchema.ts`)**: `SAVE_SCHEMA_VERSION = 1` with `migrateSaveData(raw)` validation, persisted **`worldSeed` + `worldGenVersion`**, and safe forward-compatible defaults (`extensions?: Record<string, unknown>`) so future systems (villagers, tasks, crops, diplomacy, combat stats, new world-gen templates) never break existing worlds.
+- **Delta-Based World Persistence**: Reconstructs the deterministic seeded world from `worldSeed` + `worldGenVersion` and applies compact world deltas (`removedPropIds`, `propOverrides` for felled stumps / picked berry bushes / damaged cracks, `dynamicProps` for planted saplings / young trees / mature player-grown trees, `banditGateOpen`, and `blendedBuildingIds`) rather than dumping every static forest tree—keeping saves tiny, fast, and resilient across future map updates.
 - **Multiplayer-Native Player Records**: `players: Record<PlayerId, PlayerSaveState>` stores each player's coordinates, facing, active scene/interior (`overworld` vs. `interior` + `interiorBuildingId`), owned house ID, and full Quickbar/Backpack inventory (`'local-player'` in solo play).
-- **Swappable Storage Adapter (`src/engine/saveStorage.ts`)**: Browser `localStorage` adapter managing **`autosave` + 3 manual world slots (`slot-1`..`slot-3`)**, **`JSON` file Export / Import** (for backups, sharing, or moving saves to desktop/dedicated servers), and `lastSlot` pointer for **automatic resume of the most recent save on page refresh** (with `"New World"` reset in the System Menu).
+- **Swappable Storage Adapter (`src/engine/saveStorage.ts`)**: Browser `localStorage` adapter managing **`autosave` + 3 manual world slots (`slot-1`..`slot-3`)**, **`JSON` file Export / Import** (for backups, sharing, or moving saves to desktop/dedicated servers), and `lastSlot` pointer for **automatic resume of the most recent save on page refresh** (with `"New World"` seed picker/randomizer in the System Menu).
 - **Access & Auto-Save Cadence**: Compact pixel-art System Menu (`Esc` / HUD **`Menu`** button), **`F5` Quick Save / `F9` Quick Load**, periodic 60s auto-save, plus milestone auto-saves on building completion, plan placement, and interior entry/exit.
 
-## 5. Current Project Structure & Agent-Owned Hybrid PNG Asset Pipeline
+## 6. Current Project Structure & Agent-Owned Hybrid PNG Asset Pipeline
 - `scripts/process-sprites.ps1` & `scripts/process-terrain.ps1` — **Agent-Owned Hybrid AI-to-Pixel Asset Processors**: process reference-locked `#FF00FF` sheets into exact 1× Art Bible pixel grids with outline-preserving binary alpha, **mandatory `Clear-Sky Highland 40` palette quantization** (planned pipeline upgrade to enforce hard 40-color lock), pixel-level cleanup passes, and **1:1 side-by-side Concept Match QA sheets** against `docs/concept-art/palettes/palette_h2_clear_highland.jpg`. Zero code-drawn Canvas/PixiJS world art allowed.
 - `public/assets/sprites/` & `public/assets/terrain/` — Processed 1× PNG sprites (`cottage_tier1.png`, `workshop_tier0.png`, `tree_oak.png`, `tree_cypress.png`, `bush.png`, `well.png`, `handcart.png`, `lantern_post.png`, `barrel.png`, `crate.png`, `clay_pots.png`, `hero_se.png`, `hero_ne.png`) and hand-painted terrain swatches (`grass.png`, `dirt.png`, `cobble.png`, `stone_wall.png`, `stairs_sw.png`).
 - `package.json`, `tsconfig.json`, `vite.config.ts`, `index.html` — Vite 6 + TypeScript 5 + PixiJS 8 (`npm run dev`, `npm run build`, `npm run typecheck`).
@@ -75,6 +89,6 @@
 - `src/world/` — `terrainBaker.ts` (chunk-baked seamless organic ground using real PNG grass/dirt/cobble/stone_wall textures + fractal road blending), `worldMap.ts` (20×20 starter Highland hamlet, exact sprite sockets, directional SW stair collision, canopy alpha-fade occlusion), `player.ts` (full 6-state animation machine, input buffering, directional lunge/dodge, 1× dust/spark particles & dash afterimages), `environment.ts` (Day/Night multiply grading, emissive lights, 1× rain/snow weather, chimney smoke).
 - `src/ui/hud.ts` & `src/style.css` — Charming Highland pixel HUD overlay (Season / Time / Weather / Zoom toggles + controls & live coordinates).
 
-## 6. Open Technical Decisions
+## 7. Open Technical Decisions
 - UI framework choice for complex RPG menus (vanilla TS/DOM vs. Preact/React vs. Solid).
 - Asset build pipeline (sprite sheets, JSON atlas packaging, palette-swap LUT shader/canvas baker for expanded character customization).

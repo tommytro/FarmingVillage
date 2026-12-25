@@ -19,12 +19,12 @@ import { CROP_DEFS, getCropStage, type FarmManager, type FarmPlotState } from '.
 import type { ItemId } from '../sim/items';
 import type { DroppedPackRecord } from '../sim/playerStats';
 import type { DynamicPropSaveState, PropOverrideSaveState, WorldSaveState } from '../sim/saveSchema';
-import type { StorageChest, StorageManager } from '../sim/storage';
+import { isBanditLootChestId, type StorageChest, type StorageManager } from '../sim/storage';
 import { CAPTIVE_CAMP_TX, CAPTIVE_CAMP_TY, TASK_BOARD_TX, TASK_BOARD_TY, type VillagerManager } from '../sim/villagers';
 import type { WorldMapState } from '../sim/worldMapState';
 import type { ShadowLightState } from './environment';
 import type { WalkableWorld } from './interiorScene';
-import { bakeForestTerrain, classifyForestGroundAt } from './terrainBaker';
+import { classifyForestGroundAt, ForestTerrainStreamer } from './terrainBaker';
 
 export interface BuildingDoorway {
   buildingId: string;
@@ -70,6 +70,7 @@ const SPRITE_COLLIDERS: Partial<Record<PropDef['kind'], RawColliderSpec>> = {
   workbench: { cx: 32, cy: 38, rx: 29, ry: 13 },
   townTaskBoard: { cx: 21, cy: 48, rx: 18, ry: 8 },
   captivePost: { cx: 11.5, cy: 38, rx: 10, ry: 5 },
+  banditTreasureChest: { cx: 17, cy: 25, rx: 16, ry: 8 },
   boulderCluster: { cx: 28, cy: 31, rx: 21, ry: 10 },
   ironOreNode: { cx: 28, cy: 31, rx: 21, ry: 10 },
   fallenLog: { cx: 29, cy: 31, rx: 24, ry: 11 },
@@ -95,6 +96,10 @@ export interface PropDef {
     | 'workbench'
     | 'townTaskBoard'
     | 'captivePost'
+    | 'palisadeWall'
+    | 'banditGateClosed'
+    | 'banditGateOpen'
+    | 'banditTreasureChest'
     | 'boulderCluster'
     | 'ironOreNode'
     | 'fallenLog'
@@ -237,14 +242,16 @@ export interface MineResult {
 const CAMPFIRE_FLAME_SOCKET = { x: 21, y: 36 };
 
 export class WorldMap implements WalkableWorld {
-  readonly width = 56;
-  readonly height = 56;
-  readonly centerTx = 28;
-  readonly centerTy = 28;
+  readonly width = 180;
+  readonly height = 180;
+  readonly centerTx = 90;
+  readonly centerTy = 90;
   readonly tiles: MapTile[][] = [];
   readonly props: PropDef[] = [];
+  banditGateOpen = false;
 
   readonly groundLayer = new Container();
+  readonly terrainChunkLayer = new Container();
   readonly decalLayer = new Container();
   readonly shadowLayer = new Container();
   readonly objectLayer = new Container();
@@ -256,6 +263,7 @@ export class WorldMap implements WalkableWorld {
   cameraBounds: CameraBounds = { minX: -740, maxX: 740, minY: 290, maxY: 1050 };
 
   private readonly atlas: RawImageAtlas;
+  private terrainStreamer!: ForestTerrainStreamer;
   private envTextures!: EnvTextureSet;
   private spawnedProps: SpawnedProp[] = [];
   private readonly basePropKinds = new Map<string, PropDef['kind']>();
@@ -283,7 +291,7 @@ export class WorldMap implements WalkableWorld {
   readonly playerCollider = { rx: 7, ry: 3.5 };
 
   // Forest pond anchor (spaced peacefully southeast of camp with open meadow & path between!)
-  private readonly pondTile = { tx: 34.0, ty: 30.8 };
+  private readonly pondTile = { tx: 96.0, ty: 92.8 };
 
   constructor(atlas: RawImageAtlas, season: Season) {
     this.atlas = atlas;
@@ -293,24 +301,54 @@ export class WorldMap implements WalkableWorld {
     this.placementOverlayLayer.addChild(this.placementGridGfx);
     this.placementOverlayLayer.addChild(this.placementGhostSprite);
 
+    const centerScr = tileToScreen(this.centerTx, this.centerTy, 0);
+    this.terrainStreamer = new ForestTerrainStreamer(atlas, centerScr.x, centerScr.y);
+    this.cameraBounds = this.terrainStreamer.config.bounds;
+
     this.generateForestClearingLayout();
     this.rebuildTextures(season);
+  }
+
+  /** Lazily streams 800x800 terrain chunks around the active viewport (+500px off-screen prefetch buffer) */
+  streamTerrainForViewport(camX: number, camY: number, viewW: number, viewH: number, maxNewPerFrame = 2): void {
+    const marginX = viewW * 0.55 + 520;
+    const marginY = viewH * 0.55 + 420;
+    const added = this.terrainStreamer.ensureChunksNear(
+      this.tiles,
+      this.width,
+      this.height,
+      this.currentSeason,
+      camX,
+      camY,
+      marginX,
+      marginY,
+      maxNewPerFrame,
+    );
+    for (const chunk of added) {
+      const spr = new Sprite(chunk.texture);
+      spr.x = chunk.originX;
+      spr.y = chunk.originY;
+      this.terrainChunkLayer.addChild(spr);
+    }
   }
 
   private generateForestClearingLayout(): void {
     const cx = this.centerTx;
     const cy = this.centerTy;
 
-    // 1. Base terrain: spacious sunlit Highland meadow clearing surrounded by deep shaded mossy forest floor
-    // Note: ZERO invisible grass walls! Only actual physical trunks, props, pond shoreline, and outer map limits block movement.
+    // 1. Base terrain: massive 180x180 Highland Valley (5600x3200 world px) with huge uncrowded wilderness between every camp & glade!
     for (let y = 0; y < this.height; y++) {
       const row: MapTile[] = [];
       for (let x = 0; x < this.width; x++) {
-        const dx = (x - (cx + 0.8)) / 12.2;
-        const dy = (y - (cy + 0.5)) / 10.6;
+        const dx = (x - (cx + 0.8)) / 14.5;
+        const dy = (y - (cy + 0.5)) / 12.5;
         const n = (hash2D(x, y, 31) - 0.5) * 0.22;
         const dist = Math.hypot(dx, dy) + n;
-        const kind: GroundKind = dist > 0.96 ? 'moss' : 'grass';
+        const westGlade = Math.hypot((x - 66) / 7.5, (y - 96) / 6.5) + n;
+        const eastQuarry = Math.hypot((x - 116) / 7.5, (y - 92) / 6.5) + n;
+        const southGlade = Math.hypot((x - 92) / 6.8, (y - 117) / 6.0) + n;
+        const kind: GroundKind =
+          dist <= 0.96 || westGlade <= 0.92 || eastQuarry <= 0.88 || southGlade <= 0.85 ? 'grass' : 'moss';
         row.push({
           kind,
           elevation: 0,
@@ -329,7 +367,6 @@ export class WorldMap implements WalkableWorld {
         }
       }
     }
-    // Gentle stepping stones right around the campfire hearth and curving toward the pond
     const stoneCoords: Array<[number, number]> = [
       [cx, cy - 1],
       [cx + 1, cy - 1],
@@ -341,44 +378,85 @@ export class WorldMap implements WalkableWorld {
       this.tiles[sy][sx].kind = 'stones';
     }
 
-    // Winding sandy woodland trails branching into the NE/SW forest and down to the pond bank
-    const dirtTrail: Array<[number, number]> = [
-      [cx + 2, cy - 2],
-      [cx + 3, cy - 3],
-      [cx + 4, cy - 4],
-      [cx + 5, cy - 5],
-      [cx + 6, cy - 6],
-      [cx + 7, cy - 7],
-      [cx + 8, cy - 8],
-      [cx + 9, cy - 9],
-      [cx + 9, cy - 10],
-      [cx + 10, cy - 9],
-      [cx + 8, cy - 10],
-      [cx - 2, cy + 2],
-      [cx - 3, cy + 3],
-      [cx - 4, cy + 4],
-      [cx - 5, cy + 5],
-      [cx - 6, cy + 6],
-      [cx - 7, cy + 7],
-      [cx + 3, cy + 2],
-      [cx + 4, cy + 2],
-      [cx + 5, cy + 2],
-    ];
-    for (const [tx, ty] of dirtTrail) {
-      if (tx >= 0 && ty >= 0 && tx < this.width && ty < this.height) {
-        this.tiles[ty][tx].kind = 'dirt';
-        this.tiles[ty][tx].solid = false;
+    const paintDirtRoad = (x0: number, y0: number, x1: number, y1: number, halfWidth = 1) => {
+      const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2));
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const tx = Math.round(x0 + (x1 - x0) * t);
+        const ty = Math.round(y0 + (y1 - y0) * t);
+        for (let oy = -halfWidth; oy <= halfWidth; oy++) {
+          for (let ox = -halfWidth; ox <= halfWidth; ox++) {
+            const nx = tx + ox;
+            const ny = ty + oy;
+            if (nx >= 2 && ny >= 2 && nx < this.width - 2 && ny < this.height - 2) {
+              if (Math.hypot(ox, oy) <= halfWidth + 0.2) {
+                this.tiles[ny][nx].kind = 'dirt';
+                this.tiles[ny][nx].solid = false;
+              }
+            }
+          }
+        }
+      }
+    };
+
+    const paintClearingPad = (cx0: number, cy0: number, rx: number, ry: number, stoneCore = false) => {
+      for (let fy = Math.floor(cy0 - ry); fy <= Math.ceil(cy0 + ry); fy++) {
+        for (let fx = Math.floor(cx0 - rx); fx <= Math.ceil(cx0 + rx); fx++) {
+          if (fx < 2 || fy < 2 || fx >= this.width - 2 || fy >= this.height - 2) continue;
+          const d = Math.hypot((fx - cx0) / rx, (fy - cy0) / ry);
+          if (d <= 1.0) {
+            this.tiles[fy][fx].kind = stoneCore && d <= 0.45 ? 'stones' : 'dirt';
+          }
+        }
+      }
+    };
+
+    // Main winding Highland Roads connecting Camp (90,90) outward to all 5 Bandit Camps & Glades!
+    // NE Highway: Camp (90,90) -> Mid-NE Scout Outpost (93,69) -> Far-NE Bandit King's Fortress Gate (96,43)
+    paintDirtRoad(cx + 1, cy - 2, 93, 69, 1);
+    paintDirtRoad(93, 69, 96, 43, 1);
+    // NW / West Trail: Camp -> Western Timber Glade (66,96) -> Western Raider Stockade (54,82)
+    paintDirtRoad(cx - 4, cy, 66, 94, 0);
+    paintDirtRoad(66, 94, 54, 83, 1);
+    // South / SW Frontier Trail: Camp -> Southern Wolf Glade (90,115) -> Southern Toll Camp (82,128)
+    paintDirtRoad(cx - 1, cy + 4, 88, 114, 0);
+    paintDirtRoad(88, 114, 82, 128, 1);
+    // East / SE Quarry Road: Camp -> Eastern Quarry Ridge (116,92) -> Eastern Quarry Raider Camp (132,88)
+    paintDirtRoad(cx + 5, cy + 1, 116, 92, 0);
+    paintDirtRoad(116, 92, 132, 88, 1);
+
+    // Bandit Camp Courtyard Pads
+    // Camp #1: Mid-NE Scout Outpost
+    paintClearingPad(93.5, 69.0, 4.0, 3.6, false);
+    // Camp #2: Far-NE Walled Bandit King's Fortress (tx 91..101, ty 33..43)
+    for (let fy = 33; fy <= 43; fy++) {
+      for (let fx = 91; fx <= 101; fx++) {
+        this.tiles[fy][fx].kind = 'dirt';
       }
     }
+    for (let fy = 35; fy <= 39; fy++) {
+      for (let fx = 94; fx <= 98; fx++) {
+        this.tiles[fy][fx].kind = 'stones';
+      }
+    }
+    this.tiles[43][95].kind = 'stones';
+    this.tiles[43][96].kind = 'stones';
+    this.tiles[43][97].kind = 'stones';
+    this.tiles[44][96].kind = 'stones';
 
-    // 3. Pond collision is handled via exact 360-deg screen-space elliptical shoreline in resolveMovement/canStandAt
+    // Camp #3: Western Raider Stockade (54, 82)
+    paintClearingPad(54.0, 82.0, 4.6, 4.2, true);
+    // Camp #4: Southern Toll Camp (82, 128)
+    paintClearingPad(82.0, 128.0, 4.6, 4.2, true);
+    // Camp #5: Eastern Quarry Raider Camp (132, 88)
+    paintClearingPad(132.0, 88.0, 4.8, 4.4, true);
 
-    // 4. Spacious Starting Camp Centerpiece Props (unpadded anchors match grounded silhouette shadows & hitboxes!)
+    // 4. Spacious Starting Camp Centerpiece Props (centered around 90, 90!)
     this.props.push({
       id: 'camp-tent',
       kind: 'campTent',
-      tx: 25.4,
-      ty: 25.4,
+      tx: 87.4,
+      ty: 87.4,
       anchorX: 0.48,
       anchorY: 0.92,
       depthBias: 110,
@@ -389,8 +467,8 @@ export class WorldMap implements WalkableWorld {
     this.props.push({
       id: 'camp-fire',
       kind: 'campfire',
-      tx: 28.6,
-      ty: 27.4,
+      tx: 90.6,
+      ty: 89.4,
       anchorX: 0.5,
       anchorY: 0.92,
       depthBias: 24,
@@ -399,8 +477,8 @@ export class WorldMap implements WalkableWorld {
     this.props.push({
       id: 'camp-supplies',
       kind: 'campSupplies',
-      tx: 23.0,
-      ty: 26.8,
+      tx: 85.0,
+      ty: 88.8,
       anchorX: 0.5,
       anchorY: 0.92,
     });
@@ -408,8 +486,8 @@ export class WorldMap implements WalkableWorld {
     this.props.push({
       id: 'camp-bench',
       kind: 'campBench',
-      tx: 25.8,
-      ty: 29.8,
+      tx: 87.8,
+      ty: 91.8,
       anchorX: 0.5,
       anchorY: 0.92,
     });
@@ -425,21 +503,23 @@ export class WorldMap implements WalkableWorld {
       depthBias: 18,
     });
 
-    // NE Woodland Trail Bandit Scout Camp (atmospheric frontier outpost guarded by 2 Bandit Scouts + Captive Post!)
+    // =========================================================================
+    // BANDIT CAMP #1 — Mid-NE Bandit Scout Outpost (Captive Elara at ~92.2, 69.2)
+    // =========================================================================
     this.props.push({
-      id: 'bandit-camp-fire',
+      id: 'bandit-outpost-fire',
       kind: 'campfire',
-      tx: 37.0,
-      ty: 18.6,
+      tx: 93.8,
+      ty: 68.8,
       anchorX: 0.5,
       anchorY: 0.92,
       depthBias: 20,
     });
     this.props.push({
-      id: 'bandit-camp-supplies',
+      id: 'bandit-outpost-supplies',
       kind: 'campSupplies',
-      tx: 36.2,
-      ty: 17.6,
+      tx: 93.0,
+      ty: 68.0,
       anchorX: 0.5,
       anchorY: 0.92,
     });
@@ -453,29 +533,229 @@ export class WorldMap implements WalkableWorld {
       depthBias: 12,
     });
 
-    // 5. Light, Intentional Clearing Accents + Minable Highland Rock Boulders & Surface Iron Ore Deposits
+    // =========================================================================
+    // BANDIT CAMP #2 — FAR-NE WALLED BANDIT KING'S FORTRESS (tx 91..101, ty 33..43)
+    // =========================================================================
+    for (const wx of [92.0, 94.0, 96.0, 98.0, 100.0]) {
+      this.props.push({
+        id: `fort-wall-nw-${wx}`,
+        kind: 'palisadeWall',
+        tx: wx,
+        ty: 33.0,
+        anchorX: 0.5,
+        anchorY: 0.8,
+        depthBias: 8,
+      });
+    }
+    for (const wy of [34.0, 36.0, 38.0, 40.0, 42.0]) {
+      this.props.push({
+        id: `fort-wall-sw-${wy}`,
+        kind: 'palisadeWall',
+        tx: 91.0,
+        ty: wy,
+        anchorX: 0.5,
+        anchorY: 0.8,
+        flipX: true,
+        depthBias: 8,
+      });
+    }
+    for (const wy of [34.0, 36.0, 38.0, 40.0, 42.0]) {
+      this.props.push({
+        id: `fort-wall-ne-${wy}`,
+        kind: 'palisadeWall',
+        tx: 101.0,
+        ty: wy,
+        anchorX: 0.5,
+        anchorY: 0.8,
+        flipX: true,
+        depthBias: 8,
+      });
+    }
+    for (const wx of [92.0, 93.5, 98.5, 100.0]) {
+      this.props.push({
+        id: `fort-wall-se-${wx}`,
+        kind: 'palisadeWall',
+        tx: wx,
+        ty: 43.0,
+        anchorX: 0.5,
+        anchorY: 0.8,
+        depthBias: 10,
+      });
+    }
+    this.props.push({
+      id: 'bandit-fortress-gate',
+      kind: this.banditGateOpen ? 'banditGateOpen' : 'banditGateClosed',
+      tx: 96.0,
+      ty: 43.0,
+      anchorX: 0.5,
+      anchorY: 0.8,
+      depthBias: 16,
+      occluder: true,
+      occludeBox: { dx: -52, dy: -94, w: 104, h: 68 },
+    });
+    this.props.push({
+      id: 'fort-war-campfire',
+      kind: 'campfire',
+      tx: 96.0,
+      ty: 38.6,
+      anchorX: 0.5,
+      anchorY: 0.92,
+      depthBias: 20,
+    });
+    this.props.push({
+      id: 'fort-supplies-w',
+      kind: 'campSupplies',
+      tx: 93.0,
+      ty: 35.0,
+      anchorX: 0.5,
+      anchorY: 0.92,
+    });
+    this.props.push({
+      id: 'fort-supplies-e',
+      kind: 'campSupplies',
+      tx: 99.2,
+      ty: 35.2,
+      anchorX: 0.5,
+      anchorY: 0.92,
+    });
+    this.props.push({
+      id: 'fort-bench-e',
+      kind: 'campBench',
+      tx: 99.0,
+      ty: 40.4,
+      anchorX: 0.5,
+      anchorY: 0.92,
+    });
+
+    // =========================================================================
+    // BANDIT CAMP #3 — WESTERN RAIDER STOCKADE (54.0, 82.0 — NW Timberlands!)
+    // =========================================================================
+    for (const wx of [52.0, 54.0, 56.0]) {
+      this.props.push({
+        id: `west-camp-wall-nw-${wx}`,
+        kind: 'palisadeWall',
+        tx: wx,
+        ty: 79.0,
+        anchorX: 0.5,
+        anchorY: 0.8,
+        depthBias: 8,
+      });
+    }
+    for (const wy of [80.0, 82.0, 84.0]) {
+      this.props.push({
+        id: `west-camp-wall-sw-${wy}`,
+        kind: 'palisadeWall',
+        tx: 51.0,
+        ty: wy,
+        anchorX: 0.5,
+        anchorY: 0.8,
+        flipX: true,
+        depthBias: 8,
+      });
+    }
+    this.props.push({ id: 'west-camp-fire', kind: 'campfire', tx: 54.2, ty: 82.2, anchorX: 0.5, anchorY: 0.92, depthBias: 20 });
+    this.props.push({ id: 'west-camp-supplies', kind: 'campSupplies', tx: 55.8, ty: 80.6, anchorX: 0.5, anchorY: 0.92 });
+    this.props.push({ id: 'west-camp-bench', kind: 'campBench', tx: 52.4, ty: 82.8, anchorX: 0.5, anchorY: 0.92 });
+
+    // =========================================================================
+    // BANDIT CAMP #4 — SOUTHERN TOLL CAMP (82.0, 128.0 — SW Frontier Trail!)
+    // =========================================================================
+    this.props.push({ id: 'south-camp-wall-l', kind: 'palisadeWall', tx: 80.0, ty: 125.5, anchorX: 0.5, anchorY: 0.8, depthBias: 8 });
+    this.props.push({ id: 'south-camp-wall-r', kind: 'palisadeWall', tx: 85.2, ty: 125.5, anchorX: 0.5, anchorY: 0.8, depthBias: 8 });
+    for (const wy of [126.5, 128.5, 130.5]) {
+      this.props.push({
+        id: `south-camp-wall-sw-${wy}`,
+        kind: 'palisadeWall',
+        tx: 79.0,
+        ty: wy,
+        anchorX: 0.5,
+        anchorY: 0.8,
+        flipX: true,
+        depthBias: 8,
+      });
+    }
+    this.props.push({ id: 'south-camp-fire', kind: 'campfire', tx: 82.4, ty: 128.2, anchorX: 0.5, anchorY: 0.92, depthBias: 20 });
+    this.props.push({ id: 'south-camp-supplies', kind: 'campSupplies', tx: 84.2, ty: 127.6, anchorX: 0.5, anchorY: 0.92 });
+    this.props.push({ id: 'south-camp-bench', kind: 'campBench', tx: 83.2, ty: 130.2, anchorX: 0.5, anchorY: 0.92 });
+
+    // =========================================================================
+    // BANDIT CAMP #5 — EASTERN QUARRY RAIDER CAMP (132.0, 88.0 — SE Quarry!)
+    // =========================================================================
+    for (const wx of [130.5, 132.5, 134.5]) {
+      this.props.push({
+        id: `east-camp-wall-nw-${wx}`,
+        kind: 'palisadeWall',
+        tx: wx,
+        ty: 85.0,
+        anchorX: 0.5,
+        anchorY: 0.8,
+        depthBias: 8,
+      });
+    }
+    for (const wy of [86.0, 88.0, 90.0]) {
+      this.props.push({
+        id: `east-camp-wall-ne-${wy}`,
+        kind: 'palisadeWall',
+        tx: 135.5,
+        ty: wy,
+        anchorX: 0.5,
+        anchorY: 0.8,
+        flipX: true,
+        depthBias: 8,
+      });
+    }
+    this.props.push({ id: 'east-camp-fire', kind: 'campfire', tx: 132.2, ty: 88.2, anchorX: 0.5, anchorY: 0.92, depthBias: 20 });
+    this.props.push({ id: 'east-camp-supplies', kind: 'campSupplies', tx: 130.6, ty: 86.6, anchorX: 0.5, anchorY: 0.92 });
+    this.props.push({ id: 'east-camp-bench', kind: 'campBench', tx: 133.8, ty: 89.8, anchorX: 0.5, anchorY: 0.92 });
+
+    // 5. Clearing Accents + Sprawling Highland Valley Boulders, Surface Iron Ore & Foraging Spots
     const clearingDecor: Array<[PropDef['kind'], number, number]> = [
-      ['fallenLog', 21.6, 30.8],
-      ['treeStump', 22.8, 32.8],
-      // Minable Highland Stone boulders
-      ['boulderCluster', 31.6, 23.4],
-      ['boulderCluster', 37.6, 29.8],
-      ['boulderCluster', 20.6, 25.8],
-      ['boulderCluster', 32.6, 35.8],
-      // Minable surface Iron Ore outcrops (rarer metals await in enterable caves later!)
-      ['ironOreNode', 30.2, 21.4],
-      ['ironOreNode', 36.6, 26.2],
-      ['ironOreNode', 20.0, 32.8],
-      ['ironOreNode', 35.2, 35.6],
-      // Natural woodland foliage
-      ['berryBush', 21.8, 23.6],
-      ['berryBush', 37.2, 33.4],
-      ['berryBush', 27.4, 21.8],
-      ['fernFlowers', 31.4, 33.4],
-      ['fernFlowers', 36.2, 27.8],
-      ['fernFlowers', 22.0, 28.6],
-      ['mushrooms', 22.4, 31.6],
-      ['mushrooms', 36.8, 32.2],
+      // Starter Clearing perimeter (around 90, 90)
+      ['fallenLog', 83.6, 92.8],
+      ['treeStump', 84.8, 94.8],
+      ['boulderCluster', 93.6, 85.4],
+      ['boulderCluster', 99.6, 91.8],
+      ['boulderCluster', 82.6, 87.8],
+      ['boulderCluster', 94.6, 97.8],
+      ['ironOreNode', 92.2, 83.4],
+      ['ironOreNode', 98.6, 88.2],
+      ['ironOreNode', 82.0, 94.8],
+      ['ironOreNode', 97.2, 97.6],
+      ['berryBush', 83.8, 85.6],
+      ['berryBush', 99.2, 95.4],
+      ['berryBush', 89.4, 83.8],
+      ['fernFlowers', 93.4, 95.4],
+      ['fernFlowers', 98.2, 89.8],
+      ['fernFlowers', 84.0, 90.6],
+      ['mushrooms', 84.4, 93.6],
+      ['mushrooms', 98.8, 94.2],
+      // Eastern Quarry Ridge (116, 92) & Eastern Quarry Camp rim
+      ['boulderCluster', 114.2, 90.2],
+      ['boulderCluster', 118.4, 93.6],
+      ['ironOreNode', 113.8, 93.4],
+      ['ironOreNode', 117.2, 89.6],
+      ['ironOreNode', 120.5, 92.2],
+      ['ironOreNode', 128.8, 89.4],
+      ['boulderCluster', 129.6, 91.8],
+      // Western Timber Glade (66, 96)
+      ['fallenLog', 65.0, 95.4],
+      ['treeStump', 67.5, 97.6],
+      ['berryBush', 64.2, 97.0],
+      ['berryBush', 68.4, 94.2],
+      ['mushrooms', 66.8, 98.6],
+      ['fernFlowers', 65.8, 93.8],
+      // Northern Pine Hollow (70, 62) & NE Highway
+      ['boulderCluster', 71.4, 64.0],
+      ['ironOreNode', 69.0, 61.2],
+      ['berryBush', 88.2, 62.5],
+      ['fallenLog', 97.5, 56.5],
+      ['mushrooms', 91.2, 54.0],
+      // Southern Wolf Glade (92, 117) & SE Pines (114, 111)
+      ['mushrooms', 90.4, 116.4],
+      ['berryBush', 94.0, 119.2],
+      ['boulderCluster', 112.4, 112.6],
+      ['ironOreNode', 115.6, 110.2],
+      ['berryBush', 111.5, 108.8],
     ];
 
     const rockSites: Array<{ tx: number; ty: number }> = [];
@@ -494,54 +774,62 @@ export class WorldMap implements WalkableWorld {
       });
     });
 
-    // 6. Dense Multi-Layered Highland Forest Surrounding the Clearing
-    // Populates the ENTIRE visible world rectangle so even 32:9 ultrawide in Overview zoom
-    // sees rich lush forest canopy on every edge—never bare ground or void!
+    // 6. Dense Multi-Layered Highland Forest Filling the Expanded 5600x3200 World
     const centerScreen = tileToScreen(cx, cy, 0);
     const treeKinds: Array<PropDef['kind']> = ['forestOak', 'forestWoodland', 'forestPine', 'forestOak', 'cypressTree'];
 
-    // Deterministic forest tree grid with organic jitter
-    const step = 2.6;
+    // Deterministic forest tree grid with spacious organic rhythm (keeps FPS fast across 5600x3200!)
+    const step = 3.75;
     let treeId = 0;
-    for (let gy = 4; gy < this.height - 4; gy += step) {
-      for (let gx = 4; gx < this.width - 4; gx += step) {
-        const jx = (hash2D(Math.floor(gx * 3), Math.floor(gy * 3), 101) - 0.5) * 1.45;
-        const jy = (hash2D(Math.floor(gx * 3), Math.floor(gy * 3), 211) - 0.5) * 1.45;
+    for (let gy = 8; gy < this.height - 8; gy += step) {
+      for (let gx = 8; gx < this.width - 8; gx += step) {
+        const jx = (hash2D(Math.floor(gx * 3), Math.floor(gy * 3), 101) - 0.5) * 1.8;
+        const jy = (hash2D(Math.floor(gx * 3), Math.floor(gy * 3), 211) - 0.5) * 1.8;
         const tx = gx + jx;
         const ty = gy + jy;
 
         const scr = tileToScreen(tx, ty, 0);
-        // Only spawn trees inside our 1600x880 baked forest terrain (+140px crown margin)
-        if (
-          Math.abs(scr.x - centerScreen.x) > 840 ||
-          Math.abs(scr.y - centerScreen.y) > 490
-        ) {
+        if (Math.abs(scr.x - centerScreen.x) > 2860 || Math.abs(scr.y - centerScreen.y) > 1660) {
           continue;
         }
 
         // Keep central sunlit clearing & full pond shoreline generously open!
-        const clearDist = Math.hypot((tx - (cx + 1.0)) / 10.8, (ty - (cy + 0.6)) / 9.2);
+        const clearDist = Math.hypot((tx - (cx + 1.0)) / 12.6, (ty - (cy + 0.6)) / 10.8);
         if (clearDist < 1.0) continue;
-        const pondClear = Math.hypot((tx - 35.0) / 5.4, (ty - 33.2) / 5.2);
+        const pondClear = Math.hypot((tx - 97.0) / 5.6, (ty - 95.2) / 5.4);
         if (pondClear < 1.0) continue;
 
-        // Keep the two winding woodland trails (NE and SW) + NE Bandit Scout Camp clearing & enemy patrol pockets open!
-        const onNeTrail = tx > cx + 1 && ty < cy - 1 && Math.abs((tx - cx) + (ty - cy)) < 2.4 && clearDist < 1.7;
-        const onSwTrail = tx < cx - 1 && ty > cy + 1 && Math.abs((tx - cx) + (ty - cy)) < 2.2 && clearDist < 1.65;
-        const inBanditCamp = Math.hypot(tx - 37.0, ty - 18.8) < 3.6;
+        // Keep ALL 5 Bandit Camps & Fortresses (plus clean perimeter buffers around walls/gates!) free of trees!
+        const inNeFortress = tx >= 88.0 && tx <= 104.0 && ty >= 30.0 && ty <= 46.5;
+        const inScoutOutpost = Math.hypot(tx - 93.5, ty - 69.0) < 5.0;
+        const inWestCamp = Math.hypot(tx - 54.0, ty - 82.0) < 6.2;
+        const inSouthCamp = Math.hypot(tx - 82.0, ty - 128.0) < 6.2;
+        const inEastCamp = Math.hypot(tx - 132.0, ty - 88.0) < 6.4;
+        if (inNeFortress || inScoutOutpost || inWestCamp || inSouthCamp || inEastCamp) continue;
+
+        // Keep glades, hunting pockets & all dirt/stone roads open for comfortable navigation!
+        const inWestGlade = Math.hypot((tx - 66.0) / 6.2, (ty - 96.0) / 5.4) < 1.0;
+        const inEastQuarry = Math.hypot((tx - 116.5) / 6.5, (ty - 92.0) / 5.4) < 1.0;
         const inWildPocket =
-          Math.hypot(tx - 19.2, ty - 35.6) < 2.2 ||
-          Math.hypot(tx - 19.4, ty - 20.6) < 2.2 ||
-          Math.hypot(tx - 39.0, ty - 35.8) < 2.2 ||
-          Math.hypot(tx - 28.0, ty - 38.6) < 2.2;
-        if (onNeTrail || onSwTrail || inBanditCamp || inWildPocket) continue;
+          Math.hypot(tx - 70.5, ty - 62.5) < 4.0 ||
+          Math.hypot(tx - 72.5, ty - 112.0) < 3.6 ||
+          Math.hypot(tx - 113.5, ty - 111.0) < 3.8 ||
+          Math.hypot(tx - 92.0, ty - 117.5) < 4.2;
 
-        // Keep trees clear of manually placed minable boulders & iron ore deposits
-        if (rockSites.some((r) => Math.hypot(tx - r.tx, ty - r.ty) < 2.2)) continue;
+        const txIdx = Math.floor(tx);
+        const tyIdx = Math.floor(ty);
+        const onDirtTile =
+          txIdx >= 0 &&
+          tyIdx >= 0 &&
+          txIdx < this.width &&
+          tyIdx < this.height &&
+          (this.tiles[tyIdx][txIdx].kind === 'dirt' || this.tiles[tyIdx][txIdx].kind === 'stones');
 
-        // Slightly sparser right around the clearing edge, denser deeper into the woods
+        if (inWestGlade || inEastQuarry || inWildPocket || onDirtTile) continue;
+        if (rockSites.some((r) => Math.hypot(tx - r.tx, ty - r.ty) < 2.6)) continue;
+
         const roll = hash2D(Math.floor(gx * 7), Math.floor(gy * 7), 307);
-        if (clearDist < 1.2 && roll < 0.25) continue;
+        if (clearDist < 1.25 && roll < 0.25) continue;
 
         const kindIdx = Math.floor(hash2D(Math.floor(gx * 11), Math.floor(gy * 11), 419) * treeKinds.length);
         const kind = treeKinds[kindIdx];
@@ -566,11 +854,10 @@ export class WorldMap implements WalkableWorld {
           occludeBox,
         });
 
-        // Add occasional woodland bush or fern nestled along the forest edge
-        if (clearDist < 1.38 && roll > 0.62) {
+        if (clearDist < 1.4 && roll > 0.68) {
           this.props.push({
             id: `edge-foliage-${treeId}`,
-            kind: roll > 0.8 ? 'berryBush' : 'fernFlowers',
+            kind: roll > 0.84 ? 'berryBush' : 'fernFlowers',
             tx: tx + (tx < cx ? 0.8 : -0.8),
             ty: ty + (ty < cy ? 0.7 : -0.7),
             anchorX: 0.5,
@@ -740,23 +1027,13 @@ export class WorldMap implements WalkableWorld {
     this.groundGlows = [];
     this.doorways.length = 0;
 
-    // 1. Bake full-bleed seamless palette-locked forest clearing terrain
+    // 1. Reset & pre-stream initial 800x800 terrain chunks around camp for instant startup (outer chunks stream silently off-screen!)
+    this.terrainStreamer.clearAll();
+    this.terrainChunkLayer.removeChildren();
+    this.groundLayer.addChild(this.terrainChunkLayer);
+    this.cameraBounds = this.terrainStreamer.config.bounds;
     const centerScr = tileToScreen(this.centerTx, this.centerTy, 0);
-    const baked = bakeForestTerrain(
-      this.atlas,
-      this.tiles,
-      this.width,
-      this.height,
-      centerScr.x,
-      centerScr.y,
-      season,
-    );
-    this.cameraBounds = baked.bounds;
-
-    const groundSprite = new Sprite(baked.texture);
-    groundSprite.x = baked.originX;
-    groundSprite.y = baked.originY;
-    this.groundLayer.addChild(groundSprite);
+    this.streamTerrainForViewport(centerScr.x, centerScr.y, 1100, 720, 6);
 
     // 2. Place complete handcrafted pixel-art Forest Pond sprite flush on groundLayer
     const pondPos = tileToScreen(this.pondTile.tx, this.pondTile.ty, 0);
@@ -2143,7 +2420,7 @@ export class WorldMap implements WalkableWorld {
     // Remove picked-up / deleted chests cleanly
     for (let i = this.spawnedProps.length - 1; i >= 0; i--) {
       const sp = this.spawnedProps[i];
-      if (sp.def.kind !== 'storageChest') continue;
+      if (sp.def.kind !== 'storageChest' && sp.def.kind !== 'banditTreasureChest') continue;
       if (!activeIds.has(sp.def.id)) {
         this.objectLayer.removeChild(sp.sprite);
         if (sp.contactShadowSprite) this.shadowLayer.removeChild(sp.contactShadowSprite);
@@ -2158,17 +2435,18 @@ export class WorldMap implements WalkableWorld {
       }
     }
 
-    // Spawn any newly placed overworld chests
+    // Spawn any newly placed overworld chests (all 4 Bandit Camp & Fortress loot chests get the ornate iron-banded loot sprite!)
     for (const chest of chests) {
       if (this.spawnedProps.some((sp) => sp.def.id === chest.id && !sp.removed)) continue;
       this.clearCosmeticFoliageInFootprint(Math.floor(chest.tx), Math.floor(chest.ty), 1, 1);
+      const isBanditLoot = isBanditLootChestId(chest.id);
       this.spawnDynamicBuildingProp({
         id: chest.id,
-        kind: 'storageChest',
+        kind: isBanditLoot ? 'banditTreasureChest' : 'storageChest',
         tx: chest.tx,
         ty: chest.ty,
         anchorX: 0.5,
-        anchorY: 0.92,
+        anchorY: isBanditLoot ? 0.88 : 0.92,
         depthBias: 16,
       });
     }
@@ -2206,6 +2484,38 @@ export class WorldMap implements WalkableWorld {
     if (!sp) return false;
     const pPos = tileToScreen(playerTx, playerTy, 0);
     return Math.hypot(sp.colX - pPos.x, (sp.colY - pPos.y) * 2) <= 62;
+  }
+
+  /** Checks whether the hero is standing right in front of or behind the NE Bandit Fortress Gate (`[E] Open / Close Gate`) */
+  findNearbyBanditGate(playerTx: number, playerTy: number): boolean {
+    return Math.hypot(playerTx - 96.0, playerTy - 43.0) <= 2.35;
+  }
+
+  /** Swings the NE Bandit Fortress Gate between Closed (solid) and Open (walkable archway) */
+  setBanditGateOpen(open: boolean): void {
+    this.banditGateOpen = open;
+    const desiredKind: PropDef['kind'] = open ? 'banditGateOpen' : 'banditGateClosed';
+    const def = this.props.find((p) => p.id === 'bandit-fortress-gate');
+    if (def) def.kind = desiredKind;
+    const sp = this.spawnedProps.find((p) => p.def.id === 'bandit-fortress-gate');
+    if (sp) {
+      sp.def.kind = desiredKind;
+      sp.sprite.texture = this.envTextures[desiredKind];
+      const shAsset = this.envTextures.shadows[desiredKind];
+      if (sp.castShadowSprite) {
+        sp.castShadowSprite.texture = shAsset.castTexture;
+        sp.castShadowSprite.pivot.set(shAsset.pivotX, shAsset.pivotY);
+      }
+      if (sp.contactShadowSprite) {
+        sp.contactShadowSprite.texture = shAsset.contactTexture;
+        sp.contactShadowSprite.pivot.set(shAsset.pivotX, shAsset.pivotY);
+      }
+    }
+  }
+
+  toggleBanditGate(): boolean {
+    this.setBanditGateOpen(!this.banditGateOpen);
+    return this.banditGateOpen;
   }
 
   /** Synchronizes persistent Dropped Travel Packs left behind on player defeat for corpse-run recovery */
@@ -2842,13 +3152,66 @@ export class WorldMap implements WalkableWorld {
     }
 
     const resolved = screenToTile(px, py, 0);
-    return { tx: resolved.x, ty: resolved.y };
+    let rtx = resolved.x;
+    let rty = resolved.y;
+
+    // 3. Exact 2:1 isometric tile-axis collision for the Walled NE Bandit Fortress AND the 3 outer Bandit Camp palisades!
+    const pushOutTileRect = (minTx: number, maxTx: number, minTy: number, maxTy: number) => {
+      if (rtx > minTx && rtx < maxTx && rty > minTy && rty < maxTy) {
+        const dLeft = rtx - minTx;
+        const dRight = maxTx - rtx;
+        const dTop = rty - minTy;
+        const dBot = maxTy - rty;
+        const m = Math.min(dLeft, dRight, dTop, dBot);
+        if (m === dLeft) rtx = minTx;
+        else if (m === dRight) rtx = maxTx;
+        else if (m === dTop) rty = minTy;
+        else rty = maxTy;
+      }
+    };
+
+    // Far-NE Bandit King's Fortress (tx 91..101, ty 33..43)
+    if (rtx > 89.5 && rtx < 102.5 && rty > 31.5 && rty < 44.5) {
+      pushOutTileRect(90.7, 101.3, 32.74, 33.26);
+      pushOutTileRect(90.74, 91.26, 32.74, 43.26);
+      pushOutTileRect(100.74, 101.26, 32.74, 43.26);
+      pushOutTileRect(90.7, 95.05, 42.74, 43.26);
+      pushOutTileRect(96.95, 101.3, 42.74, 43.26);
+      if (!this.banditGateOpen) {
+        pushOutTileRect(94.95, 97.05, 42.74, 43.26);
+      }
+    }
+    // Western Raider Stockade (54, 82)
+    if (rtx > 49.5 && rtx < 58.5 && rty > 77.5 && rty < 86.5) {
+      pushOutTileRect(50.7, 57.3, 78.74, 79.26);
+      pushOutTileRect(50.74, 51.26, 78.74, 85.26);
+    }
+    // Southern Toll Camp (82, 128)
+    if (rtx > 77.5 && rtx < 88.5 && rty > 124.0 && rty < 132.5) {
+      pushOutTileRect(78.6, 81.4, 125.24, 125.76);
+      pushOutTileRect(83.8, 86.6, 125.24, 125.76);
+      pushOutTileRect(78.74, 79.26, 125.24, 131.76);
+    }
+    // Eastern Quarry Raider Camp (132, 88)
+    if (rtx > 128.0 && rtx < 137.0 && rty > 83.5 && rty < 92.5) {
+      pushOutTileRect(129.2, 135.8, 84.74, 85.26);
+      pushOutTileRect(135.24, 135.76, 84.74, 91.26);
+    }
+
+    return { tx: rtx, ty: rty };
   }
 
   updateOcclusion(playerScreenX: number, playerScreenY: number, playerZIndex: number, dt: number): void {
     const speed = 1 - Math.exp(-12 * dt);
     for (const sp of this.spawnedProps) {
       if (!sp.def.occluder || !sp.def.occludeBox) continue;
+      if (Math.abs(sp.baseX - playerScreenX) > 320 || Math.abs(sp.baseY - playerScreenY) > 260) {
+        if (sp.sprite.alpha < 0.99) {
+          sp.sprite.alpha = 1.0;
+          if (sp.grassFringeSprite) sp.grassFringeSprite.alpha = 1.0;
+        }
+        continue;
+      }
       const box = sp.def.occludeBox;
       const inFrontOfPlayer = sp.sprite.zIndex > playerZIndex;
       const left = sp.sprite.x + box.dx;
@@ -3144,6 +3507,31 @@ export class WorldMap implements WalkableWorld {
           .ellipse(d.doorWorldX, d.doorWorldY, d.triggerRadiusPx, d.triggerRadiusPx / 1.6)
           .stroke({ color: 0xff7733, width: 1, alpha: 0.95 });
       }
+      // Draw exact Walled NE Bandit Fortress perimeter walls & Closed/Open Gate hitboxes!
+      const drawTileRectWire = (minTx: number, maxTx: number, minTy: number, maxTy: number, color: number) => {
+        const p1 = tileToScreen(minTx, minTy, 0);
+        const p2 = tileToScreen(maxTx, minTy, 0);
+        const p3 = tileToScreen(maxTx, maxTy, 0);
+        const p4 = tileToScreen(minTx, maxTy, 0);
+        this.debugHitboxLayer
+          .poly([p1.x, p1.y, p2.x, p2.y, p3.x, p3.y, p4.x, p4.y])
+          .stroke({ color, width: 1.5, alpha: 0.95 });
+      };
+      // Draw exact Bandit Fortress & Raider Camp palisade wall wireframes!
+      drawTileRectWire(90.7, 101.3, 32.74, 33.26, 0xeab444);
+      drawTileRectWire(90.74, 91.26, 32.74, 43.26, 0xeab444);
+      drawTileRectWire(100.74, 101.26, 32.74, 43.26, 0xeab444);
+      drawTileRectWire(90.7, 95.05, 42.74, 43.26, 0xeab444);
+      drawTileRectWire(96.95, 101.3, 42.74, 43.26, 0xeab444);
+      drawTileRectWire(94.95, 97.05, 42.74, 43.26, this.banditGateOpen ? 0x62f28a : 0xff5a5a);
+      // Outer Bandit Camp palisades
+      drawTileRectWire(50.7, 57.3, 78.74, 79.26, 0xeab444);
+      drawTileRectWire(50.74, 51.26, 78.74, 85.26, 0xeab444);
+      drawTileRectWire(78.6, 81.4, 125.24, 125.76, 0xeab444);
+      drawTileRectWire(83.8, 86.6, 125.24, 125.76, 0xeab444);
+      drawTileRectWire(78.74, 79.26, 125.24, 131.76, 0xeab444);
+      drawTileRectWire(129.2, 135.8, 84.74, 85.26, 0xeab444);
+      drawTileRectWire(135.24, 135.76, 84.74, 91.26, 0xeab444);
     }
   }
 
@@ -3250,6 +3638,8 @@ export class WorldMap implements WalkableWorld {
       enemies: enemies?.serialize(),
       mapDiscovery: mapState?.serialize(),
       villagers: villagers?.serialize(),
+      banditGateOpen: this.banditGateOpen,
+      mapWidth: this.width,
     };
   }
 
@@ -3314,6 +3704,7 @@ export class WorldMap implements WalkableWorld {
     this.blendedBuildings.clear();
     this.buildingProgress.clear();
     this.nextSaplingId = 1;
+    this.banditGateOpen = Boolean(worldState?.banditGateOpen);
 
     this.generateForestClearingLayout();
 

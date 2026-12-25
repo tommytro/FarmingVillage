@@ -120,8 +120,8 @@ async function bootstrap(): Promise<void> {
       defId: 'camp_tent',
       tier: 0,
       state: 'active',
-      tx: 25.4,
-      ty: 25.4,
+      tx: 87.4,
+      ty: 87.4,
       facing: 'SE',
       delivered: {},
       workDone: 0,
@@ -129,6 +129,8 @@ async function bootstrap(): Promise<void> {
     });
   };
   registerStarterBuildings();
+  storage.seedBanditLootChests();
+  world.syncStorageVisuals(storage);
   const pickups = new PickupSystem(atlas);
 
   // Separate scene roots inside worldContainer so Overworld <-> Interior swaps cleanly!
@@ -639,29 +641,90 @@ async function bootstrap(): Promise<void> {
     hud?.setActiveTime(env.getClosestTimePreset());
     hud?.setActiveWeather(env.weather);
 
+    const savedMapW = data.world.mapWidth ?? 56;
+    const isLegacySmallMap = savedMapW < world.width;
+    const shift = isLegacySmallMap ? Math.round((world.width - savedMapW) / 2) : 0;
+
+    if (isLegacySmallMap) {
+      // Smoothly migrate pre-expansion (56x56 or 120x120) saves into the center of the spacious 180x180 Highland Valley!
+      for (const inst of data.buildings.instances) {
+        inst.tx += shift;
+        inst.ty += shift;
+      }
+      if (data.world.farming) {
+        for (const p of data.world.farming.plots) {
+          p.tileTx += shift;
+          p.tileTy += shift;
+        }
+      }
+      if (data.world.storage) {
+        data.world.storage.chests = data.world.storage.chests.filter((c) => !c.id.startsWith('bandit-'));
+        for (const c of data.world.storage.chests) {
+          c.tx += shift;
+          c.ty += shift;
+        }
+      }
+      if (data.world.villagers) {
+        for (const v of data.world.villagers.villagers) {
+          if (v.status === 'captive') {
+            v.tx = 92.2;
+            v.ty = 69.2;
+          } else {
+            v.tx += shift;
+            v.ty += shift;
+          }
+        }
+      }
+      for (const p of Object.values(data.players)) {
+        if (p.scene === 'overworld') {
+          p.tx += shift;
+          p.ty += shift;
+        }
+      }
+    }
+
     buildings.deserialize(data.buildings);
     farm.deserialize(data.world.farming);
     storage.deserialize(data.world.storage);
-    enemies.deserialize(data.world.enemies);
+    storage.seedBanditLootChests();
+    if (isLegacySmallMap) {
+      enemies.resetToInitialSpawns();
+    } else {
+      enemies.deserialize(data.world.enemies);
+    }
     villagers.deserialize(data.world.villagers);
     droppedPacks = (data.world.droppedPacks ?? []).map((dp) => ({
       id: dp.id,
-      tx: dp.tx,
-      ty: dp.ty,
+      tx: dp.tx + shift,
+      ty: dp.ty + shift,
       items: dp.items.map((s) => ({ itemId: s.itemId, count: s.count })),
     }));
     nextDroppedPackId = Math.max(1, droppedPacks.length + 1);
-    world.resetAndRestoreWorld(data.world, currentSeason, buildings, farm, storage, droppedPacks);
+    world.resetAndRestoreWorld(
+      isLegacySmallMap ? null : data.world,
+      currentSeason,
+      buildings,
+      farm,
+      storage,
+      droppedPacks,
+    );
     enemyRenderer.reattachToLayer(world.objectLayer);
     villagerRenderer.reattachToLayer(world.objectLayer);
-    pickups.restore(data.pickups);
+    pickups.restore(isLegacySmallMap ? [] : data.pickups);
 
     const pState = data.players['local-player'] ?? Object.values(data.players)[0];
-    mapState.deserialize(
-      data.world.mapDiscovery,
-      pState.scene === 'overworld' ? pState.tx : 27.2,
-      pState.scene === 'overworld' ? pState.ty : 28.2,
-    );
+    if (isLegacySmallMap) {
+      mapState.reset(
+        pState.scene === 'overworld' ? pState.tx : 89.2,
+        pState.scene === 'overworld' ? pState.ty : 90.2,
+      );
+    } else {
+      mapState.deserialize(
+        data.world.mapDiscovery,
+        pState.scene === 'overworld' ? pState.tx : 89.2,
+        pState.scene === 'overworld' ? pState.ty : 90.2,
+      );
+    }
     playerStats.restore(
       pState.hp,
       pState.maxHp,
@@ -765,7 +828,8 @@ async function bootstrap(): Promise<void> {
     registerStarterBuildings();
     farm.clearAll();
     storage.clearAll();
-    mapState.reset(27.2, 28.2);
+    storage.seedBanditLootChests();
+    mapState.reset(89.2, 90.2);
     pickups.clearAll();
     world.resetAndRestoreWorld(null, 'summer', buildings, farm, storage, droppedPacks);
     enemyRenderer.reattachToLayer(world.objectLayer);
@@ -788,7 +852,7 @@ async function bootstrap(): Promise<void> {
     }
     world.objectLayer.addChild(player.sprite);
     overworldRoot.addChild(player.vfxLayer);
-    player.teleportTo(27.2, 28.2, 'SE');
+    player.teleportTo(89.2, 90.2, 'SE');
     camera.setWorldBounds(world.cameraBounds);
     const pPos = player.screenPos;
     camera.follow(pPos.x, pPos.y - 10, 1, true);
@@ -970,8 +1034,8 @@ async function bootstrap(): Promise<void> {
         world.doorways.find((d) => d.interiorId === 'small-house') ??
         world.doorways.find((d) => d.interiorId === 'large-tent') ??
         world.doorways.find((d) => d.interiorId === 'camp-tent');
-      const respawnTx = homeDoor?.returnTx ?? 26.8;
-      const respawnTy = homeDoor?.returnTy ?? 26.8;
+      const respawnTx = homeDoor?.returnTx ?? 88.8;
+      const respawnTy = homeDoor?.returnTy ?? 88.8;
       const respawnFacing = homeDoor?.returnFacing ?? 'SE';
 
       runSceneFade(() => {
@@ -1084,6 +1148,15 @@ async function bootstrap(): Promise<void> {
           return;
         }
         villageUi.openTalk(nearVillager.id);
+        return;
+      }
+      if (world.findNearbyBanditGate(player.tx, player.ty)) {
+        const opened = world.toggleBanditGate();
+        const gPos = tileToScreen(96.0, 43.0, 0);
+        player.spawnBuildBurst(gPos.x, gPos.y - 16, false);
+        inventoryUi.showToast(
+          opened ? 'Swung open the Bandit Fortress Gate!' : 'Barred the Bandit Fortress Gate shut!',
+        );
         return;
       }
       if (world.findNearbyTaskBoard(player.tx, player.ty)) {
@@ -1725,6 +1798,7 @@ async function bootstrap(): Promise<void> {
     );
 
     if (activeScene === 'overworld') {
+      world.streamTerrainForViewport(camera.x, camera.y, camera.viewportWidth, camera.viewportHeight, 2);
       const newlyDiscovered = mapState.updateExploration(player.tx, player.ty);
       for (const poi of newlyDiscovered) {
         inventoryUi.showToast(`Discovered: ${poi.name}! (Press M to view on World Map)`);
@@ -1734,17 +1808,22 @@ async function bootstrap(): Promise<void> {
         world.syncFarmVisuals(farm);
       }
 
-      // Advance Wild Animals, Bandit Scouts & Autonomous Villagers (paused while System Menu, World Map, or Village UI is open)
-      const combatPaused = isTransitioning || saveMenuUi.isOpen || mapUi.isOpen || villageUi.isOpen;
+      // Advance Wild Animals, Bandit Scouts & Autonomous Villagers (paused while System Menu, World Map, Village UI, or Storage Chest is open)
+      const combatPaused = isTransitioning || saveMenuUi.isOpen || mapUi.isOpen || villageUi.isOpen || storageUi.isOpen;
       if (!combatPaused) {
         const strikes = enemies.update(dt, player.tx, player.ty, !playerStats.isDead, (tx, ty) =>
           world.resolveMovement(tx, ty),
         );
         for (const strike of strikes) {
           if (player.isParrying()) {
-            enemies.applyParryStagger(strike.enemy, player.tx, player.ty);
-            player.triggerParrySuccessFeedback();
-            inventoryUi.showToast('PARRIED! Strike now for a 1.75× Counter-Crit!');
+            if (strike.isProjectile) {
+              player.triggerParrySuccessFeedback();
+              inventoryUi.showToast('DEFLECTED ARROW with your Parry!');
+            } else {
+              enemies.applyParryStagger(strike.enemy, player.tx, player.ty);
+              player.triggerParrySuccessFeedback();
+              inventoryUi.showToast('PARRIED! Strike now for a 1.75× Counter-Crit!');
+            }
           } else if (player.isDodgeInvulnerable()) {
             player.spawnWorldNumber(pPos.x, pPos.y - 44, 'DODGE!', 0x92c8c8);
           } else {
@@ -1808,7 +1887,7 @@ async function bootstrap(): Promise<void> {
           }
         }
       }
-      enemyRenderer.sync(enemies.enemies, elapsedSec, world.showDebugHitboxes);
+      enemyRenderer.sync(enemies.enemies, elapsedSec, world.showDebugHitboxes, enemies.projectiles);
       villagerRenderer.sync(villagers.villagers, elapsedSec, world.showDebugHitboxes);
 
       pickups.update(dt, player.tx, player.ty, inventory, (label) => inventoryUi.showToast(label));
@@ -1950,23 +2029,26 @@ async function bootstrap(): Promise<void> {
         }
         const nearPack = !blocked ? world.findNearbyDroppedPack(player.tx, player.ty, droppedPacks) : null;
         const nearVillager = !blocked && !nearPack ? villagers.findNearbyVillager(player.tx, player.ty) : null;
+        const nearBanditGate =
+          !blocked && !nearPack && !nearVillager ? world.findNearbyBanditGate(player.tx, player.ty) : false;
         const nearTaskBoard =
-          !blocked && !nearPack && !nearVillager ? world.findNearbyTaskBoard(player.tx, player.ty) : false;
-        const nearDoor = !blocked && !nearPack && !nearVillager && !nearTaskBoard ? world.findNearbyDoorway(player.tx, player.ty) : null;
-        const nearBld = !blocked && !nearPack && !nearVillager && !nearTaskBoard ? world.findNearbyBuilding(player.tx, player.ty, buildings) : null;
+          !blocked && !nearPack && !nearVillager && !nearBanditGate ? world.findNearbyTaskBoard(player.tx, player.ty) : false;
+        const nearDoor = !blocked && !nearPack && !nearVillager && !nearBanditGate && !nearTaskBoard ? world.findNearbyDoorway(player.tx, player.ty) : null;
+        const nearBld = !blocked && !nearPack && !nearVillager && !nearBanditGate && !nearTaskBoard ? world.findNearbyBuilding(player.tx, player.ty, buildings) : null;
         const nearInst = nearBld ? buildings.get(nearBld.id) : undefined;
         const nearChest =
-          !blocked && !nearPack && !nearVillager && !nearTaskBoard && !nearDoor && !nearInst ? world.findNearbyStorageChest(player.tx, player.ty, storage) : null;
+          !blocked && !nearPack && !nearVillager && !nearBanditGate && !nearTaskBoard && !nearDoor && !nearInst ? world.findNearbyStorageChest(player.tx, player.ty, storage) : null;
         const nearCampfire =
-          !blocked && !nearPack && !nearVillager && !nearTaskBoard && !nearDoor && !nearInst && !nearChest ? world.findNearbyCampfire(player.tx, player.ty) : false;
+          !blocked && !nearPack && !nearVillager && !nearBanditGate && !nearTaskBoard && !nearDoor && !nearInst && !nearChest ? world.findNearbyCampfire(player.tx, player.ty) : false;
         const nearHarvest =
-          !blocked && !nearPack && !nearVillager && !nearTaskBoard && !nearDoor && !nearInst && !nearChest && !nearCampfire
+          !blocked && !nearPack && !nearVillager && !nearBanditGate && !nearTaskBoard && !nearDoor && !nearInst && !nearChest && !nearCampfire
             ? world.findHarvestableCropNearby(player.tx, player.ty, farm)
             : null;
         const canRefillPond =
           !blocked &&
           !nearPack &&
           !nearVillager &&
+          !nearBanditGate &&
           !nearTaskBoard &&
           !nearDoor &&
           !nearInst &&
@@ -1977,7 +2059,7 @@ async function bootstrap(): Promise<void> {
           farm.waterCharges < WATERING_CAN_MAX_CHARGES &&
           world.isNearPondShore(player.tx, player.ty);
         const nearForage =
-          !blocked && !nearPack && !nearVillager && !nearTaskBoard && !nearDoor && !nearInst && !nearChest && !nearCampfire && !nearHarvest && !canRefillPond
+          !blocked && !nearPack && !nearVillager && !nearBanditGate && !nearTaskBoard && !nearDoor && !nearInst && !nearChest && !nearCampfire && !nearHarvest && !canRefillPond
             ? world.findForageableNearby(player.tx, player.ty)
             : null;
 
@@ -1995,6 +2077,11 @@ async function bootstrap(): Promise<void> {
           } else {
             inventoryUi.setInteractPrompt(`Talk to ${nearVillager.name}`, () => villageUi.openTalk(nearVillager.id));
           }
+        } else if (nearBanditGate) {
+          inventoryUi.setInteractPrompt(
+            world.banditGateOpen ? 'Close Bandit Fortress Gate' : 'Open Bandit Fortress Gate',
+            () => handleContextInteract(),
+          );
         } else if (nearTaskBoard) {
           inventoryUi.setInteractPrompt('Open Town Task Board & Roster', () => villageUi.openBoard());
         } else if (nearDoor && nearInst) {

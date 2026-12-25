@@ -43,13 +43,22 @@ export const SPRITE_PATHS = {
   villagerMaleNE: '/assets/sprites/villager_male_ne.png',
   townTaskBoard: '/assets/sprites/town_task_board.png',
   captivePost: '/assets/sprites/captive_post.png',
-  // Wild Animals & Bandit Scout Enemy Turnarounds (Palette-Locked Clear-Sky Highland 40)
+  // Walled NE Bandit Fortress Structures & Loot Chest (Palette-Locked Clear-Sky Highland 40)
+  palisadeWall: '/assets/sprites/palisade_wall.png',
+  banditGateClosed: '/assets/sprites/bandit_gate_closed.png',
+  banditGateOpen: '/assets/sprites/bandit_gate_open.png',
+  banditTreasureChest: '/assets/sprites/bandit_treasure_chest.png',
+  // Wild Animals, Bandit Swordsmen, Bandit Archers & Bandit King Boss Turnarounds (Palette-Locked Clear-Sky Highland 40)
   enemyBoarSE: '/assets/sprites/enemy_boar_se.png',
   enemyBoarNE: '/assets/sprites/enemy_boar_ne.png',
   enemyWolfSE: '/assets/sprites/enemy_wolf_se.png',
   enemyWolfNE: '/assets/sprites/enemy_wolf_ne.png',
   enemyBanditSE: '/assets/sprites/enemy_bandit_se.png',
   enemyBanditNE: '/assets/sprites/enemy_bandit_ne.png',
+  enemyArcherSE: '/assets/sprites/enemy_archer_se.png',
+  enemyArcherNE: '/assets/sprites/enemy_archer_ne.png',
+  enemyBanditKingSE: '/assets/sprites/enemy_bandit_king_se.png',
+  enemyBanditKingNE: '/assets/sprites/enemy_bandit_king_ne.png',
   // 1x Palette-Locked Collectible World Pickups
   pickupWood: '/assets/sprites/pickup_wood.png',
   pickupSapling: '/assets/sprites/pickup_sapling.png',

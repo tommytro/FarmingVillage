@@ -7,12 +7,15 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "deploy": "npm run build && cf deploy ./dist",
+    "deploy:dry": "npm run build && cf deploy ./dist --dry-run"
   },
   "dependencies": {
     "pixi.js": "^8.6.6"
   },
   "devDependencies": {
+    "cf": "^1.3.0",
     "typescript": "^5.7.2",
     "vite": "^6.0.3"
   }

@@ -11,11 +11,26 @@ interface PixelSource {
   data: Uint8ClampedArray;
 }
 
-export interface BakedTerrainResult {
+export interface BakedTerrainChunk {
+  key: string;
+  col: number;
+  row: number;
   texture: Texture;
   originX: number;
   originY: number;
-  bounds: { minX: number; maxX: number; minY: number; maxY: number };
+  width: number;
+  height: number;
+}
+
+export interface ChunkedTerrainConfig {
+  readonly minWorldX: number;
+  readonly maxWorldX: number;
+  readonly minWorldY: number;
+  readonly maxWorldY: number;
+  readonly chunkSize: number;
+  readonly cols: number;
+  readonly rows: number;
+  readonly bounds: { minX: number; maxX: number; minY: number; maxY: number };
 }
 
 function readPixels(img: HTMLImageElement): PixelSource {
@@ -126,7 +141,7 @@ function sampleBilinearMask(
 }
 
 /**
- * Shared exact terrain classifier used by both `bakeForestTerrain` and foreground grass grounding,
+ * Shared exact terrain classifier used by both `ForestTerrainStreamer` and foreground grass grounding,
  * guaranteeing grass blades never accidentally spawn on curved sandy dirt clearings or stone paths!
  */
 export function classifyForestGroundAt(
@@ -159,95 +174,181 @@ export function classifyForestGroundAt(
 }
 
 /**
- * Bakes a continuous, full-bleed forest clearing ground texture using our palette-locked
- * Clear-Sky Highland 40 seamless PNG swatches (`forest_grass`, `forest_moss`, `forest_dirt`, `forest_stones`).
- * Covers a generous 1600x880 rectangular world region so ANY aspect ratio (4:3, 16:9, 21:9, 32:9+)
- * is 100% filled with living forest floor with zero exposed map edges or void!
+ * Viewport-driven seamless chunk-baked forest terrain streamer!
+ * Covers a massive 5600x3200 world region (7x4 grid of 800x800px WebGL chunks) with instant startup
+ * and zero visible tile/chunk pop-in across any monitor aspect ratio (4:3, 16:9, 21:9, 32:9+).
  */
-export function bakeForestTerrain(
-  atlas: RawImageAtlas,
-  tiles: MapTile[][],
-  mapW: number,
-  mapH: number,
-  centerWorldX: number,
-  centerWorldY: number,
-  season: Season,
-): BakedTerrainResult {
-  const grassSrc = readPixels(atlas.forestGrass);
-  const mossSrc = readPixels(atlas.forestMoss);
-  const dirtSrc = readPixels(atlas.forestDirt);
-  const stonesSrc = readPixels(atlas.forestStones);
+export class ForestTerrainStreamer {
+  readonly config: ChunkedTerrainConfig;
+  private readonly grassSrc: PixelSource;
+  private readonly mossSrc: PixelSource;
+  private readonly dirtSrc: PixelSource;
+  private readonly stonesSrc: PixelSource;
+  private readonly chunks = new Map<string, BakedTerrainChunk>();
 
-  const halfSpanX = 800; // 1600px wide — fills 32:9 ultrawide even in Overview zoom!
-  const halfSpanY = 440; // 880px tall
-  const minWorldX = Math.round(centerWorldX - halfSpanX);
-  const maxWorldX = Math.round(centerWorldX + halfSpanX);
-  const minWorldY = Math.round(centerWorldY - halfSpanY);
-  const maxWorldY = Math.round(centerWorldY + halfSpanY);
+  constructor(atlas: RawImageAtlas, centerWorldX: number, centerWorldY: number) {
+    this.grassSrc = readPixels(atlas.forestGrass);
+    this.mossSrc = readPixels(atlas.forestMoss);
+    this.dirtSrc = readPixels(atlas.forestDirt);
+    this.stonesSrc = readPixels(atlas.forestStones);
 
-  const cw = maxWorldX - minWorldX;
-  const ch = maxWorldY - minWorldY;
+    const halfSpanX = 2800; // 5600px wide — massive spacious Highland Valley!
+    const halfSpanY = 1600; // 3200px tall
+    const minWorldX = Math.round(centerWorldX - halfSpanX);
+    const maxWorldX = Math.round(centerWorldX + halfSpanX);
+    const minWorldY = Math.round(centerWorldY - halfSpanY);
+    const maxWorldY = Math.round(centerWorldY + halfSpanY);
+    const chunkSize = 800;
+    const cols = Math.ceil((maxWorldX - minWorldX) / chunkSize);
+    const rows = Math.ceil((maxWorldY - minWorldY) / chunkSize);
 
-  const canvas = document.createElement('canvas');
-  canvas.width = cw;
-  canvas.height = ch;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D unavailable');
-  ctx.imageSmoothingEnabled = false;
-
-  const imgData = ctx.createImageData(cw, ch);
-  const out = imgData.data;
-
-  for (let py = 0; py < ch; py++) {
-    const wy = py + minWorldY;
-    for (let px = 0; px < cw; px++) {
-      const wx = px + minWorldX;
-      const { kind, trailScore } = classifyForestGroundAt(tiles, mapW, mapH, wx, wy);
-
-      let r: number;
-      let g: number;
-      let b: number;
-
-      if (kind === 'stones' || kind === 'dirt') {
-        [r, g, b] = kind === 'stones' ? sampleWrapped(stonesSrc, wx, wy) : sampleWrapped(dirtSrc, wx, wy);
-        if (season === 'winter') {
-          const tile = screenToTile(wx, wy, 0);
-          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-          const edgeSnow = Math.max(0, Math.min(1, (0.7 - trailScore) * 2.1));
-          const frost = Math.min(0.84, 0.34 + edgeSnow * 0.48 + valueNoise2D(tile.x * 4.5, tile.y * 4.5, 313) * 0.24);
-          r = Math.round(lum * 0.92 * (1 - frost) + 214 * frost);
-          g = Math.round(lum * 0.97 * (1 - frost) + 226 * frost);
-          b = Math.round(lum * 1.04 * (1 - frost) + 236 * frost);
-        }
-      } else if (kind === 'moss') {
-        const [mr, mg, mb] = sampleWrapped(mossSrc, wx, wy);
-        [r, g, b] = applyForestGroundSeason(mr, mg, mb, season, true);
-      } else {
-        const [gr, gg, gb] = sampleWrapped(grassSrc, wx, wy);
-        [r, g, b] = applyForestGroundSeason(gr, gg, gb, season, false);
-      }
-
-      const idx = (py * cw + px) * 4;
-      out[idx] = r;
-      out[idx + 1] = g;
-      out[idx + 2] = b;
-      out[idx + 3] = 255;
-    }
+    this.config = {
+      minWorldX,
+      maxWorldX,
+      minWorldY,
+      maxWorldY,
+      chunkSize,
+      cols,
+      rows,
+      bounds: {
+        minX: minWorldX + 48,
+        maxX: maxWorldX - 48,
+        minY: minWorldY + 48,
+        maxY: maxWorldY - 48,
+      },
+    };
   }
 
-  ctx.putImageData(imgData, 0, 0);
-  const tex = Texture.from(canvas);
-  tex.source.scaleMode = 'nearest';
+  clearAll(): void {
+    for (const ch of this.chunks.values()) {
+      ch.texture.destroy(true);
+    }
+    this.chunks.clear();
+  }
 
-  return {
-    texture: tex,
-    originX: minWorldX,
-    originY: minWorldY,
-    bounds: {
-      minX: minWorldX + 48,
-      maxX: maxWorldX - 48,
-      minY: minWorldY + 48,
-      maxY: maxWorldY - 48,
-    },
-  };
+  /**
+   * Ensures every 800x800 chunk intersecting `[focusX - marginX, focusX + marginX] x [focusY - marginY, focusY + marginY]`
+   * is baked and returned so `WorldMap` can attach newly streamed chunks with zero visible pop-in!
+   */
+  ensureChunksNear(
+    tiles: MapTile[][],
+    mapW: number,
+    mapH: number,
+    season: Season,
+    focusWorldX: number,
+    focusWorldY: number,
+    marginX: number,
+    marginY: number,
+    maxNewPerCall = 4,
+  ): BakedTerrainChunk[] {
+    const cfg = this.config;
+    const c0 = Math.max(0, Math.floor((focusWorldX - marginX - cfg.minWorldX) / cfg.chunkSize));
+    const c1 = Math.min(cfg.cols - 1, Math.floor((focusWorldX + marginX - cfg.minWorldX) / cfg.chunkSize));
+    const r0 = Math.max(0, Math.floor((focusWorldY - marginY - cfg.minWorldY) / cfg.chunkSize));
+    const r1 = Math.min(cfg.rows - 1, Math.floor((focusWorldY + marginY - cfg.minWorldY) / cfg.chunkSize));
+
+    // Sort missing chunks closest-to-camera first so the player's immediate view is always baked first
+    const missing: Array<{ col: number; row: number; distSq: number }> = [];
+    for (let row = r0; row <= r1; row++) {
+      for (let col = c0; col <= c1; col++) {
+        const key = `${col},${row}`;
+        if (this.chunks.has(key)) continue;
+        const cx = cfg.minWorldX + (col + 0.5) * cfg.chunkSize;
+        const cy = cfg.minWorldY + (row + 0.5) * cfg.chunkSize;
+        missing.push({ col, row, distSq: (cx - focusWorldX) ** 2 + (cy - focusWorldY) ** 2 });
+      }
+    }
+    if (missing.length === 0) return [];
+    missing.sort((a, b) => a.distSq - b.distSq);
+
+    const created: BakedTerrainChunk[] = [];
+    const limit = Math.min(missing.length, maxNewPerCall);
+    for (let i = 0; i < limit; i++) {
+      const { col, row } = missing[i];
+      const baked = this.bakeChunk(tiles, mapW, mapH, season, col, row);
+      this.chunks.set(baked.key, baked);
+      created.push(baked);
+    }
+    return created;
+  }
+
+  private bakeChunk(
+    tiles: MapTile[][],
+    mapW: number,
+    mapH: number,
+    season: Season,
+    col: number,
+    row: number,
+  ): BakedTerrainChunk {
+    const cfg = this.config;
+    const cx0 = cfg.minWorldX + col * cfg.chunkSize;
+    const cy0 = cfg.minWorldY + row * cfg.chunkSize;
+    const cw = Math.min(cfg.chunkSize, cfg.maxWorldX - cx0);
+    const ch = Math.min(cfg.chunkSize, cfg.maxWorldY - cy0);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = cw;
+    canvas.height = ch;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D unavailable');
+    ctx.imageSmoothingEnabled = false;
+
+    const imgData = ctx.createImageData(cw, ch);
+    const out = imgData.data;
+
+    for (let py = 0; py < ch; py++) {
+      const wy = py + cy0;
+      for (let px = 0; px < cw; px++) {
+        const wx = px + cx0;
+        const { kind, trailScore } = classifyForestGroundAt(tiles, mapW, mapH, wx, wy);
+
+        let r: number;
+        let g: number;
+        let b: number;
+
+        if (kind === 'stones' || kind === 'dirt') {
+          [r, g, b] = kind === 'stones' ? sampleWrapped(this.stonesSrc, wx, wy) : sampleWrapped(this.dirtSrc, wx, wy);
+          if (season === 'winter') {
+            const tile = screenToTile(wx, wy, 0);
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            const edgeSnow = Math.max(0, Math.min(1, (0.7 - trailScore) * 2.1));
+            const frost = Math.min(
+              0.84,
+              0.34 + edgeSnow * 0.48 + valueNoise2D(tile.x * 4.5, tile.y * 4.5, 313) * 0.24,
+            );
+            r = Math.round(lum * 0.92 * (1 - frost) + 214 * frost);
+            g = Math.round(lum * 0.97 * (1 - frost) + 226 * frost);
+            b = Math.round(lum * 1.04 * (1 - frost) + 236 * frost);
+          }
+        } else if (kind === 'moss') {
+          const [mr, mg, mb] = sampleWrapped(this.mossSrc, wx, wy);
+          [r, g, b] = applyForestGroundSeason(mr, mg, mb, season, true);
+        } else {
+          const [gr, gg, gb] = sampleWrapped(this.grassSrc, wx, wy);
+          [r, g, b] = applyForestGroundSeason(gr, gg, gb, season, false);
+        }
+
+        const idx = (py * cw + px) * 4;
+        out[idx] = r;
+        out[idx + 1] = g;
+        out[idx + 2] = b;
+        out[idx + 3] = 255;
+      }
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+    const tex = Texture.from(canvas);
+    tex.source.scaleMode = 'nearest';
+
+    return {
+      key: `${col},${row}`,
+      col,
+      row,
+      texture: tex,
+      originX: cx0,
+      originY: cy0,
+      width: cw,
+      height: ch,
+    };
+  }
 }

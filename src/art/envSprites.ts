@@ -21,6 +21,10 @@ export type EnvPropKind =
   | 'workbench'
   | 'townTaskBoard'
   | 'captivePost'
+  | 'palisadeWall'
+  | 'banditGateClosed'
+  | 'banditGateOpen'
+  | 'banditTreasureChest'
   | 'boulderCluster'
   | 'ironOreNode'
   | 'fallenLog'
@@ -52,6 +56,10 @@ export interface EnvTextureSet {
   workbench: Texture;
   townTaskBoard: Texture;
   captivePost: Texture;
+  palisadeWall: Texture;
+  banditGateClosed: Texture;
+  banditGateOpen: Texture;
+  banditTreasureChest: Texture;
   forestPond: Texture;
   boulderCluster: Texture;
   ironOreNode: Texture;
@@ -234,6 +242,26 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
   });
 
   const captivePost = buildSpriteTextureFromImage(atlas.captivePost, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
+  const palisadeWall = buildSpriteTextureFromImage(atlas.palisadeWall, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
+  const banditGateClosed = buildSpriteTextureFromImage(atlas.banditGateClosed, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
+  const banditGateOpen = buildSpriteTextureFromImage(atlas.banditGateOpen, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
+  const banditTreasureChest = buildSpriteTextureFromImage(atlas.banditTreasureChest, {
     winterRoofSnow: isWinter,
     groundContactAO: true,
   });
@@ -671,6 +699,34 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
       maxCastHeight: 28,
       southShadowDepth: 4,
     }),
+    palisadeWall: buildGroundShadowAsset(atlas.palisadeWall, 0.5, 0.8, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.2,
+      maxCastHeight: 42,
+      southShadowDepth: 5,
+    }),
+    banditGateClosed: buildGroundShadowAsset(atlas.banditGateClosed, 0.5, 0.8, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.2,
+      maxCastHeight: 54,
+      southShadowDepth: 6,
+    }),
+    banditGateOpen: buildGroundShadowAsset(atlas.banditGateOpen, 0.5, 0.8, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.2,
+      maxCastHeight: 54,
+      southShadowDepth: 6,
+    }),
+    banditTreasureChest: buildGroundShadowAsset(atlas.banditTreasureChest, 0.5, 0.88, {
+      mode: 'grounded',
+      sunDx: 0.34,
+      sunDy: 0.18,
+      maxCastHeight: 24,
+      southShadowDepth: 5,
+    }),
   };
 
   return {
@@ -689,6 +745,10 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     workbench,
     townTaskBoard,
     captivePost,
+    palisadeWall,
+    banditGateClosed,
+    banditGateOpen,
+    banditTreasureChest,
     forestPond,
     boulderCluster,
     ironOreNode,

@@ -267,28 +267,28 @@ const RECRUIT_POOL: readonly RecruitTemplate[] = [
   { id: 'villager-faye', name: 'Faye', gender: 'female', trait: 'keen_forester', tintHex: 0xf2e4e4 },
 ];
 
-/** Exact tile location of the Bandit Captive Rope Post at the NE Bandit Scout Camp */
-export const CAPTIVE_CAMP_TX = 35.4;
-export const CAPTIVE_CAMP_TY = 18.0;
+/** Exact tile location of the Bandit Captive Rope Post at the mid-NE Bandit Scout Outpost */
+export const CAPTIVE_CAMP_TX = 92.2;
+export const CAPTIVE_CAMP_TY = 69.2;
 
 /** Rustic Town Task Board location in the central Forest Clearing Camp (clear of tent, campfire, pond & walking paths) */
-export const TASK_BOARD_TX = 29.4;
-export const TASK_BOARD_TY = 25.0;
+export const TASK_BOARD_TX = 91.4;
+export const TASK_BOARD_TY = 87.0;
 
 const GATHER_SPOTS: readonly { tx: number; ty: number; itemId: ItemId }[] = [
-  { tx: 22.0, ty: 24.5, itemId: 'timber_log' },
-  { tx: 22.5, ty: 29.5, itemId: 'wild_berries' },
-  { tx: 31.8, ty: 24.2, itemId: 'timber_log' },
-  { tx: 25.5, ty: 31.8, itemId: 'wild_berries' },
-  { tx: 29.5, ty: 22.4, itemId: 'timber_log' },
+  { tx: 84.0, ty: 86.5, itemId: 'timber_log' },
+  { tx: 84.5, ty: 91.5, itemId: 'wild_berries' },
+  { tx: 93.8, ty: 86.2, itemId: 'timber_log' },
+  { tx: 87.5, ty: 93.8, itemId: 'wild_berries' },
+  { tx: 91.5, ty: 84.4, itemId: 'timber_log' },
 ];
 
 const CAMP_IDLE_SPOTS: readonly { tx: number; ty: number }[] = [
-  { tx: 27.6, ty: 27.2 },
-  { tx: 26.2, ty: 28.4 },
-  { tx: 28.8, ty: 26.8 },
-  { tx: 29.4, ty: 28.2 },
-  { tx: 26.0, ty: 26.4 },
+  { tx: 89.6, ty: 89.2 },
+  { tx: 88.2, ty: 90.4 },
+  { tx: 90.8, ty: 88.8 },
+  { tx: 91.4, ty: 90.2 },
+  { tx: 88.0, ty: 88.4 },
 ];
 
 export class VillagerManager {
@@ -654,8 +654,8 @@ export class VillagerManager {
           trait: tpl.trait,
           status: 'visiting',
           homeBuildingId: null,
-          tx: 26.8,
-          ty: 31.8,
+          tx: 88.8,
+          ty: 93.8,
           facing: 'NE',
           hp: maxHp,
           maxHp,
@@ -671,8 +671,8 @@ export class VillagerManager {
             healer: tpl.trait === 'gentle_hands' ? 20 : 0,
           },
         });
-        visitor.targetTx = 28.0;
-        visitor.targetTy = 27.6;
+        visitor.targetTx = 90.0;
+        visitor.targetTy = 89.6;
         this.villagers.push(visitor);
         this.visitorArrivalTimer = 24;
         events.push({

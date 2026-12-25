@@ -31,9 +31,9 @@ export const WORLD_POIS: readonly WorldPoiDef[] = [
     name: 'Forest Clearing Camp',
     description: 'Your safe frontier starting camp, hearth, and growing village center.',
     category: 'settlement',
-    tx: 26.8,
-    ty: 27.0,
-    discoverRadius: 8.5,
+    tx: 88.8,
+    ty: 89.0,
+    discoverRadius: 11.0,
     discoveredByDefault: true,
   },
   {
@@ -41,63 +41,99 @@ export const WORLD_POIS: readonly WorldPoiDef[] = [
     name: 'Highland Forest Pond',
     description: 'Clear spring-fed woodland pond — refill your Watering Can along its shore.',
     category: 'landmark',
-    tx: 34.0,
-    ty: 30.8,
-    discoverRadius: 6.8,
+    tx: 96.0,
+    ty: 92.8,
+    discoverRadius: 8.0,
   },
   {
-    id: 'bandit_camp_ne',
-    name: 'NE Bandit Scout Camp',
-    description: 'Crimson-hooded Bandit Scouts guard a campfire and stolen iron along the NE trail.',
+    id: 'bandit_outpost_ne',
+    name: 'NE Bandit Scout Outpost',
+    description: 'Roadside scout camp along the NE highway where bandits hold a captive traveler.',
     category: 'danger',
-    tx: 37.0,
-    ty: 18.6,
-    discoverRadius: 7.2,
+    tx: 93.5,
+    ty: 69.0,
+    discoverRadius: 9.0,
+  },
+  {
+    id: 'bandit_fortress_ne',
+    name: "Bandit King's Fortress",
+    description: 'Walled timber stronghold deep to the northeast — guarded by Swordsmen, Archers & the Bandit King!',
+    category: 'danger',
+    tx: 96.0,
+    ty: 38.0,
+    discoverRadius: 12.0,
+  },
+  {
+    id: 'bandit_west_stockade',
+    name: 'Western Raider Stockade',
+    description: 'Fortified lumber-raider camp hidden in the northwest pines with a stocked timber & supply chest.',
+    category: 'danger',
+    tx: 54.0,
+    ty: 82.0,
+    discoverRadius: 10.5,
+  },
+  {
+    id: 'bandit_south_toll',
+    name: 'Southern Toll Camp',
+    description: 'Palisade roadblock camp along the southwest frontier trail guarding stolen ore and provisions.',
+    category: 'danger',
+    tx: 82.0,
+    ty: 128.0,
+    discoverRadius: 10.5,
+  },
+  {
+    id: 'bandit_east_quarry',
+    name: 'Eastern Quarry Camp',
+    description: 'Raider mining encampment in the southeastern quarry hills holding iron ingots and a Reinforced Pickaxe.',
+    category: 'danger',
+    tx: 132.0,
+    ty: 88.0,
+    discoverRadius: 10.5,
   },
   {
     id: 'iron_ridge_east',
-    name: 'Eastern Iron Outcrops',
-    description: 'Rich hematite-veined surface boulders ready for Pickaxe mining.',
+    name: 'Eastern Quarry Ridge',
+    description: 'Rich hematite-veined ironstone boulders & highland limestone outcrops.',
     category: 'resource',
-    tx: 36.6,
-    ty: 26.2,
-    discoverRadius: 5.8,
+    tx: 116.0,
+    ty: 92.0,
+    discoverRadius: 8.5,
   },
   {
-    id: 'boar_woods_sw',
-    name: 'Mossy Boar Hollow',
-    description: 'Wild Forest Boars forage along the mossy southwest woodland trail.',
+    id: 'western_timber_glade',
+    name: 'Western Timber Glade',
+    description: 'Lush sunlit western clearing rich with berries, timber, and foraging Wild Boars.',
     category: 'wildlife',
-    tx: 19.2,
-    ty: 35.6,
-    discoverRadius: 6.2,
+    tx: 66.0,
+    ty: 96.0,
+    discoverRadius: 8.5,
   },
   {
     id: 'boar_woods_nw',
-    name: 'Northern Boar Thicket',
-    description: 'Dense pine thicket patrolled by a territorial Wild Forest Boar.',
+    name: 'Northern Pine Hollow',
+    description: 'Highland pine thicket north-west of camp patrolled by territorial Wild Boars.',
     category: 'wildlife',
-    tx: 19.4,
-    ty: 20.6,
-    discoverRadius: 6.2,
+    tx: 70.5,
+    ty: 62.5,
+    discoverRadius: 8.5,
   },
   {
     id: 'wolf_woods_se',
-    name: 'Wolf Pines',
-    description: 'A swift Highland Wolf stalks the southeastern woods beyond the pond.',
+    name: 'Southeastern Deep Pines',
+    description: 'Swift Highland Wolves prowl the deep pine trails far beyond the forest pond.',
     category: 'wildlife',
-    tx: 39.0,
-    ty: 35.8,
-    discoverRadius: 6.2,
+    tx: 113.5,
+    ty: 111.0,
+    discoverRadius: 8.5,
   },
   {
     id: 'wolf_woods_south',
     name: 'Southern Wolf Glade',
-    description: 'Shaded southern woods hunted by a Highland Wolf.',
+    description: 'Shaded southern woods hunted by a pack of Highland Wolves.',
     category: 'wildlife',
-    tx: 28.0,
-    ty: 38.6,
-    discoverRadius: 6.2,
+    tx: 92.0,
+    ty: 117.5,
+    discoverRadius: 8.5,
   },
 ];
 
@@ -113,14 +149,14 @@ export class WorldMapState {
   private lastRevealTileX = -999;
   private lastRevealTileY = -999;
 
-  constructor(width = 56, height = 56) {
+  constructor(width = 180, height = 180) {
     this.width = width;
     this.height = height;
     this.revealed = new Uint8Array(width * height);
-    this.reset(27.2, 28.2);
+    this.reset(89.2, 90.2);
   }
 
-  reset(startTx = 27.2, startTy = 28.2): void {
+  reset(startTx = 89.2, startTy = 90.2): void {
     this.revealed.fill(0);
     this.discoveredPois.clear();
     this.customPins.length = 0;
@@ -133,7 +169,7 @@ export class WorldMapState {
         this.discoveredPois.add(poi.id);
       }
     }
-    this.updateExploration(startTx, startTy, 7.6);
+    this.updateExploration(startTx, startTy, 11.2);
   }
 
   isTileRevealed(tx: number, ty: number): boolean {

@@ -131,6 +131,10 @@ export interface WorldSaveState {
   mapDiscovery?: MapDiscoverySaveState;
   /** Recruited/visiting/captive villagers & Town Task Board priority settings */
   villagers?: VillagersSaveState;
+  /** Whether the NE Bandit King's Fortress timber gate is swung open */
+  banditGateOpen?: boolean;
+  /** Map grid width for forward-compatible world-expansion migration (56 -> 120) */
+  mapWidth?: number;
 }
 
 export interface BuildingsSaveState {
@@ -239,8 +243,8 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
     });
     players[pid] = {
       id: typeof pRaw.id === 'string' ? pRaw.id : pid,
-      tx: typeof pRaw.tx === 'number' && Number.isFinite(pRaw.tx) ? pRaw.tx : 27.2,
-      ty: typeof pRaw.ty === 'number' && Number.isFinite(pRaw.ty) ? pRaw.ty : 28.2,
+      tx: typeof pRaw.tx === 'number' && Number.isFinite(pRaw.tx) ? pRaw.tx : 89.2,
+      ty: typeof pRaw.ty === 'number' && Number.isFinite(pRaw.ty) ? pRaw.ty : 90.2,
       facing,
       scene: pRaw.scene === 'interior' ? 'interior' : 'overworld',
       interiorBuildingId: typeof pRaw.interiorBuildingId === 'string' ? pRaw.interiorBuildingId : undefined,
@@ -493,6 +497,8 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
       enemies,
       mapDiscovery,
       villagers: isRecord(raw.world.villagers) ? (raw.world.villagers as unknown as VillagersSaveState) : undefined,
+      banditGateOpen: Boolean(raw.world.banditGateOpen),
+      mapWidth: typeof raw.world.mapWidth === 'number' ? raw.world.mapWidth : 56,
     },
     buildings: {
       instances,

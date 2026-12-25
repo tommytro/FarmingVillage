@@ -19,9 +19,29 @@ export const CHEST_ROWS = 3;
 export const CHEST_SLOTS = CHEST_COLS * CHEST_ROWS; // 18 slots
 
 /** Center and current radius of the starter village boundary (expands as town grows later!) */
-export const TOWN_CENTER_TX = 28;
-export const TOWN_CENTER_TY = 28;
-export const TOWN_BOUNDARY_RADIUS_TILES = 14.5;
+export const TOWN_CENTER_TX = 90;
+export const TOWN_CENTER_TY = 90;
+export const TOWN_BOUNDARY_RADIUS_TILES = 15.0;
+
+/** Fixed IDs & tile coordinates of the 4 Bandit Stronghold & Camp Treasure Chests around the 180x180 Valley */
+export const BANDIT_CHEST_ID = 'bandit-fortress-chest';
+export const BANDIT_CHEST_TX = 96.0;
+export const BANDIT_CHEST_TY = 35.2;
+
+export const BANDIT_WEST_CHEST_ID = 'bandit-west-chest';
+export const BANDIT_SOUTH_CHEST_ID = 'bandit-south-chest';
+export const BANDIT_EAST_CHEST_ID = 'bandit-east-chest';
+
+export const BANDIT_LOOT_CHEST_IDS = new Set<string>([
+  BANDIT_CHEST_ID,
+  BANDIT_WEST_CHEST_ID,
+  BANDIT_SOUTH_CHEST_ID,
+  BANDIT_EAST_CHEST_ID,
+]);
+
+export function isBanditLootChestId(id: string): boolean {
+  return BANDIT_LOOT_CHEST_IDS.has(id);
+}
 
 export function isInsideTownBoundary(tx: number, ty: number, scene: 'overworld' | 'interior'): boolean {
   if (scene === 'interior') return true;
@@ -107,6 +127,7 @@ export class StorageManager {
   }
 
   removeOverworldChest(id: string): boolean {
+    if (isBanditLootChestId(id)) return false;
     const chest = this.chests.get(id);
     if (!chest || chest.scene !== 'overworld') return false;
     this.chests.delete(id);
@@ -143,9 +164,80 @@ export class StorageManager {
     return remaining;
   }
 
+  /** Seeds all 4 Bandit Fortress & Camp Treasure Chests across the expanded 180x180 Highland Valley! */
+  seedBanditLootChests(): void {
+    const ensureLoot = (
+      id: string,
+      label: string,
+      tx: number,
+      ty: number,
+      items: Array<[ItemId, number]>,
+    ) => {
+      if (this.chests.has(id)) return;
+      const chest: StorageChest = {
+        id,
+        label,
+        scene: 'overworld',
+        tx,
+        ty,
+        slots: new Array(CHEST_SLOTS).fill(null),
+      };
+      this.chests.set(id, chest);
+      for (const [itemId, count] of items) {
+        this.addItemToChest(id, itemId, count);
+      }
+    };
+
+    // 1. Far-NE Bandit King's Walled Fortress Chest (Highland Steel Sword + rich forge materials!)
+    ensureLoot(BANDIT_CHEST_ID, "Bandit King's Treasure Chest", BANDIT_CHEST_TX, BANDIT_CHEST_TY, [
+      ['steel_sword', 1],
+      ['iron_ingot', 6],
+      ['iron_ore', 10],
+      ['timber_log', 18],
+      ['rough_stone', 14],
+      ['roasted_meat', 4],
+    ]);
+
+    // 2. Western Raider Stockade Chest (Timber, Hide, Seeds & Hearty Stew)
+    ensureLoot(BANDIT_WEST_CHEST_ID, 'Western Raider Loot Chest', 53.4, 80.4, [
+      ['timber_log', 28],
+      ['rough_stone', 12],
+      ['wild_hide', 8],
+      ['turnip_seed', 6],
+      ['root_stew', 3],
+    ]);
+
+    // 3. Southern Toll Camp Chest (Iron Ore, Ingots, Stone, Berry Tarts & Carrot Seeds)
+    ensureLoot(BANDIT_SOUTH_CHEST_ID, 'Southern Toll Loot Chest', 81.2, 127.0, [
+      ['iron_ore', 16],
+      ['rough_stone', 10],
+      ['iron_ingot', 4],
+      ['carrot_seed', 6],
+      ['berry_tart', 4],
+    ]);
+
+    // 4. Eastern Quarry Raider Camp Chest (Reinforced Pickaxe + massive iron/stone stash!)
+    ensureLoot(BANDIT_EAST_CHEST_ID, 'Eastern Quarry Loot Chest', 133.2, 86.6, [
+      ['steel_pickaxe', 1],
+      ['iron_ore', 20],
+      ['iron_ingot', 8],
+      ['rough_stone', 18],
+      ['roasted_meat', 4],
+    ]);
+
+    this.emit();
+  }
+
+  /** Returns only chests belonging to the player's Town (excludes distant Bandit Fortress & Camp loot chests!) */
+  getTownChests(): StorageChest[] {
+    return Array.from(this.chests.values()).filter(
+      (c) => !isBanditLootChestId(c.id) && isInsideTownBoundary(c.tx, c.ty, c.scene),
+    );
+  }
+
   /** Finds the first Town Storage Chest containing at least 1 of `itemId` (for hauling Villagers) */
   findChestWithItem(itemId: ItemId): StorageChest | undefined {
-    for (const chest of this.chests.values()) {
+    for (const chest of this.getTownChests()) {
       for (const s of chest.slots) {
         if (s && s.itemId === itemId && s.count > 0) return chest;
       }
@@ -174,9 +266,10 @@ export class StorageManager {
   /** Deposits items across any available Town Storage Chests (overworld chests first); returns leftover count */
   addItemToTownChests(itemId: ItemId, count: number): number {
     let remaining = count;
+    const townChests = this.getTownChests();
     const ordered = [
-      ...this.getOverworldChests(),
-      ...Array.from(this.chests.values()).filter((c) => c.scene !== 'overworld'),
+      ...townChests.filter((c) => c.scene === 'overworld'),
+      ...townChests.filter((c) => c.scene !== 'overworld'),
     ];
     for (const chest of ordered) {
       if (remaining <= 0) break;

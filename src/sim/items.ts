@@ -32,6 +32,7 @@ export type ItemId =
   | 'iron_axe'
   | 'steel_pickaxe'
   | 'iron_sword'
+  | 'steel_sword'
   | 'timber_log'
   | 'rough_stone'
   | 'iron_ore'
@@ -151,6 +152,16 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     iconPath: '/assets/icons/icon_iron_sword.png',
     description: 'Keen forged highland longsword with brass crossguard. Deals heavy melee damage and parries bandit steel cleanly.',
     attackPower: 15,
+  },
+  steel_sword: {
+    id: 'steel_sword',
+    name: 'Highland Steel Sword',
+    category: 'weapon',
+    toolKind: 'sword',
+    maxStack: 1,
+    iconPath: '/assets/icons/icon_steel_sword.png',
+    description: 'Masterwork folded-steel blade claimed from the Bandit King’s fortress chest. Cleaves foes with devastating power.',
+    attackPower: 24,
   },
   timber_log: {
     id: 'timber_log',

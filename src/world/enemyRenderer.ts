@@ -2,16 +2,17 @@ import { Container, Graphics, Sprite, type Texture } from 'pixi.js';
 import { buildSpriteTextureFromImage, type RawImageAtlas } from '../art/spriteLoader';
 import { isoDepth, tileToScreen } from '../engine/iso';
 import { PALETTE } from '../engine/palette';
-import { ENEMY_DEFS, type EnemyInstance, type EnemyKind } from '../sim/enemies';
+import { ENEMY_DEFS, type EnemyInstance, type EnemyKind, type EnemyProjectile } from '../sim/enemies';
 
 interface EnemyVisual {
   sprite: Sprite;
 }
 
 /**
- * Renders palette-locked Clear-Sky Highland 40 Wild Animals & Bandit Scouts on `world.objectLayer`
+ * Renders palette-locked Clear-Sky Highland 40 Wild Animals, Bandit Scouts, Bandit Swordsmen,
+ * Bandit Archers (plus flying ranged arrows!), and the larger Bandit King Boss on `world.objectLayer`
  * with crisp directional mirroring (SE/SW & NE/NW), grounded shadows, telegraphed attack glints,
- * parried stagger stars, overhead HP bars (when damaged), and `F3` wireframe hitboxes!
+ * parried stagger stars, overhead HP / Boss bars, and `F3` wireframe hitboxes!
  */
 export class EnemyRenderer {
   private readonly textures: Record<EnemyKind, { se: Texture; ne: Texture }>;
@@ -21,6 +22,14 @@ export class EnemyRenderer {
 
   constructor(atlas: RawImageAtlas, hostLayer: Container) {
     this.hostLayer = hostLayer;
+    const banditPair = {
+      se: buildSpriteTextureFromImage(atlas.enemyBanditSE, {
+        shadow: { rx: 10, ry: 4.5, offsetX: 0, offsetY: -1, alpha: 0.36 },
+      }),
+      ne: buildSpriteTextureFromImage(atlas.enemyBanditNE, {
+        shadow: { rx: 10, ry: 4.5, offsetX: 0, offsetY: -1, alpha: 0.36 },
+      }),
+    };
     this.textures = {
       wild_boar: {
         se: buildSpriteTextureFromImage(atlas.enemyBoarSE, {
@@ -38,12 +47,22 @@ export class EnemyRenderer {
           shadow: { rx: 14, ry: 6, offsetX: 0, offsetY: -1, alpha: 0.32 },
         }),
       },
-      bandit_scout: {
-        se: buildSpriteTextureFromImage(atlas.enemyBanditSE, {
-          shadow: { rx: 10, ry: 4.5, offsetX: 0, offsetY: -1, alpha: 0.36 },
+      bandit_scout: banditPair,
+      bandit_swordsman: banditPair,
+      bandit_archer: {
+        se: buildSpriteTextureFromImage(atlas.enemyArcherSE, {
+          shadow: { rx: 10.5, ry: 4.5, offsetX: 0, offsetY: -1, alpha: 0.36 },
         }),
-        ne: buildSpriteTextureFromImage(atlas.enemyBanditNE, {
-          shadow: { rx: 10, ry: 4.5, offsetX: 0, offsetY: -1, alpha: 0.36 },
+        ne: buildSpriteTextureFromImage(atlas.enemyArcherNE, {
+          shadow: { rx: 10.5, ry: 4.5, offsetX: 0, offsetY: -1, alpha: 0.36 },
+        }),
+      },
+      bandit_king: {
+        se: buildSpriteTextureFromImage(atlas.enemyBanditKingSE, {
+          shadow: { rx: 16, ry: 7.2, offsetX: 0, offsetY: -1, alpha: 0.42 },
+        }),
+        ne: buildSpriteTextureFromImage(atlas.enemyBanditKingNE, {
+          shadow: { rx: 16, ry: 7.2, offsetX: 0, offsetY: -1, alpha: 0.42 },
         }),
       },
     };
@@ -63,15 +82,36 @@ export class EnemyRenderer {
     }
   }
 
-  sync(enemies: readonly EnemyInstance[], timeSec: number, showDebugHitboxes: boolean): void {
+  sync(
+    enemies: readonly EnemyInstance[],
+    timeSec: number,
+    showDebugHitboxes: boolean,
+    projectiles: readonly EnemyProjectile[] = [],
+  ): void {
     this.overlayGfx.clear();
 
+    const activeIds = new Set(enemies.map((e) => e.id));
+    for (const [id, vis] of this.visuals) {
+      if (!activeIds.has(id)) {
+        vis.sprite.removeFromParent();
+        vis.sprite.destroy();
+        this.visuals.delete(id);
+      }
+    }
+
     for (const e of enemies) {
+      const def = ENEMY_DEFS[e.kind];
       let vis = this.visuals.get(e.id);
       if (!vis) {
         const spr = new Sprite(this.textures[e.kind].se);
-        // Align exact boots/hooves above shadow padding (bandit: 50/59 ≈ 0.83, boar/wolf: 34/44 ≈ 0.77)
-        spr.anchor.set(0.5, e.kind === 'bandit_scout' ? 0.83 : 0.77);
+        // Align exact boots/hooves above shadow padding cleanly
+        const anchorY =
+          e.kind === 'bandit_king'
+            ? 0.85
+            : e.kind === 'bandit_scout' || e.kind === 'bandit_swordsman' || e.kind === 'bandit_archer'
+              ? 0.83
+              : 0.77;
+        spr.anchor.set(0.5, anchorY);
         this.hostLayer.addChild(spr);
         vis = { sprite: spr };
         this.visuals.set(e.id, vis);
@@ -92,13 +132,12 @@ export class EnemyRenderer {
       const pos = tileToScreen(e.tx, e.ty, 0);
       const bob =
         e.state === 'patrol' || e.state === 'chase' || e.state === 'returning' || e.state === 'lunge'
-          ? Math.abs(Math.sin(e.walkPhase)) * 2.2
+          ? Math.abs(Math.sin(e.walkPhase)) * (def.isBoss ? 1.8 : 2.2)
           : 0;
       vis.sprite.x = Math.round(pos.x);
       vis.sprite.y = Math.round(pos.y - bob);
-      vis.sprite.zIndex = isoDepth(e.tx, e.ty, 0, 19);
+      vis.sprite.zIndex = isoDepth(e.tx, e.ty, 0, def.isBoss ? 21 : 19);
 
-      // Tint feedback: crisp hit flash, amber-crimson attack windup glow, or stunned golden tint!
       if (e.hitFlashTimer > 0) {
         vis.sprite.tint = 0xff8a80;
       } else if (e.state === 'windup') {
@@ -110,17 +149,18 @@ export class EnemyRenderer {
         vis.sprite.tint = 0xffffff;
       }
 
-      const headY = Math.round(pos.y - (e.kind === 'bandit_scout' ? 46 : 32));
+      const headY = Math.round(
+        pos.y - (e.kind === 'bandit_king' ? 66 : e.kind === 'wild_boar' || e.kind === 'highland_wolf' ? 32 : 46),
+      );
 
-      // 1. Telegraphed Attack Windup Warning (`!` glint + expanding parry ring right before strike!)
+      // 1. Telegraphed Attack Windup Warning (`!` glint + expanding parry/dodge ring!)
       if (e.state === 'windup') {
         const prog = 1 - Math.max(0, e.stateTimer / Math.max(0.05, e.windupDuration));
         const col = prog > 0.6 ? 0xc24a44 : 0xeab444;
-        const ringR = Math.round(7 + (1 - prog) * 10);
+        const ringR = Math.round((def.isBoss ? 11 : 7) + (1 - prog) * (def.isBoss ? 14 : 10));
         this.overlayGfx
           .ellipse(Math.round(pos.x), Math.round(pos.y), ringR, Math.round(ringR * 0.5))
-          .stroke({ color: col, width: 1.5, alpha: 0.85 });
-        // Crisp pixel exclamation mark above enemy head
+          .stroke({ color: col, width: def.isBoss ? 2 : 1.5, alpha: 0.88 });
         const ex = Math.round(pos.x);
         const ey = headY - 8;
         this.overlayGfx.rect(ex - 2, ey - 8, 4, 8).fill({ color: PALETTE.ink });
@@ -128,26 +168,26 @@ export class EnemyRenderer {
         this.overlayGfx.rect(ex - 1, ey - 1, 2, 2).fill({ color: PALETTE.ivory });
       }
 
-      // 2. Parried Stagger Dizzy Stars (clear cue: land your 1.75x CRIT counter-strike now!)
+      // 2. Parried Stagger Dizzy Stars
       if (e.state === 'staggered') {
         for (let s = 0; s < 3; s++) {
           const ang = timeSec * 6.5 + (s * Math.PI * 2) / 3;
-          const sx = Math.round(pos.x + Math.cos(ang) * 9);
+          const sx = Math.round(pos.x + Math.cos(ang) * (def.isBoss ? 12 : 9));
           const sy = Math.round(headY - 4 + Math.sin(ang) * 3.5);
           this.overlayGfx.rect(sx - 1, sy - 1, 3, 3).fill({ color: PALETTE.ink });
           this.overlayGfx.rect(sx, sy, 1, 1).fill({ color: PALETTE.amberBase });
         }
       }
 
-      // 3. Compact Overhead Enemy HP Bar (only shown once damaged or actively staggered!)
-      if (e.hp < e.maxHp || e.state === 'staggered') {
-        const barW = 28;
-        const barH = 4;
+      // 3. Overhead HP Bar (always visible in golden Boss style for the Bandit King, or when damaged/staggered!)
+      if (def.isBoss || e.hp < e.maxHp || e.state === 'staggered') {
+        const barW = def.isBoss ? 46 : 28;
+        const barH = def.isBoss ? 6 : 4;
         const bx = Math.round(pos.x - barW / 2);
-        const by = headY - 1;
+        const by = headY - (def.isBoss ? 3 : 1);
         const fillW = Math.max(0, Math.round((e.hp / Math.max(1, e.maxHp)) * (barW - 2)));
-        this.overlayGfx.rect(bx, by, barW, barH).fill({ color: PALETTE.ink });
-        this.overlayGfx.rect(bx + 1, by + 1, barW - 2, barH - 2).fill({ color: 0x34363c });
+        this.overlayGfx.rect(bx, by, barW, barH).fill({ color: def.isBoss ? 0xeab444 : PALETTE.ink });
+        this.overlayGfx.rect(bx + 1, by + 1, barW - 2, barH - 2).fill({ color: 0x1e2024 });
         if (fillW > 0) {
           this.overlayGfx
             .rect(bx + 1, by + 1, fillW, barH - 2)
@@ -157,11 +197,27 @@ export class EnemyRenderer {
 
       // 4. Optional F3 Debug Hitbox Wireframe
       if (showDebugHitboxes) {
-        const def = ENEMY_DEFS[e.kind];
         this.overlayGfx
           .ellipse(Math.round(pos.x), Math.round(pos.y), def.colliderRx, def.colliderRy)
-          .stroke({ color: 0xff5a52, width: 1, alpha: 0.95 });
+          .stroke({ color: def.isBoss ? 0xf6d878 : 0xff5a5a, width: def.isBoss ? 1.8 : 1.2, alpha: 0.92 });
       }
+    }
+
+    // 5. Render Physical Flying Bandit Archer Arrows!
+    for (const p of projectiles) {
+      const head = tileToScreen(p.tx, p.ty, 0);
+      const tail = tileToScreen(p.tx - p.vx * 0.065, p.ty - p.vy * 0.065, 0);
+      const hx = Math.round(head.x);
+      const hy = Math.round(head.y - 18);
+      const tx = Math.round(tail.x);
+      const ty = Math.round(tail.y - 18);
+      // Ground shadow dot directly beneath arrow
+      this.overlayGfx.ellipse(hx, Math.round(head.y), 3, 1.5).fill({ color: PALETTE.ink, alpha: 0.35 });
+      // Dark outline + warm wooden arrow shaft + bright steel tip + crimson/ivory fletching
+      this.overlayGfx.moveTo(tx, ty).lineTo(hx, hy).stroke({ color: PALETTE.ink, width: 3.5 });
+      this.overlayGfx.moveTo(tx, ty).lineTo(hx, hy).stroke({ color: 0xc09266, width: 1.5 });
+      this.overlayGfx.rect(hx - 1, hy - 1, 3, 3).fill({ color: PALETTE.ivory });
+      this.overlayGfx.rect(tx - 1, ty - 1, 2, 2).fill({ color: 0xc24a44 });
     }
   }
 }
