@@ -328,7 +328,9 @@ export interface EnemyInstance {
   walkPhase: number;
   /** True for raid-wave attackers that march into town, ignore safe sanctuary, and never respawn */
   isRaider?: boolean;
-  /** Resources looted by this raider from Town Chests (dropped back onto the battlefield when killed!) */
+  /** Set while highway bandits are actively ambushing a physical Trade Caravan */
+  ambushCaravanId?: string;
+  /** Resources looted by this raider/bandit from Town Chests or caravans (dropped back when killed!) */
   stolenLoot?: ItemStack[];
   lootedChestIds?: string[];
 }
@@ -542,6 +544,82 @@ export class EnemyManager {
     return this.enemies.filter((e) => e.isRaider && e.state !== 'dead');
   }
 
+  /** Spawns 1-2 highway bandit ambushers attacking a physical Trade Caravan on the frontier road. */
+  spawnCaravanAmbushers(
+    caravanId: string,
+    tx: number,
+    ty: number,
+    count: number,
+    findSafeSpawn?: (tx: number, ty: number) => { tx: number; ty: number },
+  ): EnemyInstance[] {
+    const spawned: EnemyInstance[] = [];
+    const total = Math.max(1, Math.min(2, Math.floor(count)));
+    for (let i = 0; i < total; i++) {
+      const kind: EnemyKind = i === 0 ? 'bandit_scout' : 'bandit_swordsman';
+      const def = ENEMY_DEFS[kind];
+      const angle = (i === 0 ? -0.9 : 1.1);
+      const rawTx = tx + Math.cos(angle) * 1.4;
+      const rawTy = ty + Math.sin(angle) * 1.4;
+      const safe = findSafeSpawn ? findSafeSpawn(rawTx, rawTy) : { tx: rawTx, ty: rawTy };
+      const inst: EnemyInstance = {
+        id: `ambush-${caravanId}-${i}-${Date.now().toString(36)}`,
+        kind,
+        homeTx: safe.tx,
+        homeTy: safe.ty,
+        tx: safe.tx,
+        ty: safe.ty,
+        facing: i === 0 ? 'SE' : 'SW',
+        hp: def.maxHp,
+        maxHp: def.maxHp,
+        state: 'patrol',
+        stateTimer: 0.4,
+        windupDuration: def.windupSec,
+        attackCooldown: 0.45,
+        hitFlashTimer: 0,
+        respawnTimer: 0,
+        patrolTargetTx: tx,
+        patrolTargetTy: ty,
+        lungeDirX: 0,
+        lungeDirY: 1,
+        lungeDidHit: false,
+        knockVx: 0,
+        knockVy: 0,
+        walkPhase: 0,
+        ambushCaravanId: caravanId,
+        stolenLoot: [],
+        lootedChestIds: [],
+      };
+      this.enemies.push(inst);
+      spawned.push(inst);
+    }
+    return spawned;
+  }
+
+  getAmbushersForCaravan(caravanId: string): EnemyInstance[] {
+    return this.enemies.filter((e) => e.ambushCaravanId === caravanId && e.state !== 'dead');
+  }
+
+  /** Transfers stolen caravan cargo onto the surviving highwayman's `stolenLoot` so killing them recovers it! */
+  attachStolenLootToAmbushers(
+    caravanId: string,
+    cargo: ReadonlyArray<{ itemId: ItemId; count: number }>,
+  ): void {
+    const living = this.getAmbushersForCaravan(caravanId);
+    if (living.length > 0) {
+      const holder = living[0];
+      if (!holder.stolenLoot) holder.stolenLoot = [];
+      for (const c of cargo) {
+        if (c.count <= 0) continue;
+        const existing = holder.stolenLoot.find((s) => s.itemId === c.itemId);
+        if (existing) existing.count += c.count;
+        else holder.stolenLoot.push({ itemId: c.itemId, count: c.count });
+      }
+    }
+    for (const e of living) {
+      e.ambushCaravanId = undefined;
+    }
+  }
+
   getActiveRaiderCount(): number {
     let count = 0;
     for (const e of this.enemies) {
@@ -591,7 +669,7 @@ export class EnemyManager {
       if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
 
       if (e.state === 'dead') {
-        if (e.isRaider) {
+        if (e.isRaider || e.ambushCaravanId) {
           this.enemies.splice(ei, 1);
           continue;
         }

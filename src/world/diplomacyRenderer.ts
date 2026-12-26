@@ -26,6 +26,7 @@ export class DiplomacyRenderer {
   private readonly caravanSprites = new Map<string, Sprite>();
   private readonly caravanPackSprites = new Map<string, Sprite[]>();
   private readonly caravanCartSprites = new Map<string, Sprite[]>();
+  private readonly caravanEscortSprites = new Map<string, Sprite[]>();
   private readonly overlayGfx = new Graphics();
   private hostLayer: Container;
 
@@ -91,6 +92,11 @@ export class DiplomacyRenderer {
     for (const list of this.caravanCartSprites.values()) {
       for (const cs of list) {
         if (!layer.children.includes(cs)) layer.addChild(cs);
+      }
+    }
+    for (const list of this.caravanEscortSprites.values()) {
+      for (const es of list) {
+        if (!layer.children.includes(es)) layer.addChild(es);
       }
     }
   }
@@ -170,6 +176,14 @@ export class DiplomacyRenderer {
             cs.destroy();
           }
           this.caravanCartSprites.delete(id);
+        }
+        const escList = this.caravanEscortSprites.get(id);
+        if (escList) {
+          for (const es of escList) {
+            es.removeFromParent();
+            es.destroy();
+          }
+          this.caravanEscortSprites.delete(id);
         }
       }
     }
@@ -294,6 +308,60 @@ export class DiplomacyRenderer {
         this.overlayGfx.rect(bx - 5, oy - 4, 10, 6).fill({ color: PALETTE.ink });
         this.overlayGfx.rect(bx - 4, oy - 3, 8, 4).fill({ color: bi === 1 ? 0x72a44c : bi === 2 ? 0x4678a8 : bundleCol });
         this.overlayGfx.rect(bx - 3, oy - 2, 6, 1).fill({ color: PALETTE.ivory });
+      }
+
+      // Guard / Soldier Escorts marching beside the caravan with real duty crests!
+      const escorts = c.escorts ?? [];
+      let escList = this.caravanEscortSprites.get(c.id);
+      if (!escList) {
+        escList = [];
+        this.caravanEscortSprites.set(c.id, escList);
+      }
+      while (escList.length > escorts.length) {
+        const rem = escList.pop()!;
+        rem.removeFromParent();
+        rem.destroy();
+      }
+      while (escList.length < escorts.length) {
+        const es = new Sprite(this.textures.male.se);
+        es.anchor.set(0.5, 0.84);
+        this.hostLayer.addChild(es);
+        escList.push(es);
+      }
+      for (let ei = 0; ei < escorts.length; ei++) {
+        const esc = escorts[ei];
+        const es = escList[ei];
+        const side = ei === 0 ? -0.95 : 0.95;
+        const etx = c.tx + (c.facing === 'SW' || c.facing === 'NE' ? side : 0);
+        const ety = c.ty + (c.facing === 'SE' || c.facing === 'NW' ? side : 0);
+        const ePos = tileToScreen(etx, ety, 0);
+        const eBob = !c.underAmbush && c.state !== 'parked' ? Math.abs(Math.sin(c.walkPhase + ei * 1.4)) * 1.7 : 0;
+        es.texture = useNE ? this.textures[esc.gender].ne : this.textures[esc.gender].se;
+        es.scale.set(flipX ? -1 : 1, 1);
+        es.tint = esc.tintHex !== 0xffffff ? esc.tintHex : esc.duty === 'soldier' ? 0xf4e4dc : 0xe0ecf8;
+        es.x = Math.round(ePos.x);
+        es.y = Math.round(ePos.y - eBob);
+        es.zIndex = isoDepth(etx, ety, 0, 18);
+        const ecx = Math.round(ePos.x);
+        const ecy = Math.round(ePos.y - 54 - eBob);
+        if (esc.duty === 'soldier') {
+          this.overlayGfx.poly([ecx, ecy - 4, ecx + 4, ecy, ecx, ecy + 4, ecx - 4, ecy]).fill({ color: PALETTE.ink });
+          this.overlayGfx.poly([ecx, ecy - 2, ecx + 2, ecy, ecx, ecy + 2, ecx - 2, ecy]).fill({ color: 0xc24a44 });
+        } else {
+          this.overlayGfx.rect(ecx - 3, ecy - 3, 6, 6).fill({ color: PALETTE.ink });
+          this.overlayGfx.rect(ecx - 2, ecy - 2, 4, 4).fill({ color: 0x4678a8 });
+        }
+      }
+
+      // Pulsing crimson `!` ambush beacon when highway bandits attack!
+      if (c.underAmbush) {
+        const pulse = Math.round(Math.sin(timeSec * 8) * 2);
+        const ax = Math.round(pos.x);
+        const ay = by - 16 + pulse;
+        this.overlayGfx.rect(ax - 4, ay - 9, 8, 10).fill({ color: PALETTE.ink });
+        this.overlayGfx.rect(ax - 3, ay - 8, 6, 8).fill({ color: 0xff4e48 });
+        this.overlayGfx.rect(ax - 1, ay - 7, 2, 4).fill({ color: PALETTE.ivory });
+        this.overlayGfx.rect(ax - 1, ay - 2, 2, 1).fill({ color: PALETTE.ivory });
       }
 
       const stanceCol = STANCE_COLORS[diplomacy.getStance(c.cityId)];

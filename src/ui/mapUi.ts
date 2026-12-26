@@ -563,7 +563,13 @@ export class MapUi {
         ctx.lineTo(cx - 5, cy);
         ctx.closePath();
         ctx.fill();
-        ctx.fillStyle = c.direction === 'inter_city' ? '#62D4FF' : c.direction === 'outgoing' ? '#62F28A' : '#F6D878';
+        ctx.fillStyle = c.underAmbush
+          ? '#FF4E48'
+          : c.direction === 'inter_city'
+            ? '#62D4FF'
+            : c.direction === 'outgoing'
+              ? '#62F28A'
+              : '#F6D878';
         ctx.beginPath();
         ctx.moveTo(cx, cy - 3);
         ctx.lineTo(cx + 3, cy);
@@ -576,23 +582,26 @@ export class MapUi {
         const haulText = c.handPushed
           ? 'Hand-Pushed'
           : `${c.packDonkeys ?? 0} Donkey / ${c.draftHorses ?? 0} Horse`;
+        const escText = c.escorts && c.escorts.length > 0 ? ` · ${c.escorts.length} Escort${c.escorts.length === 1 ? '' : 's'}` : '';
         const cargoText = c.cargo.map((it) => `${it.count}× ${it.itemId.replace(/_/g, ' ')}`).join(', ');
+        const baseTitle =
+          c.direction === 'inter_city'
+            ? `${c.cityName} → ${c.destCityId ?? ''} Trade Caravan`
+            : c.direction === 'outgoing'
+              ? `${c.driverName ? `${c.driverName}'s ` : 'Village '}Caravan → ${c.cityName}`
+              : `${c.cityName} ${c.isSurplusPeddler ? 'Surplus Caravan' : 'Delivery Caravan'}`;
         this.hitTargets.push({
           x: cx,
           y: cy,
           radius: 9,
-          title:
-            c.direction === 'inter_city'
-              ? `${c.cityName} → ${c.destCityId ?? ''} Trade Caravan`
-              : c.direction === 'outgoing'
-                ? `${c.driverName ? `${c.driverName}'s ` : 'Village '}Caravan → ${c.cityName}`
-                : `${c.cityName} ${c.isSurplusPeddler ? 'Surplus Caravan' : 'Delivery Caravan'}`,
-          detail:
-            c.direction === 'inter_city'
+          title: c.underAmbush ? `AMBUSHED! ${baseTitle}` : baseTitle,
+          detail: c.underAmbush
+            ? `Highway bandits attacking!${escText || ' Ride out to rescue!'}`
+            : c.direction === 'inter_city'
               ? `Hauling real trade stock (${cargoText || 'empty'})`
               : c.direction === 'outgoing'
                 ? c.state === 'to_city'
-                  ? `${cartText}${cartText ? ' · ' : ''}${haulText} · Delivering ${cargoText || 'livestock'}`
+                  ? `${cartText}${cartText ? ' · ' : ''}${haulText}${escText} · Delivering ${cargoText || 'livestock'}`
                   : c.state === 'parked'
                     ? `Unloading at ${c.cityName}`
                     : `Returning home (${c.paymentCoins ? `+${c.paymentCoins} Coins` : 'goods'})`

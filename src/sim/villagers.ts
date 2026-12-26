@@ -1,7 +1,7 @@
 import type { FacingDir } from '../art/playerSprites';
 import type { Season } from '../engine/palette';
 import { BUILDING_DEFS, getActiveMarketBuildings, getBuildingBedInfo, getMarketChestId, type BuildingInstance, type BuildingManager } from './buildings';
-import type { DiplomacyManager } from './diplomacy';
+import type { DiplomacyManager, EscortVillagerInfo } from './diplomacy';
 import type { EnemyInstance, EnemyManager } from './enemies';
 import { getCropStage, type FarmManager } from './farming';
 import { getItemDef, isVillagerArmor, isVillagerWeapon, type ItemId } from './items';
@@ -125,6 +125,7 @@ export type VillagerActivityKind =
   | 'trade_hitch_animals'
   | 'trade_load_cart'
   | 'trade_caravan'
+  | 'trade_escort'
   | 'gather_work'
   | 'gather_return'
   | 'cave_travel_to'
@@ -683,6 +684,59 @@ export class VillagerManager {
 
   getCaptives(): VillagerRecord[] {
     return this.villagers.filter((v) => v.status === 'captive');
+  }
+
+  getAvailableEscortCount(): number {
+    return this.getResidents().filter(
+      (v) =>
+        v.lifeStage === 'adult' &&
+        v.temporaryAllyTimer === undefined &&
+        (v.duty === 'guard' || v.duty === 'soldier') &&
+        v.activity !== 'trade_caravan' &&
+        v.activity !== 'trade_escort' &&
+        v.activity !== 'guard_fight',
+    ).length;
+  }
+
+  /** Claims up to `count` adult Guard/Soldier residents to escort a physical Trade Caravan using their real stats. */
+  claimEscortsForCaravan(count: number, caravanId: string, cityName: string): EscortVillagerInfo[] {
+    const wanted = Math.max(0, Math.min(2, Math.floor(count)));
+    if (wanted === 0) return [];
+    const candidates = this.getResidents()
+      .filter(
+        (v) =>
+          v.lifeStage === 'adult' &&
+          v.temporaryAllyTimer === undefined &&
+          (v.duty === 'guard' || v.duty === 'soldier') &&
+          v.activity !== 'trade_caravan' &&
+          v.activity !== 'trade_escort' &&
+          v.activity !== 'guard_fight',
+      )
+      .sort((a, b) => {
+        const sA = getVillagerCombatStats(a).attackDamage + (a.duty === 'soldier' ? 4 : 0);
+        const sB = getVillagerCombatStats(b).attackDamage + (b.duty === 'soldier' ? 4 : 0);
+        return sB - sA;
+      });
+    const chosen: EscortVillagerInfo[] = [];
+    for (const v of candidates.slice(0, wanted)) {
+      const stats = getVillagerCombatStats(v);
+      v.activity = 'trade_escort';
+      v.activeCaravanId = caravanId;
+      v.assignedDefenseId = null;
+      v.targetEnemyId = null;
+      v.taskLabel = `Escorting Caravan → ${cityName}`;
+      chosen.push({
+        id: v.id,
+        name: v.name,
+        gender: v.gender,
+        tintHex: v.tintHex,
+        duty: v.duty === 'soldier' ? 'soldier' : 'guard',
+        attackDamage: stats.attackDamage,
+        defense: stats.defense,
+      });
+    }
+    if (chosen.length > 0) this.emit();
+    return chosen;
   }
 
   getDutyCounts(): { civilians: number; ranchers: number; traders: number; guards: number; soldiers: number } {
@@ -1538,35 +1592,54 @@ export class VillagerManager {
         v.hp = Math.min(v.maxHp, v.hp + healRate * dt);
       }
 
-      // Re-link any villager whose active caravan was restored from Save/Load so they never duplicate at camp!
-      if (diplomacy && v.activity !== 'trade_caravan') {
+      // Re-link any villager whose active caravan (driver or escort) was restored from Save/Load so they never duplicate at camp!
+      if (diplomacy && v.activity !== 'trade_caravan' && v.activity !== 'trade_escort') {
         const driving = diplomacy.caravans.find((c) => c.driverVillagerId === v.id);
         if (driving) {
           v.activity = 'trade_caravan';
           v.activeCaravanId = driving.id;
+        } else {
+          const escorting = diplomacy.caravans.find((c) => c.escortVillagerIds?.includes(v.id));
+          if (escorting) {
+            v.activity = 'trade_escort';
+            v.activeCaravanId = escorting.id;
+          }
         }
       }
 
-      // Sync villagers actively leading/pushing an outgoing trade caravan (safe from local town interrupts!)
-      if (v.activity === 'trade_caravan') {
+      // Sync villagers actively leading/pushing or escorting an outgoing trade caravan (safe from local town interrupts!)
+      if (v.activity === 'trade_caravan' || v.activity === 'trade_escort') {
+        const isEscort = v.activity === 'trade_escort';
         const caravan = diplomacy && v.activeCaravanId ? diplomacy.getCaravanById(v.activeCaravanId) : undefined;
         if (caravan) {
           v.tx = caravan.tx;
           v.ty = caravan.ty;
           v.facing = caravan.facing;
-          v.taskLabel = caravan.handPushed
-            ? `Pushing Cart → ${caravan.cityName}`
-            : `Leading Caravan → ${caravan.cityName}`;
+          v.taskLabel = caravan.underAmbush
+            ? isEscort
+              ? 'Fighting Highway Bandits!'
+              : 'Caravan Under Ambush!'
+            : isEscort
+              ? `Escorting Caravan → ${caravan.cityName}`
+              : caravan.handPushed
+                ? `Pushing Cart → ${caravan.cityName}`
+                : `Leading Caravan → ${caravan.cityName}`;
         } else {
           // Caravan returned home! Release villager beside the Market Chest or Camp Center.
           const mkt = getActiveMarketBuildings(buildings)[0];
-          v.tx = mkt ? mkt.tx + 1.0 : TOWN_CENTER_TX + 2.0;
+          v.tx = mkt ? mkt.tx + (isEscort ? 1.8 : 1.0) : TOWN_CENTER_TX + (isEscort ? 2.6 : 2.0);
           v.ty = mkt ? mkt.ty + 2.5 : TOWN_CENTER_TY + 2.0;
           v.activeCaravanId = null;
           v.activeTradeOrderId = null;
           v.activity = 'idle';
-          v.roleSkills.trade += 14;
-          v.taskLabel = 'Caravan Returned!';
+          if (isEscort) {
+            v.roleSkills.guard += 14;
+            this.syncVillagerMaxHpOnProgress(v);
+            v.taskLabel = 'Escort Returned!';
+          } else {
+            v.roleSkills.trade += 14;
+            v.taskLabel = 'Caravan Returned!';
+          }
           v.idleTimer = 1.5;
           this.emit();
         }
@@ -2236,6 +2309,15 @@ export class VillagerManager {
             if (res.ok && res.caravan) {
               v.activity = 'trade_caravan';
               v.activeCaravanId = res.caravan.id;
+              const escortCount = order.requestedEscorts ?? 0;
+              let escortNote = '';
+              if (escortCount > 0) {
+                const claimed = this.claimEscortsForCaravan(escortCount, res.caravan.id, res.caravan.cityName);
+                if (claimed.length > 0) {
+                  diplomacy.attachEscortsToCaravan(res.caravan.id, claimed);
+                  escortNote = ` · ${claimed.length} Escort${claimed.length === 1 ? '' : 's'}`;
+                }
+              }
               const cargoSummary = res.caravan.cargo.map((it) => `${it.count}× ${getItemDef(it.itemId).name}`).join(', ');
               v.taskLabel = res.caravan.handPushed
                 ? `Pushing Cart → ${res.caravan.cityName}`
@@ -2246,7 +2328,7 @@ export class VillagerManager {
                 villagerName: v.name,
                 tx: v.tx,
                 ty: v.ty,
-                message: `${v.name} launched a Caravan (${cargoSummary}) to ${res.caravan.cityName}${res.caravan.handPushed ? ' — pushing cart by hand!' : ` (${res.caravan.packDonkeys ?? 0} Donkeys, ${res.caravan.draftHorses ?? 0} Horses)`}!`,
+                message: `${v.name} launched a Caravan (${cargoSummary}) to ${res.caravan.cityName}${res.caravan.handPushed ? ' — pushing cart by hand!' : ` (${res.caravan.packDonkeys ?? 0} Donkeys, ${res.caravan.draftHorses ?? 0} Horses)`}${escortNote}!`,
               });
               this.emit();
             } else {

@@ -1,5 +1,6 @@
 import type { FacingDir } from '../art/playerSprites';
 import { getActiveMarketBuildings, getActiveTradeCartBuildings, type BuildingManager } from './buildings';
+import type { EnemyManager } from './enemies';
 import type { PlayerInventory } from './inventory';
 import { getItemDef, type ItemId } from './items';
 import { LIVESTOCK_DEFS, type LivestockManager, type LivestockSpecies } from './livestock';
@@ -115,6 +116,13 @@ export interface ActiveCaravan {
   walkPhase: number;
   cargo: Array<{ itemId: ItemId; count: number }>;
   cargoManifest?: CargoManifestEntry[];
+  escortVillagerIds?: string[];
+  escorts?: EscortVillagerInfo[];
+  underAmbush?: boolean;
+  ambushChecked?: boolean;
+  ambushTimerSec?: number;
+  escortCombatTimerSec?: number;
+  ambushRepelled?: boolean;
   escortedBonusAwarded: boolean;
 }
 
@@ -170,6 +178,16 @@ export interface DriverVillagerInfo {
   readonly tintHex: number;
 }
 
+export interface EscortVillagerInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly gender: 'male' | 'female';
+  readonly tintHex: number;
+  readonly duty: 'guard' | 'soldier';
+  readonly attackDamage: number;
+  readonly defense: number;
+}
+
 export const STANCE_RANK: Record<DiplomaticStance, number> = {
   hostile: 0,
   neutral: 1,
@@ -220,6 +238,7 @@ export class DiplomacyManager {
   private economyTimerSec = ECONOMY_CYCLE_INTERVAL_SEC;
   private interCityTimerSec = 6;
   private surplusCheckTimerSec = 22;
+  private ambushRollTimerSec = 8;
   private nextCaravanCounter = 1;
   private nextRequestCounter = 1;
   private nextOrderCounter = 1;
@@ -420,6 +439,7 @@ export class DiplomacyManager {
     storage: StorageManager,
     livestock?: LivestockManager,
     maxHandPushers = 1,
+    requestedEscorts = 0,
   ): { ok: boolean; message: string; orders?: PendingPlayerTradeOrder[] } {
     const spec = this.getCitySpec(destCityId);
     if (!spec) return { ok: false, message: 'Destination city not found.' };
@@ -469,6 +489,7 @@ export class DiplomacyManager {
         createdAtSec: this.simTimeSec,
         handPushed: batch.handPushed,
         speedMult: batch.speedMult,
+        requestedEscorts: Math.max(0, Math.min(2, Math.floor(requestedEscorts))),
       };
       this.pendingPlayerOrders.push(order);
       created.push(order);
@@ -889,6 +910,7 @@ export class DiplomacyManager {
     autoTriggered = false,
     livestock?: LivestockManager,
     maxHandPushers = 1,
+    requestedEscorts = 0,
   ): { ok: boolean; message: string; order?: PendingPlayerTradeOrder; orders?: PendingPlayerTradeOrder[] } {
     const req = this.openRequests.find((r) => r.id === requestId && r.status === 'open');
     if (!req) return { ok: false, message: 'City request is no longer open.' };
@@ -942,6 +964,7 @@ export class DiplomacyManager {
         createdAtSec: this.simTimeSec,
         handPushed: batch.handPushed,
         speedMult: batch.speedMult,
+        requestedEscorts: Math.max(0, Math.min(2, Math.floor(requestedEscorts))),
       };
       this.pendingPlayerOrders.push(order);
       created.push(order);
@@ -970,6 +993,7 @@ export class DiplomacyManager {
     requestIds?: readonly string[],
     autoTriggered = false,
     maxHandPushers = 1,
+    requestedEscorts = 0,
   ): { ok: boolean; message: string; orders?: PendingPlayerTradeOrder[] } {
     const spec = this.getCitySpec(destCityId);
     if (!spec) return { ok: false, message: 'Destination city not found.' };
@@ -1034,6 +1058,7 @@ export class DiplomacyManager {
         createdAtSec: this.simTimeSec,
         handPushed: batch.handPushed,
         speedMult: batch.speedMult,
+        requestedEscorts: Math.max(0, Math.min(2, Math.floor(requestedEscorts))),
       };
       this.pendingPlayerOrders.push(order);
       created.push(order);
@@ -1159,6 +1184,7 @@ export class DiplomacyManager {
     discountBonus = 0,
     startTx?: number,
     startTy?: number,
+    escorts?: EscortVillagerInfo[],
   ): { ok: boolean; reason?: string; caravan?: ActiveCaravan } {
     const idx = this.pendingPlayerOrders.findIndex((o) => o.id === orderId);
     if (idx < 0) return { ok: false, reason: 'Order no longer queued.' };
@@ -1315,11 +1341,52 @@ export class DiplomacyManager {
       walkPhase: 0,
       cargo: Array.from(cargoByItem.entries()).map(([itemId, count]) => ({ itemId, count })),
       cargoManifest,
+      escortVillagerIds: escorts && escorts.length > 0 ? escorts.map((e) => e.id) : undefined,
+      escorts: escorts && escorts.length > 0 ? escorts.map((e) => ({ ...e })) : undefined,
       escortedBonusAwarded: true,
     };
     this.caravans.push(caravan);
     this.emit();
     return { ok: true, caravan };
+  }
+
+  /** Attaches claimed Guard/Soldier escorts to an active caravan cleanly */
+  attachEscortsToCaravan(caravanId: string, escorts: EscortVillagerInfo[]): void {
+    const c = this.caravans.find((x) => x.id === caravanId);
+    if (!c || escorts.length === 0) return;
+    c.escorts = escorts.map((e) => ({ ...e }));
+    c.escortVillagerIds = escorts.map((e) => e.id);
+    this.emit();
+  }
+
+  /**
+   * Triggers a live road bandit ambush on a physical Trade Caravan in the outer frontier.
+   * Halts the caravan and spawns 1–2 highwaymen attacking it.
+   */
+  triggerCaravanAmbush(
+    caravanId: string,
+    enemies: EnemyManager,
+    findSafeSpawn?: (tx: number, ty: number) => { tx: number; ty: number },
+  ): DiplomacyEvent | null {
+    const c = this.caravans.find((x) => x.id === caravanId);
+    if (!c || c.underAmbush || c.cargo.length === 0) return null;
+    const count = c.direction === 'inter_city' ? 1 : c.cargo.reduce((s, it) => s + it.count, 0) >= 12 ? 2 : 1;
+    enemies.spawnCaravanAmbushers(c.id, c.tx, c.ty, count, findSafeSpawn);
+    c.underAmbush = true;
+    c.ambushChecked = true;
+    c.ambushTimerSec = 28;
+    c.escortCombatTimerSec = 0.8;
+    const msg = `Highway bandits ambushed the ${c.direction === 'outgoing' ? `${c.driverName ?? 'Village'}` : c.cityName} caravan!${c.escorts?.length ? ` (${c.escorts.length} escort${c.escorts.length === 1 ? '' : 's'} fighting!)` : ' Ride out to rescue it!'}`;
+    this.recordLedger('ambush', msg);
+    this.emit();
+    return {
+      type: 'caravan_ambushed',
+      cityId: c.cityId,
+      cityName: c.cityName,
+      tx: c.tx,
+      ty: c.ty,
+      message: msg,
+    };
   }
 
   adjustStanding(
@@ -1750,6 +1817,8 @@ export class DiplomacyManager {
     inventory?: PlayerInventory,
     buildings?: BuildingManager,
     playerStats?: PlayerStats,
+    enemies?: EnemyManager,
+    findSafeSpawn?: (tx: number, ty: number) => { tx: number; ty: number },
   ): DiplomacyEvent[] {
     const events: DiplomacyEvent[] = [];
     this.simTimeSec += dt;
@@ -1842,10 +1911,103 @@ export class DiplomacyManager {
     }
 
     // 5. Advance active physical caravans along highways & inter-city routes
+    if (enemies) {
+      this.ambushRollTimerSec -= dt;
+    }
+    const canRollAmbush = Boolean(enemies && this.ambushRollTimerSec <= 0);
+    if (canRollAmbush) this.ambushRollTimerSec = 8;
+
     for (let i = this.caravans.length - 1; i >= 0; i--) {
       const c = this.caravans[i];
       const isOutgoing = c.direction === 'outgoing';
       const isInterCity = c.direction === 'inter_city';
+
+      // Active highway bandit ambush resolution (escorts fight with real equipped stats; player can rescue!)
+      if (c.underAmbush) {
+        const living = enemies ? enemies.getAmbushersForCaravan(c.id) : [];
+        if (living.length === 0) {
+          c.underAmbush = false;
+          c.ambushRepelled = true;
+          const bonus = isOutgoing ? 5 : 10;
+          this.adjustStanding(c.cityId, bonus);
+          const msg = `${isOutgoing ? `${c.driverName ?? 'Village'} caravan` : `${c.cityName} caravan`} defeated the bandit ambush and resumed its route (+${bonus} Standing)!`;
+          this.recordLedger(isOutgoing ? 'player_export' : 'inter_city', msg);
+          events.push({
+            type: 'caravan_arrived',
+            cityId: c.cityId,
+            cityName: c.cityName,
+            tx: c.tx,
+            ty: c.ty,
+            message: msg,
+          });
+          this.emit();
+        } else {
+          if (c.escorts && c.escorts.length > 0 && enemies) {
+            c.escortCombatTimerSec = (c.escortCombatTimerSec ?? 0.9) - dt;
+            if (c.escortCombatTimerSec <= 0) {
+              c.escortCombatTimerSec = 1.1;
+              for (const esc of c.escorts) {
+                const target = enemies.getAmbushersForCaravan(c.id)[0];
+                if (!target) break;
+                enemies.applyDirectDamage(target.id, esc.attackDamage, c.tx, c.ty);
+              }
+            }
+          }
+          c.ambushTimerSec = (c.ambushTimerSec ?? 28) - dt;
+          if (c.ambushTimerSec <= 0 && enemies && enemies.getAmbushersForCaravan(c.id).length > 0) {
+            // Bandits overwhelmed the caravan & seized its real cargo (recoverable by slaying them!)
+            enemies.attachStolenLootToAmbushers(c.id, c.cargo);
+            if (c.playerBuyRequestId) {
+              const breq = this.playerBuyRequests.find((r) => r.id === c.playerBuyRequestId);
+              if (breq) {
+                const qty = c.cargo.reduce((s, it) => s + (it.itemId === breq.itemId ? it.count : 0), 0);
+                breq.quantityInTransit = Math.max(0, breq.quantityInTransit - qty);
+              }
+            }
+            if (c.cargoManifest && c.cargoManifest.length > 0) {
+              for (const m of c.cargoManifest) {
+                const req = this.openRequests.find((r) => r.id === m.requestId);
+                if (req) req.quantityInTransit = Math.max(0, req.quantityInTransit - m.count);
+              }
+            } else if (c.requestId) {
+              const req = this.openRequests.find((r) => r.id === c.requestId);
+              if (req) {
+                const qty = c.cargo.reduce((s, it) => s + (it.itemId === req.itemId ? it.count : 0), 0);
+                req.quantityInTransit = Math.max(0, req.quantityInTransit - qty);
+              }
+            }
+            const lostText = c.cargo.map((it) => `${it.count}× ${getItemDef(it.itemId).name}`).join(', ');
+            c.cargo = [];
+            c.cargoManifest = [];
+            c.paymentCoins = 0;
+            c.underAmbush = false;
+            c.state = isOutgoing ? 'to_village' : 'to_city';
+            const msg = `Bandits looted the ${isOutgoing ? `${c.driverName ?? 'Village'}` : c.cityName} caravan (${lostText})! Slay them to recover it.`;
+            this.recordLedger('ambush', msg);
+            events.push({
+              type: 'caravan_ambushed',
+              cityId: c.cityId,
+              cityName: c.cityName,
+              tx: c.tx,
+              ty: c.ty,
+              message: msg,
+            });
+            this.emit();
+          }
+        }
+        continue;
+      }
+
+      // Rare frontier road ambush check (at most once per trip, only far from town & cities)
+      if (canRollAmbush && enemies && !c.ambushChecked && c.cargo.length > 0 && c.state !== 'parked') {
+        const distTown = Math.hypot(c.tx - TOWN_CENTER_TX, c.ty - TOWN_CENTER_TY);
+        const nearCity = this.citySpecs.some((s) => Math.hypot(c.tx - s.centerTx, c.ty - s.centerTy) <= 12);
+        if (distTown > 18 && !nearCity && Math.random() < 0.14) {
+          const ev = this.triggerCaravanAmbush(c.id, enemies, findSafeSpawn);
+          if (ev) events.push(ev);
+          continue;
+        }
+      }
 
       if (c.state === 'parked') {
         c.parkTimerSec -= dt;
@@ -2150,6 +2312,8 @@ export class DiplomacyManager {
         cargoManifest: c.cargoManifest ? c.cargoManifest.map((m) => ({ ...m })) : undefined,
         cartBuildingIds: c.cartBuildingIds ? [...c.cartBuildingIds] : undefined,
         hitchedAnimalIds: c.hitchedAnimalIds ? [...c.hitchedAnimalIds] : undefined,
+        escortVillagerIds: c.escortVillagerIds ? [...c.escortVillagerIds] : undefined,
+        escorts: c.escorts ? c.escorts.map((e) => ({ ...e })) : undefined,
       })),
       caravanSpawnTimerSec: Math.round(this.surplusCheckTimerSec),
       nextCaravanCounter: this.nextCaravanCounter,
@@ -2281,6 +2445,9 @@ export class DiplomacyManager {
           cargoManifest: c.cargoManifest ? c.cargoManifest.map((m) => ({ ...m })) : undefined,
           cartBuildingIds: c.cartBuildingIds ? [...c.cartBuildingIds] : undefined,
           hitchedAnimalIds: c.hitchedAnimalIds ? [...c.hitchedAnimalIds] : undefined,
+          escortVillagerIds: c.escortVillagerIds ? [...c.escortVillagerIds] : undefined,
+          escorts: c.escorts ? c.escorts.map((e) => ({ ...e })) : undefined,
+          underAmbush: false,
         });
       }
     }

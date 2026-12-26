@@ -140,6 +140,7 @@ export interface PendingPlayerTradeOrder {
   stagedCartsFetched?: boolean;
   handPushed?: boolean;
   speedMult?: number;
+  requestedEscorts?: number;
 }
 
 export interface ScarcityQuote {

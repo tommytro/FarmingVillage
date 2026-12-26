@@ -927,6 +927,7 @@ async function bootstrap(): Promise<void> {
             (v.duty === 'trader' || v.duty === 'civilian') &&
             v.activity !== 'trade_caravan',
         ).length || 1,
+    getAvailableEscortCount: () => villagers.getAvailableEscortCount(),
     getVillagerStageLabel: (villagerId) => {
       const v = villagers.getById(villagerId);
       return v ? `${v.name}: ${v.taskLabel}` : 'Preparing Cart…';
@@ -1760,6 +1761,8 @@ async function bootstrap(): Promise<void> {
         inventory,
         buildings,
         playerStats,
+        enemies,
+        (tx, ty) => world.findSafeSpawnPosition(tx, ty),
       );
       for (const dEv of diploEvents) {
         inventoryUi.showToast(dEv.message);

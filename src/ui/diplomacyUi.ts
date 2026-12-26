@@ -43,6 +43,7 @@ export interface DiplomacyUiCallbacks {
   getPlayerStats?: () => PlayerStats;
   getTraderCount?: () => number;
   getAvailableHandPushers?: () => number;
+  getAvailableEscortCount?: () => number;
   getVillagerStageLabel?: (villagerId: string) => string;
   onCancelTradeOrder?: (orderId: string) => void;
   onBuyLivestock?: (cityId: CityId, species: LivestockSpecies) => void;
@@ -89,6 +90,7 @@ export class DiplomacyUi {
   private directExportCityId: CityId = 'oakhaven';
   private directExportItemId: ItemId | null = null;
   private directExportQty = 5;
+  private selectedEscortCount = 0;
 
   constructor(
     root: HTMLElement,
@@ -471,6 +473,26 @@ export class DiplomacyUi {
     const marketStock = buildings ? this.storage.getMarketStockCounts(buildings) : {};
     const discountBonus = this.callbacks.getTradeDiscountBonus?.() ?? 0;
     const maxHandPushers = Math.max(1, this.callbacks.getAvailableHandPushers?.() ?? 1);
+    const availableEscorts = this.callbacks.getAvailableEscortCount?.() ?? 0;
+    const effectiveEscorts = Math.min(this.selectedEscortCount, availableEscorts);
+
+    // Guard / Soldier Escort toggle strip (protects outgoing caravans against highway bandit ambushes!)
+    const escortBar = document.createElement('div');
+    escortBar.className = 'diplo-caravan-box diplo-inline-form';
+    escortBar.innerHTML = `<strong>Guard Escorts:</strong><span class="diplo-city-sub">(Available Guards/Soldiers: ${availableEscorts})</span>`;
+    for (const n of [0, 1, 2]) {
+      const eBtn = document.createElement('button');
+      eBtn.type = 'button';
+      eBtn.className = `pixel-btn diplo-qty-btn${this.selectedEscortCount === n ? ' active' : ''}`;
+      eBtn.disabled = n > availableEscorts && n > 0;
+      eBtn.textContent = n === 0 ? 'None' : `${n} Guard${n === 1 ? '' : 's'}`;
+      eBtn.addEventListener('click', () => {
+        this.selectedEscortCount = n;
+        this.render();
+      });
+      escortBar.appendChild(eBtn);
+    }
+    this.contentEl.appendChild(escortBar);
 
     if (marketsBuilt === 0 || cartsTotal === 0) {
       const warn = document.createElement('div');
@@ -565,6 +587,7 @@ export class DiplomacyUi {
           readyReqs.map((r) => r.id),
           false,
           maxHandPushers,
+          effectiveEscorts,
         );
         this.callbacks.onTradeExecuted(res.message);
       });
@@ -645,6 +668,7 @@ export class DiplomacyUi {
             false,
             livestock,
             maxHandPushers,
+            effectiveEscorts,
           );
           this.callbacks.onTradeExecuted(res.message);
         });
@@ -729,6 +753,7 @@ export class DiplomacyUi {
           this.storage,
           livestock,
           maxHandPushers,
+          effectiveEscorts,
         );
         this.callbacks.onTradeExecuted(res.message);
       });
@@ -843,12 +868,16 @@ export class DiplomacyUi {
                 ? 'SURPLUS'
                 : 'DELIVERY';
         const row = document.createElement('div');
-        row.className = 'diplo-trade-row';
+        row.className = `diplo-trade-row${c.underAmbush ? ' locked' : ''}`;
+        const escBadge = c.escorts && c.escorts.length > 0 ? `<span class="diplo-gain-pill">${c.escorts.length} ESCORT${c.escorts.length === 1 ? '' : 'S'}</span>` : '';
+        const ambushBadge = c.underAmbush ? `<span class="scarcity-pill scarcity-critical">UNDER AMBUSH!</span>` : '';
         row.innerHTML = `
           <div class="diplo-trade-info">
             <div class="diplo-trade-title">
               <strong>${c.direction === 'outgoing' ? `${c.driverName ?? 'Village'} → ${destName}` : `${c.cityName} → ${destName}`}</strong>
               <span class="inv-cat-tag">${mode}</span>
+              ${escBadge}
+              ${ambushBadge}
             </div>
             <div class="diplo-city-sub">Cargo: ${cargoText}</div>
           </div>

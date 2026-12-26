@@ -72,7 +72,7 @@ export class VillagerRenderer {
     this.overlayGfx.clear();
 
     const filtered = villagers.filter((v) =>
-      v.activity === 'trade_caravan'
+      v.activity === 'trade_caravan' || v.activity === 'trade_escort'
         ? false
         : caveIdFilter === null
           ? !v.inCaveId
