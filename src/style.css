@@ -2373,6 +2373,26 @@ body {
   color: #f6d878;
 }
 
+.diplo-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.ledger-pill {
+  font-size: 9px;
+  padding: 1px 5px;
+  border: 1px solid #4a4d50;
+  font-weight: 700;
+}
+.ledger-pill.ledger-inter_city { background: #1e3b4c; color: #7ed8ff; border-color: #4678a8; }
+.ledger-pill.ledger-player_import { background: #2d4730; color: #b8e082; border-color: #5a7f42; }
+.ledger-pill.ledger-player_export { background: #4c3c22; color: #f6d878; border-color: #9e7c36; }
+.ledger-pill.ledger-allied_tribute { background: #264836; color: #7ef0a6; border-color: #468a5e; }
+.ledger-pill.ledger-ambush { background: #582224; color: #ff8e88; border-color: #c24a44; }
+
 /* Per-Villager Guard / Soldier Duty Assignment Buttons */
 .village-duty-bar {
   display: flex;

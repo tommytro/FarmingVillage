@@ -85,6 +85,32 @@ export interface MarketRequest {
   status: 'open' | 'fulfilled' | 'cancelled';
 }
 
+export interface PlayerBuyRequest {
+  id: string;
+  itemId: ItemId;
+  quantityRequested: number;
+  quantityInTransit: number;
+  quantityFulfilled: number;
+  maxUnitFee: number;
+  createdAtSec: number;
+  status: 'open' | 'fulfilled' | 'cancelled';
+}
+
+export type TradeLedgerKind = 'inter_city' | 'player_import' | 'player_export' | 'allied_tribute' | 'ambush';
+
+export interface TradeLedgerEntry {
+  id: string;
+  timeSec: number;
+  kind: TradeLedgerKind;
+  summary: string;
+}
+
+export interface CityBottleneck {
+  cityId: CityId;
+  outputItemId: ItemId;
+  missingInputs: Array<{ itemId: ItemId; have: number; need: number }>;
+}
+
 export interface MarketStockRule {
   itemId: ItemId;
   enabled: boolean;
@@ -446,6 +472,37 @@ export function tickCityEconomyCycle(cities: Iterable<CityEconomyState>): void {
 
 export function getRequestRemaining(req: MarketRequest): number {
   return Math.max(0, req.quantityRequested - req.quantityFulfilled - req.quantityInTransit);
+}
+
+export function getPlayerBuyRequestRemaining(req: PlayerBuyRequest): number {
+  return Math.max(0, req.quantityRequested - req.quantityFulfilled - req.quantityInTransit);
+}
+
+/**
+ * Inspects every real input-gated refinement recipe for a city and reports any that are
+ * currently stalled due to missing real inputs (e.g. Ironhold smelting stalled without Timber).
+ */
+export function getCityBottlenecks(city: CityEconomyState): CityBottleneck[] {
+  const tpl = CITY_ECONOMY_TEMPLATES[city.cityId];
+  if (!tpl) return [];
+  const bottlenecks: CityBottleneck[] = [];
+  for (const ref of tpl.refinements) {
+    const missingInputs: Array<{ itemId: ItemId; have: number; need: number }> = [];
+    for (const inp of ref.inputs) {
+      const have = getCityStock(city, inp.itemId);
+      if (have < inp.amount) {
+        missingInputs.push({ itemId: inp.itemId, have, need: inp.amount });
+      }
+    }
+    if (missingInputs.length > 0) {
+      bottlenecks.push({
+        cityId: city.cityId,
+        outputItemId: ref.output.itemId,
+        missingInputs,
+      });
+    }
+  }
+  return bottlenecks;
 }
 
 function clamp(v: number, lo: number, hi: number): number {
