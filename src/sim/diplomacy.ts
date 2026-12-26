@@ -630,6 +630,25 @@ export class DiplomacyManager {
     return this.pendingPlayerOrders.some((o) => o.stagedCartsFetched && o.stagedCartIds?.includes(buildingId));
   }
 
+  /** Explains why a built `trade_cart` cannot currently be demolished, or `null` if it is idle. */
+  getCartDemolishBlockReason(buildingId: string): string | null {
+    const active = this.caravans.find((c) => c.cartBuildingIds?.includes(buildingId));
+    if (active) {
+      const cityName = active.cityName || this.getCitySpec(active.cityId)?.name || 'a neighboring city';
+      const motion =
+        active.state === 'to_village'
+          ? 'returning from'
+          : active.state === 'parked'
+            ? 'unloading at'
+            : 'heading to';
+      return `Cannot demolish: cart is currently on a trade route (${motion} ${cityName}).`;
+    }
+    if (this.pendingPlayerOrders.some((o) => o.stagedCartIds?.includes(buildingId))) {
+      return 'Cannot demolish: a Trader NPC is currently staging or loading this cart.';
+    }
+    return null;
+  }
+
   /** Returns IDs of draft animals currently staged by any pending order */
   getReservedAnimalIds(): Set<string> {
     const set = new Set<string>();

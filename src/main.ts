@@ -609,6 +609,27 @@ async function bootstrap(): Promise<void> {
           );
         }
       },
+      getDemolishLockReason: (buildingId) => {
+        const inst = buildings.get(buildingId);
+        return inst?.defId === 'trade_cart' ? diplomacy.getCartDemolishBlockReason(buildingId) : null;
+      },
+      onDemolishBuilding: (buildingId) => {
+        const inst = buildings.get(buildingId);
+        const name = inst ? buildings.getCurrentTierDef(inst).name : 'structure';
+        const res = buildings.demolishBuilding(buildingId, inventory, (b) =>
+          b.defId === 'trade_cart' ? diplomacy.getCartDemolishBlockReason(b.id) : null,
+        );
+        if (!res.ok) {
+          inventoryUi.showToast(res.reason ?? 'Cannot demolish this structure right now.');
+          return false;
+        }
+        const rebake = world.removeBuildingPlanVisual(buildingId, buildings);
+        if (rebake && activeScene === 'overworld') setSeason(currentSeason);
+        syncSettlementTier(false);
+        saveWorldToSlot('autosave');
+        inventoryUi.showToast(`Demolished ${name} (50% materials refunded to Pack).`);
+        return true;
+      },
       onDemolishDefense: (buildingId) => {
         if (buildings.demolishDefense(buildingId, inventory)) {
           const rebake = world.removeBuildingPlanVisual(buildingId, buildings);
@@ -1794,6 +1815,7 @@ async function bootstrap(): Promise<void> {
                 .filter(
                   (b) =>
                     !isWalkableRoad(b.defId) &&
+                    !(b.defId === 'trade_cart' && diplomacy.isCartPhysicallyAway(b.id)) &&
                     (b.tier >= 1 || b.defId === 'camp_tent') &&
                     b.state !== 'building' &&
                     b.state !== 'supplying' &&
@@ -1814,7 +1836,13 @@ async function bootstrap(): Promise<void> {
                   };
                 }),
               villagers: villagers.villagers
-                .filter((v) => v.status === 'resident' && !v.inCaveId)
+                .filter(
+                  (v) =>
+                    v.status === 'resident' &&
+                    !v.inCaveId &&
+                    v.activity !== 'trade_caravan' &&
+                    v.activity !== 'trade_escort',
+                )
                 .map((v) => ({ id: v.id, tx: v.tx, ty: v.ty })),
               chests: storage
                 .getOverworldChests()
@@ -1861,7 +1889,11 @@ async function bootstrap(): Promise<void> {
         if (strike.targetKind === 'building' && strike.targetId) {
           const inst = buildings.get(strike.targetId);
           if (inst) {
-            const bRes = buildings.applyBuildingDamage(inst.id, strike.damage);
+            const bRes = buildings.applyBuildingDamage(
+              inst.id,
+              strike.damage,
+              (b) => b.defId === 'trade_cart' && diplomacy.isCartPhysicallyAway(b.id),
+            );
             if (bRes.applied > 0) {
               world.syncBuildingVisual(inst, buildings);
               if (activeScene === 'overworld') {
@@ -2363,6 +2395,13 @@ async function bootstrap(): Promise<void> {
             });
           } else if (isLivestockShelter(nearInst.defId) && nearInst.state === 'active' && nearInst.tier >= 1) {
             inventoryUi.setInteractPrompt('Manage Barn & Livestock [L]', () => livestockUi.open());
+          } else if (nearInst.defId === 'trade_cart' && nearInst.tier >= 1 && nearInst.state === 'active') {
+            const label = diplomacy.isCartPhysicallyAway(nearInst.id)
+              ? 'Inspect Trade Cart (Away on Route)'
+              : diplomacy.isCartInUse(nearInst.id)
+                ? 'Inspect Trade Cart (Staged)'
+                : 'Inspect Trade Cart';
+            inventoryUi.setInteractPrompt(label, () => buildingUi.openFor(nearInst.id));
           } else {
             const nextTier = buildings.getNextTierDef(nearInst);
             inventoryUi.setInteractPrompt(

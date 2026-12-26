@@ -2177,7 +2177,7 @@ export class VillagerManager {
           }
           const cartBld = (v.targetBuildingId ? buildings.get(v.targetBuildingId) : undefined)
             ?? (order.stagedCartIds?.[0] ? buildings.get(order.stagedCartIds[0]) : undefined);
-          if (!cartBld) {
+          if (!cartBld || buildings.getBuildingHp(cartBld) <= 0) {
             diplomacy.cancelPlayerTradeOrder(order.id, livestock);
             v.activeTradeOrderId = null;
             v.targetBuildingId = null;

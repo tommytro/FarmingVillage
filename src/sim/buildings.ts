@@ -902,6 +902,10 @@ export function isDefenseBuilding(defId: BuildingDefId): boolean {
   return BUILDING_DEFS[defId].category === 'defense';
 }
 
+export function isDemolishableBuilding(defId: BuildingDefId): boolean {
+  return isDefenseBuilding(defId) || defId === 'trade_cart';
+}
+
 export function isGateBuilding(defId: BuildingDefId): boolean {
   return defId === 'palisade_gate' || defId === 'stone_gate';
 }
@@ -1105,10 +1109,20 @@ export class BuildingManager {
   applyBuildingDamage(
     instId: string,
     amount: number,
+    isProtected?: (inst: BuildingInstance) => boolean,
   ): { applied: number; hp: number; maxHp: number; breached: boolean; becameDamaged: boolean } {
     const inst = this.instances.get(instId);
     if (!inst || amount <= 0 || inst.state === 'building' || inst.state === 'supplying') {
       return { applied: 0, hp: 0, maxHp: 0, breached: false, becameDamaged: false };
+    }
+    if (isProtected?.(inst)) {
+      return {
+        applied: 0,
+        hp: this.getBuildingHp(inst),
+        maxHp: this.getBuildingMaxHp(inst),
+        breached: false,
+        becameDamaged: false,
+      };
     }
     if (inst.tier < 1 && inst.defId !== 'camp_tent') {
       return { applied: 0, hp: 0, maxHp: 0, breached: false, becameDamaged: false };
@@ -1178,12 +1192,25 @@ export class BuildingManager {
     return true;
   }
 
-  /** Removes a player-built defense wall or gate, refunding 50% of built cost or 100% of unbuilt plan deliveries. */
-  demolishDefense(instId: string, inventory: PlayerInventory): boolean {
+  /** Removes a demolishable building (defenses & idle trade carts), refunding 50% of built cost or 100% of unbuilt plan deliveries. */
+  demolishBuilding(
+    instId: string,
+    inventory: PlayerInventory,
+    getLockReason?: (inst: BuildingInstance) => string | null,
+  ): { ok: boolean; reason?: string } {
     const inst = this.instances.get(instId);
-    if (!inst || !isDefenseBuilding(inst.defId)) return false;
+    if (!inst || !isDemolishableBuilding(inst.defId)) {
+      return { ok: false, reason: 'This structure cannot be demolished.' };
+    }
     if (inst.tier === 0) {
-      return this.removePlan(instId, inventory);
+      return { ok: this.removePlan(instId, inventory) };
+    }
+    if (inst.state === 'building') {
+      return { ok: false, reason: 'Cancel active construction before demolishing.' };
+    }
+    const lockReason = getLockReason?.(inst) ?? null;
+    if (lockReason) {
+      return { ok: false, reason: lockReason };
     }
     const t1 = BUILDING_DEFS[inst.defId].tiers[1];
     if (t1?.upgradeCost) {
@@ -1194,7 +1221,14 @@ export class BuildingManager {
     }
     this.instances.delete(instId);
     this.emit();
-    return true;
+    return { ok: true };
+  }
+
+  /** Removes a player-built defense wall or gate, refunding 50% of built cost or 100% of unbuilt plan deliveries. */
+  demolishDefense(instId: string, inventory: PlayerInventory): boolean {
+    const inst = this.instances.get(instId);
+    if (!inst || !isDefenseBuilding(inst.defId)) return false;
+    return this.demolishBuilding(instId, inventory).ok;
   }
 
   /** Removes an unbuilt placed building plan (`tier === 0`), refunding any deposited materials cleanly */

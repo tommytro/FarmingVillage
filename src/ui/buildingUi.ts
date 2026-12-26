@@ -1,4 +1,4 @@
-import { BUILDING_DEFS, isDefenseBuilding, type BuildingInstance, type BuildingManager } from '../sim/buildings';
+import { BUILDING_DEFS, isDefenseBuilding, isDemolishableBuilding, type BuildingInstance, type BuildingManager } from '../sim/buildings';
 import { BACKPACK_COLS, QUICKBAR_SIZE, type PlayerInventory } from '../sim/inventory';
 import { getItemDef, type ItemId } from '../sim/items';
 import type { StorageManager } from '../sim/storage';
@@ -10,6 +10,8 @@ export interface BuildingUiCallbacks {
   onRemovePlan: (buildingId: string) => void;
   onQuickRepair?: (buildingId: string) => void;
   onDemolishDefense?: (buildingId: string) => void;
+  onDemolishBuilding?: (buildingId: string) => boolean | void;
+  getDemolishLockReason?: (buildingId: string) => string | null;
   onToast: (message: string) => void;
   isInTown?: () => boolean;
 }
@@ -422,26 +424,48 @@ export class BuildingUi {
       }
       this.leftBodyEl.appendChild(actionRow);
     } else {
+      const lockReason = this.callbacks.getDemolishLockReason?.(inst.id) ?? null;
       const doneBox = document.createElement('div');
       doneBox.className = 'bld-max-box';
-      doneBox.textContent = isDefenseBuilding(inst.defId)
-        ? `${cur.name} stands ready (${curHp}/${maxHp} HP).`
-        : `${cur.name} is fully upgraded! Step inside to explore your expanded interior.`;
+      if (inst.defId === 'trade_cart' && lockReason) {
+        doneBox.textContent = `${cur.name} is currently in use (${curHp}/${maxHp} HP).`;
+      } else if (isDefenseBuilding(inst.defId) || !cur.interiorId) {
+        doneBox.textContent = `${cur.name} stands ready (${curHp}/${maxHp} HP).`;
+      } else {
+        doneBox.textContent = `${cur.name} is fully upgraded! Step inside to explore your expanded interior.`;
+      }
       this.leftBodyEl.appendChild(doneBox);
 
-      if (isDefenseBuilding(inst.defId) && inst.tier >= 1) {
+      if (isDemolishableBuilding(inst.defId) && inst.tier >= 1) {
         const demRow = document.createElement('div');
         demRow.className = 'bld-action-row';
         const demBtn = document.createElement('button');
         demBtn.type = 'button';
         demBtn.className = 'pixel-btn bld-btn-danger';
-        demBtn.textContent = 'Demolish (50% Refund)';
-        demBtn.addEventListener('click', () => {
-          this.callbacks.onDemolishDefense?.(inst.id);
-          this.close();
-        });
-        demRow.appendChild(demBtn);
-        this.leftBodyEl.appendChild(demRow);
+        if (lockReason) {
+          demBtn.disabled = true;
+          demBtn.textContent = 'Demolish Locked (In Use)';
+          demBtn.title = lockReason;
+          demRow.appendChild(demBtn);
+          this.leftBodyEl.appendChild(demRow);
+
+          const lockHint = document.createElement('div');
+          lockHint.className = 'bld-prog-hint';
+          lockHint.textContent = lockReason;
+          this.leftBodyEl.appendChild(lockHint);
+        } else {
+          demBtn.textContent = 'Demolish (50% Refund)';
+          demBtn.addEventListener('click', () => {
+            const result = this.callbacks.onDemolishBuilding
+              ? this.callbacks.onDemolishBuilding(inst.id)
+              : this.callbacks.onDemolishDefense?.(inst.id);
+            if (result !== false) {
+              this.close();
+            }
+          });
+          demRow.appendChild(demBtn);
+          this.leftBodyEl.appendChild(demRow);
+        }
       }
     }
 

@@ -2333,7 +2333,7 @@ export class WorldMap implements WalkableWorld {
   /** Dims parked `trade_cart` sprites while an NPC caravan is actively using them on a trade route. */
   syncTradeCartUsage(diplomacy: import('../sim/diplomacy').DiplomacyManager, buildings: BuildingManager): void {
     for (const inst of buildings.getAll()) {
-      if (inst.defId !== 'trade_cart' || inst.tier < 1 || inst.state !== 'active') continue;
+      if (inst.defId !== 'trade_cart' || inst.tier < 1 || inst.state === 'building' || inst.state === 'supplying') continue;
       const sp = this.spawnedProps.find((p) => p.def.id === inst.id && !p.removed);
       if (!sp) continue;
       const inUse = diplomacy.isCartPhysicallyAway(inst.id);
