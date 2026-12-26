@@ -188,6 +188,7 @@ export interface PlayerSaveState {
   xp?: number;
   skillPoints?: number;
   bonusAttackPower?: number;
+  skillRanks?: Record<string, number>;
   inventory: InventorySaveState;
   ownedHouseId?: string;
 }
@@ -287,6 +288,14 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
         typeof pRaw.bonusAttackPower === 'number' && Number.isFinite(pRaw.bonusAttackPower)
           ? Math.max(0, Math.floor(pRaw.bonusAttackPower))
           : undefined,
+      skillRanks: isRecord(pRaw.skillRanks)
+        ? Object.fromEntries(
+            Object.entries(pRaw.skillRanks).filter(
+              (entry): entry is [string, number] =>
+                typeof entry[1] === 'number' && Number.isFinite(entry[1]) && entry[1] > 0,
+            ),
+          )
+        : undefined,
       ownedHouseId: typeof pRaw.ownedHouseId === 'string' ? pRaw.ownedHouseId : undefined,
       inventory: {
         slots,

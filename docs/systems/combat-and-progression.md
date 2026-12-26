@@ -15,7 +15,12 @@
 - **No Hunger / No Mandatory Sleep**: Players explore, gather, build, and adventure freely without chore meters.
 - **HP & Healing**: Pixel-art HP bar (`100/100+`) + floating `+HP/-HP` popups + hit i-frames. Eat food via Quickbar `LMB`/`Space` or Backpack Right-Click (blocked at full HP). Bed/Sleeping Bag rest restores full HP.
 - **Defeat Recovery**: Reaching `0 HP` wakes the hero at Camp/Home keeping **all tools, weapons, and upgrades**; gathered resources/consumables drop in a persistent **`E`-recoverable Dropped Travel Pack** (drops at cave entrance return tile if defeated underground).
-- **XP & Leveling**: Defeating enemies grants XP (`Lv. 1+` bar under HP). Each level grants **`+15 Max HP`**, **`+2 Attack`**, full heal, and **`+1 Skill Point`** for upcoming skill trees.
+- **XP & Leveling**: Defeating enemies grants XP (`Lv. 1+` bar under HP). Each level grants **`+15 Max HP`**, **`+2 Attack`**, full heal, and **`+1 Skill Point`** for the Hero Skill Tree.
+- **Player Skill Tree v1 (`T` / `Skills [T]` / Clickable XP Bar — `src/sim/skills.ts`, `src/ui/skillTreeUi.ts`)**:
+  - 3 branches × 3 tiers (`9` skills, free **Reset Skills** respec, persisted in `players[id].skillRanks`):
+    - **Warrior**: *Blade Mastery* (`+3` Melee ATK/rank, max 3) → *Iron Skin* (`+20` Max HP & `+6%` DR/rank, max 3) → *Duelist's Stride* (`+12%` Move Speed & `+0.25×` Parry Crit/rank, max 2).
+    - **Pioneer**: *Woodsman's Grip* (`+1` Axe/Pickaxe Power/rank, max 3) → *Master Mason* (`+1` Hammer Build/Repair Power/rank, max 3) → *Green Harvest* (`+1` Bonus Produce & `+25%` Food Healing/rank, max 2).
+    - **Steward**: *Camp Vitality* (`+20%` Food Healing & `+15%` Combat XP/rank, max 3) → *Keen Negotiator* (`+10%` City Barter Discount/rank, max 2) → *Rally Captain* (`+15%` Villager Work Speed & `+15%` Tower/Ballista Dmg/rank, max 2).
 
 ## 3. Inventory, Quickbar & Tool-Gated Gathering (`src/sim/inventory.ts`, `src/sim/items.ts`)
 - **Quickbar & Backpack**: Minecraft-style bottom hotbar (`1–9`, scroll wheel, click) + upgradeable Backpack (`I`/`Tab`; expandable via Travel Satchel). Unbound items perform no fallback swing.

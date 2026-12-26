@@ -2472,3 +2472,161 @@ body {
   font-size: 9.5px;
   padding: 2px 8px;
 }
+
+/* Player Skill Tree Modal [T] */
+.hud-xp-panel.has-sp {
+  box-shadow:
+    inset 0 0 0 2px var(--amber),
+    0 4px 0 rgba(0, 0, 0, 0.45);
+}
+
+.hud-skills-btn {
+  color: #f6d878;
+}
+
+.skill-modal-card {
+  width: min(860px, 95vw);
+  max-height: 88vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.skill-summary-bar {
+  padding: 6px 10px;
+  font-size: 10.5px;
+  background: rgba(24, 28, 32, 0.92);
+  border: 1px solid var(--slate-mid);
+  color: #d6f0b0;
+}
+
+.skill-branches-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+.skill-branch-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  background: rgba(20, 22, 26, 0.85);
+  border: 2px solid var(--ink);
+  box-shadow: inset 0 0 0 1px var(--branch-accent, var(--slate-mid));
+}
+
+.skill-branch-head {
+  text-align: center;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--branch-accent, var(--slate-mid));
+}
+
+.skill-branch-name {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ivory);
+}
+
+.skill-branch-sub {
+  font-size: 9.5px;
+  color: var(--parchment-dim);
+}
+
+.skill-connector {
+  text-align: center;
+  font-size: 10px;
+  color: var(--branch-accent, var(--slate-light));
+  line-height: 1;
+}
+
+.skill-node {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 9px;
+  background: rgba(34, 37, 42, 0.94);
+  border: 1px solid var(--slate-mid);
+}
+
+.skill-node.locked {
+  opacity: 0.62;
+}
+
+.skill-node.available {
+  border-color: var(--amber);
+  background: rgba(42, 44, 48, 0.96);
+}
+
+.skill-node.unlocked {
+  border-color: var(--branch-accent, #72a44c);
+}
+
+.skill-node.maxed {
+  border-color: #b0d676;
+  background: rgba(38, 52, 40, 0.95);
+}
+
+.skill-node-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  color: var(--ivory);
+}
+
+.skill-rank-text {
+  font-size: 10px;
+  color: var(--amber);
+  font-weight: 700;
+}
+
+.skill-pips-row {
+  display: flex;
+  gap: 4px;
+}
+
+.skill-pip {
+  width: 14px;
+  height: 5px;
+  background: #1e2024;
+  border: 1px solid var(--slate-mid);
+}
+
+.skill-pip.filled {
+  background: var(--amber);
+  border-color: #f6d878;
+}
+
+.skill-node-effect {
+  font-size: 10px;
+  font-weight: 700;
+  color: #92c8c8;
+}
+
+.skill-node-desc {
+  font-size: 9.5px;
+  color: var(--parchment-dim);
+  line-height: 1.3;
+}
+
+.skill-node-foot {
+  margin-top: 3px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.skill-prereq-lbl {
+  font-size: 9px;
+  color: var(--slate-light);
+}
+
+.skill-learn-btn {
+  font-size: 9.5px;
+  padding: 2px 8px;
+}

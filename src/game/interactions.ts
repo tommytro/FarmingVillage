@@ -223,7 +223,8 @@ export function createInteractionController(deps: InteractionControllerDeps) {
       const ripeCrop = deps.world.findHarvestableCropNearby(deps.player.tx, deps.player.ty, deps.farm);
       if (ripeCrop) {
         const granaryBonus = getActiveGranaryCount(deps.buildings) > 0 ? 1 : 0;
-        const res = deps.farm.harvestPlot(ripeCrop.tileTx, ripeCrop.tileTy, granaryBonus);
+        const skillBonus = deps.playerStats.getSkillBonuses().bonusHarvestProduce;
+        const res = deps.farm.harvestPlot(ripeCrop.tileTx, ripeCrop.tileTy, granaryBonus + skillBonus);
         if (res.harvested && res.cropDef) {
           deps.world.syncFarmVisuals(deps.farm);
           const pos = tileToScreen(ripeCrop.tileTx + 0.5, ripeCrop.tileTy + 0.5, 0);
@@ -333,7 +334,8 @@ export function createInteractionController(deps: InteractionControllerDeps) {
       if (sel?.def.toolKind === 'pickaxe') {
         const rock = activeCave.findMinableInFront(deps.player.tx, deps.player.ty, deps.player.facing);
         if (rock) {
-          const res = activeCave.mineTarget(rock, sel.def.minePower ?? 1);
+          const minePower = (sel.def.minePower ?? 1) + deps.playerStats.getSkillBonuses().bonusGatherPower;
+          const res = activeCave.mineTarget(rock, minePower);
           deps.player.spawnMineBurst(res.hitWorldX, res.hitWorldY, res.shattered, res.oreKind !== 'ironOreNode');
           if (res.isPermanentSeam) {
             if (res.drops.length > 0) {
@@ -369,7 +371,8 @@ export function createInteractionController(deps: InteractionControllerDeps) {
       const site = deps.world.findBuildingToHammer(deps.player.tx, deps.player.ty, deps.buildings);
       if (site) {
         if (site.isRepair) {
-          const rep = deps.buildings.applyRepairHit(site.id, sel.def.buildPower ?? 1);
+          const buildPower = (sel.def.buildPower ?? 1) + deps.playerStats.getSkillBonuses().bonusBuildPower;
+          const rep = deps.buildings.applyRepairHit(site.id, buildPower);
           if (rep.applied) {
             deps.world.shakeBuilding(site.id);
             deps.player.spawnBuildBurst(site.hitX, site.hitY, rep.fullyRepaired);
@@ -387,7 +390,8 @@ export function createInteractionController(deps: InteractionControllerDeps) {
           }
           return;
         }
-        const outcome = deps.buildings.applyHammerHit(site.id, sel.def.buildPower ?? 1);
+        const buildPower = (sel.def.buildPower ?? 1) + deps.playerStats.getSkillBonuses().bonusBuildPower;
+        const outcome = deps.buildings.applyHammerHit(site.id, buildPower);
         if (outcome.applied) {
           deps.world.shakeBuilding(site.id);
           deps.player.spawnBuildBurst(site.hitX, site.hitY, outcome.completed);
@@ -426,7 +430,8 @@ export function createInteractionController(deps: InteractionControllerDeps) {
     if (sel?.def.toolKind === 'axe') {
       const tree = deps.world.findChoppableInFront(deps.player.tx, deps.player.ty, deps.player.facing);
       if (tree) {
-        const res = deps.world.chopTarget(tree, sel.def.chopPower ?? 1);
+        const chopPower = (sel.def.chopPower ?? 1) + deps.playerStats.getSkillBonuses().bonusGatherPower;
+        const res = deps.world.chopTarget(tree, chopPower);
         deps.player.spawnChopBurst(res.hitWorldX, res.hitWorldY, res.felled);
         if (res.felled) {
           for (const drop of res.drops) {
@@ -458,7 +463,8 @@ export function createInteractionController(deps: InteractionControllerDeps) {
     if (sel?.def.toolKind === 'pickaxe') {
       const rock = deps.world.findMinableInFront(deps.player.tx, deps.player.ty, deps.player.facing);
       if (rock) {
-        const res = deps.world.mineTarget(rock, sel.def.minePower ?? 1);
+        const minePower = (sel.def.minePower ?? 1) + deps.playerStats.getSkillBonuses().bonusGatherPower;
+        const res = deps.world.mineTarget(rock, minePower);
         deps.player.spawnMineBurst(res.hitWorldX, res.hitWorldY, res.shattered, res.isIron);
         if (res.shattered) {
           for (const drop of res.drops) {

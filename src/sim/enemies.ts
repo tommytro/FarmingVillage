@@ -1074,6 +1074,7 @@ export class EnemyManager {
     playerTy: number,
     facing: FacingDir,
     baseDamage: number,
+    parryCritMult = 1.75,
   ): EnemyDamageOutcome[] {
     const dirMap: Record<FacingDir, { dx: number; dy: number }> = {
       SE: { dx: 1, dy: 0 },
@@ -1096,7 +1097,7 @@ export class EnemyManager {
       if (dist > 1.15 && dot < -0.15) continue;
 
       const wasStaggered = e.state === 'staggered';
-      const dmg = Math.max(1, Math.round(wasStaggered ? baseDamage * 1.75 : baseDamage));
+      const dmg = Math.max(1, Math.round(wasStaggered ? baseDamage * parryCritMult : baseDamage));
       e.hp = Math.max(0, e.hp - dmg);
       e.hitFlashTimer = 0.2;
 

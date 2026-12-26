@@ -15,6 +15,7 @@ import type { PrototypeHud } from '../ui/hud';
 import type { InventoryUi } from '../ui/inventoryUi';
 import type { MapUi } from '../ui/mapUi';
 import type { SaveMenuUi } from '../ui/saveMenuUi';
+import type { SkillTreeUi } from '../ui/skillTreeUi';
 import type { StorageUi } from '../ui/storageUi';
 import type { VillageUi } from '../ui/villageUi';
 import type { CaveScene } from '../world/caveScene';
@@ -41,6 +42,7 @@ export interface CombatControllerDeps {
   saveMenuUi: () => SaveMenuUi;
   mapUi: MapUi;
   villageUi: VillageUi;
+  skillTreeUi?: SkillTreeUi;
   isPlacementActive: () => boolean;
   exitPlacementMode: () => void;
   saveAutosave: () => void;
@@ -65,7 +67,8 @@ export function createCombatController(deps: CombatControllerDeps) {
       return true;
     }
     deps.inventory.removeFromSlot(slotIdx, 1);
-    const restored = deps.playerStats.heal(def.healAmount);
+    const healAmt = Math.round(def.healAmount * deps.playerStats.getSkillBonuses().foodHealMult);
+    const restored = deps.playerStats.heal(healAmt);
     deps.player.triggerHealFeedback(restored);
     deps.inventoryUi.showToast(`Ate ${def.name} (+${restored} HP)`);
     return true;
@@ -87,6 +90,7 @@ export function createCombatController(deps: CombatControllerDeps) {
       if (deps.saveMenuUi().isOpen) deps.saveMenuUi().setOpen(false);
       if (deps.mapUi.isOpen) deps.mapUi.setOpen(false);
       if (deps.villageUi.isOpen) deps.villageUi.close();
+      if (deps.skillTreeUi?.isOpen) deps.skillTreeUi.close();
 
       const activeScene = deps.getActiveScene();
       const activeCave = deps.getActiveCave();
@@ -183,7 +187,14 @@ export function createCombatController(deps: CombatControllerDeps) {
     const targetEnemies = activeScene === 'cave' && activeCave ? activeCave.enemies : deps.enemies;
     const targetPickups = activeScene === 'cave' && activeCave ? activeCave.pickups : deps.pickups;
     const baseDmg = deps.playerStats.getMeleeDamage(sel.def.attackPower ?? 8);
-    const hits = targetEnemies.applyPlayerSwordArc(deps.player.tx, deps.player.ty, deps.player.facing, baseDmg);
+    const parryCritMult = 1.75 + deps.playerStats.getSkillBonuses().parryCritBonus;
+    const hits = targetEnemies.applyPlayerSwordArc(
+      deps.player.tx,
+      deps.player.ty,
+      deps.player.facing,
+      baseDmg,
+      parryCritMult,
+    );
     for (const hit of hits) {
       const ePos = tileToScreen(hit.enemy.tx, hit.enemy.ty, 0);
       deps.player.spawnWorldNumber(

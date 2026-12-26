@@ -28,6 +28,7 @@ import type { PrototypeHud } from '../ui/hud';
 import type { InventoryUi } from '../ui/inventoryUi';
 import type { MapUi } from '../ui/mapUi';
 import type { SaveMenuUi } from '../ui/saveMenuUi';
+import type { SkillTreeUi } from '../ui/skillTreeUi';
 import type { StorageUi } from '../ui/storageUi';
 import type { VillageUi } from '../ui/villageUi';
 import type { DiplomacyRenderer } from '../world/diplomacyRenderer';
@@ -77,6 +78,7 @@ export interface SaveControllerDeps {
   mapUi: MapUi;
   villageUi: VillageUi;
   diplomacyUi: DiplomacyUi;
+  skillTreeUi?: SkillTreeUi;
   getSaveMenuUi: () => SaveMenuUi;
   registerStarterBuildings: () => void;
   exitPlacementMode: () => void;
@@ -178,6 +180,7 @@ export function createSaveController(deps: SaveControllerDeps) {
           xp: deps.playerStats.xp,
           skillPoints: deps.playerStats.skillPoints,
           bonusAttackPower: deps.playerStats.bonusAttackPower,
+          skillRanks: deps.playerStats.serializeSkillRanks(),
           inventory: deps.inventory.serialize(),
         },
       },
@@ -208,6 +211,7 @@ export function createSaveController(deps: SaveControllerDeps) {
     if (deps.mapUi.isOpen) deps.mapUi.setOpen(false);
     if (deps.villageUi.isOpen) deps.villageUi.close();
     if (deps.diplomacyUi.isOpen) deps.diplomacyUi.close();
+    if (deps.skillTreeUi?.isOpen) deps.skillTreeUi.close();
     deps.clearPreviewCaches();
 
     deps.setCurrentSeason(data.environment.season);
@@ -340,6 +344,7 @@ export function createSaveController(deps: SaveControllerDeps) {
       pState.xp,
       pState.skillPoints,
       pState.bonusAttackPower,
+      pState.skillRanks,
     );
     deps.inventory.deserialize(pState.inventory);
     const grantedFarmGear = deps.inventory.ensureStarterFarmingGear();
@@ -432,6 +437,7 @@ export function createSaveController(deps: SaveControllerDeps) {
     if (deps.mapUi.isOpen) deps.mapUi.setOpen(false);
     if (deps.villageUi.isOpen) deps.villageUi.close();
     if (deps.diplomacyUi.isOpen) deps.diplomacyUi.close();
+    if (deps.skillTreeUi?.isOpen) deps.skillTreeUi.close();
     deps.clearPreviewCaches();
     deps.saveStorage.clearMostRecentPointer();
     deps.setTotalPlayTimeSec(0);

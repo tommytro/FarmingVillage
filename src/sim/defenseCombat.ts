@@ -82,6 +82,7 @@ export class DefenseCombatSystem {
     villagers: VillagerManager,
     enemies: EnemyManager,
     resolveMove: (tx: number, ty: number) => { tx: number; ty: number },
+    damageMult = 1.0,
   ): DefenseCombatEvent[] {
     const events: DefenseCombatEvent[] = [];
 
@@ -120,13 +121,14 @@ export class DefenseCombatSystem {
               ? 1.08
               : 1.32
             : 1.75;
-        const damage = isBallista
+        const baseDamage = isBallista
           ? manned.manned
             ? 38
             : 32
           : manned.manned
             ? 18
             : 12;
+        const damage = Math.max(1, Math.round(baseDamage * Math.max(0.5, damageMult)));
         const speed = isBallista ? 14.5 : 12.5;
 
         const dx = target.tx - center.tx;

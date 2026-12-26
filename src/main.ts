@@ -50,6 +50,7 @@ import { PrototypeHud } from './ui/hud';
 import { InventoryUi } from './ui/inventoryUi';
 import { MapUi } from './ui/mapUi';
 import { SaveMenuUi } from './ui/saveMenuUi';
+import { SkillTreeUi } from './ui/skillTreeUi';
 import { StorageUi } from './ui/storageUi';
 import { VillageUi } from './ui/villageUi';
 import { CaveScene } from './world/caveScene';
@@ -302,6 +303,7 @@ async function bootstrap(): Promise<void> {
   let mapUi!: MapUi;
   let villageUi!: VillageUi;
   let diplomacyUi!: DiplomacyUi;
+  let skillTreeUi!: SkillTreeUi;
   hud = new PrototypeHud(hudEl, {
     onSeasonChange: setSeason,
     onTimePreset: setTimePreset,
@@ -315,6 +317,7 @@ async function bootstrap(): Promise<void> {
     onOpenMap: () => mapUi.toggle(),
     onOpenTownBoard: () => villageUi.toggleBoard(),
     onOpenDiplomacy: () => diplomacyUi.toggle(),
+    onOpenSkills: () => skillTreeUi.toggle(),
     onStartRaidNow: () => {
       const ev = raids.startWarningImmediately(enemies, (tx, ty) => world.findSafeSpawnPosition(tx, ty));
       if (ev) {
@@ -323,6 +326,17 @@ async function bootstrap(): Promise<void> {
       }
     },
     onDebugDamage: (amt) => applyPlayerDamage(amt, true),
+    onDebugGrantXp: () => {
+      const lvl = playerStats.addXp(100);
+      if (lvl.leveledUp) {
+        player.triggerLevelUpFeedback(lvl.newLevel);
+        inventoryUi.showToast(
+          `Level Up! Reached Level ${lvl.newLevel} (+${lvl.levelsGained} SP — press T for Skill Tree)!`,
+        );
+      } else {
+        inventoryUi.showToast('Granted +100 XP (F3 Debug).');
+      }
+    },
     onDebugTriggerRaid: () => {
       if (raids.phase !== 'peace') {
         inventoryUi.showToast('A raid alarm or attack is already underway!');
@@ -389,7 +403,8 @@ async function bootstrap(): Promise<void> {
       craftingUi.isOpen ||
       mapUi.isOpen ||
       villageUi.isOpen ||
-      diplomacyUi.isOpen;
+      diplomacyUi.isOpen ||
+      skillTreeUi.isOpen;
     input.placementMode = placementDefId !== null && !input.uiBlocking && activeScene === 'overworld';
   };
 
@@ -806,8 +821,36 @@ async function bootstrap(): Promise<void> {
         inventoryUi.showToast(ev.message);
       }
     },
-    getTradeDiscountBonus: () => evaluateSettlementProgress(buildings, villagers, diplomacy).tradeDiscountBonus,
+    getTradeDiscountBonus: () =>
+      evaluateSettlementProgress(buildings, villagers, diplomacy).tradeDiscountBonus +
+      playerStats.getSkillBonuses().tradeDiscountBonus,
     onToast: (msg) => inventoryUi.showToast(msg),
+  });
+
+  skillTreeUi = new SkillTreeUi(hudEl, playerStats, {
+    onToggleOpen: (open) => {
+      if (open) {
+        if (inventoryUi.isOpen) inventoryUi.setOpen(false);
+        if (buildingUi.isOpen) buildingUi.close();
+        if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
+        if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
+        if (storageUi.isOpen) storageUi.close();
+        if (craftingUi.isOpen) craftingUi.close();
+        if (mapUi.isOpen) mapUi.setOpen(false);
+        if (villageUi.isOpen) villageUi.close();
+        if (diplomacyUi.isOpen) diplomacyUi.close();
+        if (placementDefId) exitPlacementMode();
+      }
+      syncUiBlocking();
+    },
+    onSkillUnlocked: (msg) => {
+      saveWorldToSlot('autosave');
+      inventoryUi.showToast(msg);
+    },
+    onSkillsReset: (refunded) => {
+      saveWorldToSlot('autosave');
+      inventoryUi.showToast(`Reset all skills — refunded ${refunded} Skill Points!`);
+    },
   });
 
   let totalPlayTimeSec = 0;
@@ -895,6 +938,7 @@ async function bootstrap(): Promise<void> {
     mapUi,
     villageUi,
     diplomacyUi,
+    skillTreeUi,
     getSaveMenuUi: () => saveMenuUi,
     registerStarterBuildings,
     exitPlacementMode,
@@ -1023,6 +1067,7 @@ async function bootstrap(): Promise<void> {
     saveMenuUi: () => saveMenuUi,
     mapUi,
     villageUi,
+    skillTreeUi,
     isPlacementActive: () => Boolean(placementDefId),
     exitPlacementMode,
     saveAutosave: () => saveWorldToSlot('autosave'),
@@ -1237,8 +1282,13 @@ async function bootstrap(): Promise<void> {
     if (isTransitioning) return;
     diplomacyUi.toggle();
   });
+  input.onPress('KeyT', () => {
+    if (isTransitioning) return;
+    skillTreeUi.toggle();
+  });
   input.onPress('KeyI', () => {
     if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
+    else if (skillTreeUi.isOpen) skillTreeUi.close();
     else if (mapUi.isOpen) mapUi.setOpen(false);
     else if (diplomacyUi.isOpen) diplomacyUi.close();
     else if (villageUi.isOpen) villageUi.close();
@@ -1250,6 +1300,7 @@ async function bootstrap(): Promise<void> {
   });
   input.onPress('Tab', () => {
     if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
+    else if (skillTreeUi.isOpen) skillTreeUi.close();
     else if (mapUi.isOpen) mapUi.setOpen(false);
     else if (diplomacyUi.isOpen) diplomacyUi.close();
     else if (villageUi.isOpen) villageUi.close();
@@ -1260,7 +1311,7 @@ async function bootstrap(): Promise<void> {
     else inventoryUi.toggle();
   });
   input.onPress('KeyB', () => {
-    if (activeScene !== 'overworld' || isTransitioning || saveMenuUi.isOpen || storageUi.isOpen || craftingUi.isOpen || mapUi.isOpen || villageUi.isOpen || diplomacyUi.isOpen) return;
+    if (activeScene !== 'overworld' || isTransitioning || saveMenuUi.isOpen || storageUi.isOpen || craftingUi.isOpen || mapUi.isOpen || villageUi.isOpen || diplomacyUi.isOpen || skillTreeUi.isOpen) return;
     if (placementDefId) {
       exitPlacementMode();
       return;
@@ -1269,6 +1320,7 @@ async function bootstrap(): Promise<void> {
   });
   input.onPress('Escape', () => {
     if (placementDefId) exitPlacementMode();
+    else if (skillTreeUi.isOpen) skillTreeUi.close();
     else if (diplomacyUi.isOpen) diplomacyUi.close();
     else if (villageUi.isOpen) villageUi.close();
     else if (mapUi.isOpen) mapUi.setOpen(false);
@@ -1348,10 +1400,11 @@ async function bootstrap(): Promise<void> {
       }
     }
 
+    const skillBonuses = playerStats.getSkillBonuses();
     const activeWorld = activeScene === 'cave' && activeCave ? activeCave : activeScene === 'overworld' ? world : activeInterior;
     const onPavedRoad = activeScene === 'overworld' && isPointOnPavedRoad(player.tx, player.ty, buildings);
     playerStats.update(dt);
-    player.update(dt, input, activeWorld, onPavedRoad ? 1.3 : 1.0);
+    player.update(dt, input, activeWorld, (onPavedRoad ? 1.3 : 1.0) * skillBonuses.moveSpeedMult);
     inventoryUi.update(dt);
 
     const pPos = player.screenPos;
@@ -1369,7 +1422,13 @@ async function bootstrap(): Promise<void> {
 
     // CRITICAL: Keep overworld simulation (crops, NPCs & enemies) running LIVE even while inside a cave or interior!
     const combatPaused =
-      isTransitioning || saveMenuUi.isOpen || mapUi.isOpen || villageUi.isOpen || storageUi.isOpen || diplomacyUi.isOpen;
+      isTransitioning ||
+      saveMenuUi.isOpen ||
+      mapUi.isOpen ||
+      villageUi.isOpen ||
+      storageUi.isOpen ||
+      diplomacyUi.isOpen ||
+      skillTreeUi.isOpen;
     if (!combatPaused) {
       settlementSyncTimer -= dt;
       if (settlementSyncTimer <= 0) {
@@ -1563,7 +1622,7 @@ async function bootstrap(): Promise<void> {
         { phase: raids.phase, rallyTx: raids.spawnTx, rallyTy: raids.spawnTy },
         {
           bonusBeds: settlementSnap.bonusBeds,
-          workSpeedMult: settlementSnap.workSpeedMult,
+          workSpeedMult: settlementSnap.workSpeedMult * skillBonuses.villagerWorkSpeedMult,
           granaryBonusProduce: granaryCount > 0 ? 1 : 0,
           isOnRoad: (tx, ty) => isPointOnPavedRoad(tx, ty, buildings),
         },
@@ -1640,8 +1699,13 @@ async function bootstrap(): Promise<void> {
         }
       }
 
-      const defEvents = defenseCombat.update(dt, buildings, villagers, enemies, (tx, ty) =>
-        world.resolveMovement(tx, ty),
+      const defEvents = defenseCombat.update(
+        dt,
+        buildings,
+        villagers,
+        enemies,
+        (tx, ty) => world.resolveMovement(tx, ty),
+        skillBonuses.towerDamageMult,
       );
       for (const ev of defEvents) {
         const evPos = tileToScreen(ev.tx, ev.ty, 0);

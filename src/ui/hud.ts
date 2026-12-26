@@ -13,8 +13,10 @@ export interface HudCallbacks {
   onOpenMap?: () => void;
   onOpenTownBoard?: () => void;
   onOpenDiplomacy?: () => void;
+  onOpenSkills?: () => void;
   onStartRaidNow?: () => void;
   onDebugDamage?: (amount: number) => void;
+  onDebugGrantXp?: () => void;
   onDebugTriggerRaid?: () => void;
   onDebugEndRaid?: () => void;
   onDebugSpawnCaravan?: () => void;
@@ -32,6 +34,7 @@ export class PrototypeHud {
   private readonly hpFillEl: HTMLElement;
   private readonly hpTextEl: HTMLElement;
   private readonly xpLevelEl: HTMLElement;
+  private readonly xpPanelEl: HTMLElement;
   private readonly xpFillEl: HTMLElement;
   private readonly xpTextEl: HTMLElement;
   private readonly debugHpStripEl: HTMLElement;
@@ -96,6 +99,15 @@ export class PrototypeHud {
       diploBtn.blur();
       callbacks.onOpenDiplomacy?.();
     });
+    const skillsBtn = document.createElement('button');
+    skillsBtn.type = 'button';
+    skillsBtn.className = 'pixel-btn hud-skills-btn';
+    skillsBtn.textContent = 'Skills [T]';
+    skillsBtn.title = 'Open Hero Skill Tree (T)';
+    skillsBtn.addEventListener('click', () => {
+      skillsBtn.blur();
+      callbacks.onOpenSkills?.();
+    });
     const menuBtn = document.createElement('button');
     menuBtn.type = 'button';
     menuBtn.className = 'pixel-btn hud-menu-btn';
@@ -105,7 +117,7 @@ export class PrototypeHud {
       menuBtn.blur();
       callbacks.onOpenSystemMenu();
     });
-    titlePanel.append(townBtn, diploBtn, mapBtn, menuBtn);
+    titlePanel.append(townBtn, diploBtn, skillsBtn, mapBtn, menuBtn);
 
     // Hero Vitality (HP) Bar right below Title Badge
     this.hpBarPanelEl = document.createElement('div');
@@ -175,12 +187,24 @@ export class PrototypeHud {
       caravanBtn.blur();
       callbacks.onDebugSpawnCaravan?.();
     });
-    this.debugHpStripEl.append(dmg25, faintBtn, raidTestBtn, raidEndBtn, caravanBtn);
+    const xpBtn = document.createElement('button');
+    xpBtn.type = 'button';
+    xpBtn.className = 'pixel-btn hud-dbg-btn';
+    xpBtn.textContent = '+100 XP';
+    xpBtn.title = 'F3 Debug: Grant 100 XP to test leveling & Skill Tree';
+    xpBtn.addEventListener('click', () => {
+      xpBtn.blur();
+      callbacks.onDebugGrantXp?.();
+    });
+    this.debugHpStripEl.append(dmg25, faintBtn, xpBtn, raidTestBtn, raidEndBtn, caravanBtn);
     this.hpBarPanelEl.appendChild(this.debugHpStripEl);
 
     // Compact RPG Level & XP Bar right beneath HP Bar
     const xpPanel = document.createElement('div');
     xpPanel.className = 'pixel-panel hud-xp-panel';
+    xpPanel.style.cursor = 'pointer';
+    xpPanel.title = 'Click to open Hero Skill Tree [T]';
+    xpPanel.addEventListener('click', () => callbacks.onOpenSkills?.());
     xpPanel.innerHTML = `
       <span class="hud-lv-badge">Lv. 1</span>
       <div class="hud-xp-track">
@@ -188,6 +212,7 @@ export class PrototypeHud {
       </div>
       <span class="hud-xp-text">0 / 50 XP</span>
     `;
+    this.xpPanelEl = xpPanel;
     this.xpLevelEl = xpPanel.querySelector('.hud-lv-badge') as HTMLElement;
     this.xpFillEl = xpPanel.querySelector('.hud-xp-fill') as HTMLElement;
     this.xpTextEl = xpPanel.querySelector('.hud-xp-text') as HTMLElement;
@@ -400,7 +425,8 @@ export class PrototypeHud {
     this.xpLevelEl.textContent = `Lv. ${level}`;
     this.xpFillEl.style.width = `${pct}%`;
     this.xpTextEl.textContent =
-      skillPoints > 0 ? `${xp}/${xpToNext} XP · ${skillPoints} SP` : `${xp} / ${xpToNext} XP`;
+      skillPoints > 0 ? `${xp}/${xpToNext} XP · ${skillPoints} SP [T]` : `${xp} / ${xpToNext} XP`;
+    this.xpPanelEl.classList.toggle('has-sp', skillPoints > 0);
   }
 
   updateRaidBanner(snap: RaidHudSnapshot): void {

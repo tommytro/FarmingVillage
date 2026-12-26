@@ -1,5 +1,13 @@
 import type { ItemStack, PlayerInventory } from './inventory';
 import { getItemDef } from './items';
+import {
+  canUnlockSkill,
+  computePlayerSkillBonuses,
+  getSkillDef,
+  isSkillId,
+  type PlayerSkillBonuses,
+  type SkillId,
+} from './skills';
 
 /**
  * Pure TypeScript Player Vitality (HP), Invulnerability Frames & Defeat Resource-Drop Logic (`src/sim/`).
@@ -25,6 +33,7 @@ export class PlayerStats {
   xp = 0;
   skillPoints = 0;
   bonusAttackPower = 0;
+  skillRanks: Partial<Record<SkillId, number>> = {};
   invulnTimer = 0;
 
   private readonly listeners = new Set<PlayerStatsListener>();
@@ -51,20 +60,70 @@ export class PlayerStats {
     return Math.round(50 + (this.level - 1) * 35 + Math.pow(this.level - 1, 1.5) * 15);
   }
 
-  /** Effective melee damage combining equipped weapon power + level progression bonus */
-  getMeleeDamage(weaponAttackPower: number): number {
-    return Math.max(1, weaponAttackPower + this.bonusAttackPower);
+  getSkillRank(id: SkillId): number {
+    return Math.max(0, Math.floor(this.skillRanks[id] ?? 0));
   }
 
-  /** Awards combat/adventuring XP, automatically leveling up Max HP, Attack Power & Skill Points! */
+  getSkillBonuses(): PlayerSkillBonuses {
+    return computePlayerSkillBonuses(this.skillRanks);
+  }
+
+  getSpentSkillPoints(): number {
+    let total = 0;
+    for (const v of Object.values(this.skillRanks)) {
+      if (typeof v === 'number' && v > 0) total += Math.floor(v);
+    }
+    return total;
+  }
+
+  serializeSkillRanks(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(this.skillRanks)) {
+      if (typeof v === 'number' && v > 0) out[k] = Math.floor(v);
+    }
+    return out;
+  }
+
+  unlockSkill(id: SkillId): { ok: boolean; reason?: string; newRank?: number } {
+    const check = canUnlockSkill(id, this.skillRanks, this.skillPoints);
+    if (!check.ok) return { ok: false, reason: check.reason };
+    const oldMax = this.maxHp;
+    const nextRank = this.getSkillRank(id) + 1;
+    this.skillRanks[id] = nextRank;
+    this.skillPoints -= 1;
+    this.maxHp = DEFAULT_PLAYER_MAX_HP + (this.level - 1) * 15 + this.getSkillBonuses().bonusMaxHp;
+    const hpDelta = Math.max(0, this.maxHp - oldMax);
+    this.hp = Math.min(this.maxHp, this.hp + hpDelta);
+    this.emit();
+    return { ok: true, newRank: nextRank };
+  }
+
+  respecSkills(): number {
+    const refunded = this.getSpentSkillPoints();
+    if (refunded <= 0) return 0;
+    this.skillRanks = {};
+    this.skillPoints += refunded;
+    this.maxHp = DEFAULT_PLAYER_MAX_HP + (this.level - 1) * 15;
+    this.hp = Math.max(1, Math.min(this.maxHp, this.hp));
+    this.emit();
+    return refunded;
+  }
+
+  /** Effective melee damage combining equipped weapon power + level progression + Blade Mastery skill */
+  getMeleeDamage(weaponAttackPower: number): number {
+    return Math.max(1, weaponAttackPower + this.bonusAttackPower + this.getSkillBonuses().bonusMeleeAttack);
+  }
+
+  /** Awards combat/adventuring XP (scaled by Camp Vitality), leveling up Max HP, Attack Power & Skill Points! */
   addXp(amount: number): { leveledUp: boolean; newLevel: number; levelsGained: number } {
     if (amount <= 0) return { leveledUp: false, newLevel: this.level, levelsGained: 0 };
-    this.xp += Math.round(amount);
+    const mult = this.getSkillBonuses().xpGainMult;
+    this.xp += Math.round(amount * mult);
     let levelsGained = 0;
     while (this.xp >= this.xpToNextLevel) {
       this.xp -= this.xpToNextLevel;
       this.level++;
-      this.maxHp += 15;
+      this.maxHp = DEFAULT_PLAYER_MAX_HP + (this.level - 1) * 15 + this.getSkillBonuses().bonusMaxHp;
       this.hp = this.maxHp;
       this.bonusAttackPower += 2;
       this.skillPoints += 1;
@@ -80,12 +139,13 @@ export class PlayerStats {
     }
   }
 
-  /** Applies damage (respecting brief post-hit i-frames unless `bypassInvuln` is true). */
+  /** Applies damage (respecting post-hit i-frames & Iron Skin damage reduction). */
   takeDamage(amount: number, bypassInvuln = false): { applied: number; died: boolean } {
     if (amount <= 0 || this.hp <= 0) return { applied: 0, died: false };
     if (!bypassInvuln && this.invulnTimer > 0) return { applied: 0, died: false };
 
-    const dmg = Math.max(1, Math.round(amount));
+    const dr = this.getSkillBonuses().damageReductionPct;
+    const dmg = Math.max(1, Math.round(amount * (1 - dr / 100)));
     const prev = this.hp;
     this.hp = Math.max(0, this.hp - dmg);
     this.invulnTimer = HIT_INVULN_DURATION_SEC;
@@ -123,6 +183,7 @@ export class PlayerStats {
     this.xp = 0;
     this.skillPoints = 0;
     this.bonusAttackPower = 0;
+    this.skillRanks = {};
     this.invulnTimer = 0;
     this.emit();
   }
@@ -134,11 +195,25 @@ export class PlayerStats {
     xp?: number,
     skillPoints?: number,
     bonusAttackPower?: number,
+    skillRanks?: Record<string, number>,
   ): void {
     const cleanLevel = typeof level === 'number' && Number.isFinite(level) ? Math.max(1, Math.floor(level)) : 1;
-    const defaultMaxForLevel = DEFAULT_PLAYER_MAX_HP + (cleanLevel - 1) * 15;
+    const cleanRanks: Partial<Record<SkillId, number>> = {};
+    if (skillRanks && typeof skillRanks === 'object') {
+      for (const [k, rawVal] of Object.entries(skillRanks)) {
+        if (!isSkillId(k) || typeof rawVal !== 'number' || !Number.isFinite(rawVal)) continue;
+        const maxR = getSkillDef(k).maxRank;
+        const clamped = Math.max(0, Math.min(maxR, Math.floor(rawVal)));
+        if (clamped > 0) cleanRanks[k] = clamped;
+      }
+    }
+    this.skillRanks = cleanRanks;
+    const skillHpBonus = this.getSkillBonuses().bonusMaxHp;
+    const defaultMaxForLevel = DEFAULT_PLAYER_MAX_HP + (cleanLevel - 1) * 15 + skillHpBonus;
     const cleanMax =
-      typeof maxHp === 'number' && Number.isFinite(maxHp) ? Math.max(10, Math.round(maxHp)) : defaultMaxForLevel;
+      typeof maxHp === 'number' && Number.isFinite(maxHp)
+        ? Math.max(defaultMaxForLevel, Math.round(maxHp))
+        : defaultMaxForLevel;
     const cleanHp =
       typeof hp === 'number' && Number.isFinite(hp) ? Math.max(1, Math.min(cleanMax, Math.round(hp))) : cleanMax;
     this.level = cleanLevel;
