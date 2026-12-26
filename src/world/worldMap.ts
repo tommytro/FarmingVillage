@@ -26,242 +26,55 @@ import {
   generateWorldBlueprint,
   sampleProceduralWaterAt,
   type FortressGateSpec,
-  type FortressOutlineSpec,
   type GeneratedWorldBlueprint,
-  type WaterBodySpec,
 } from '../sim/worldGen';
 import type { WorldMapState } from '../sim/worldMapState';
 import type { ShadowLightState } from './environment';
 import type { WalkableWorld } from './interiorScene';
 import { classifyForestGroundAt, ForestTerrainStreamer } from './terrainBaker';
+import {
+  findSafeWorldSpawnPosition,
+  isNearPondShoreTile,
+  isWorldPositionBlockedForSpawn,
+  resolveWorldMovement,
+  type WorldCollisionContext,
+} from './map/collision';
+import { buildCartographySnapshot, drawPropDamageCracks, drawWorldDebugHitboxes } from './map/overlays';
+import {
+  redrawStakedPlansOnMap,
+  updateChestPreviewOnMap,
+  updateFarmPreviewOnMap,
+  updatePlacementPreviewOnMap,
+  updateSaplingPreviewOnMap,
+  validateChestPlacementOnMap,
+  validateFarmActionOnMap,
+  validatePlanPlacementOnMap,
+  validateSaplingPlantingOnMap,
+  type WorldPlacementContext,
+} from './map/placement';
+import {
+  CAMPFIRE_FLAME_SOCKET,
+  getMaxHpForPropKind,
+  isChoppablePropKind,
+  isMinablePropKind,
+  SPRITE_COLLIDERS,
+  type BuildingDoorway,
+  type ChopResult,
+  type FarmActionValidation,
+  type FarmPlotVisual,
+  type ForageResult,
+  type GroundKind,
+  type MapTile,
+  type MeadowGrassTuft,
+  type MineResult,
+  type PlacedPlanVisual,
+  type PlacementValidation,
+  type PropDef,
+  type SaplingValidation,
+  type SpawnedProp,
+} from './map/types';
 
-export interface BuildingDoorway {
-  buildingId: string;
-  interiorId: string;
-  label: string;
-  /** Exact doorway trigger center in world pixels (outside the building entrance) */
-  doorWorldX: number;
-  doorWorldY: number;
-  triggerRadiusPx: number;
-  /** Safe return position in overworld tile coords when exiting the building */
-  returnTx: number;
-  returnTy: number;
-  returnFacing: FacingDir;
-}
-
-export type GroundKind = 'grass' | 'moss' | 'dirt' | 'stones';
-
-export interface MapTile {
-  kind: GroundKind;
-  elevation: 0;
-  solid: boolean;
-}
-
-export interface RawColliderSpec {
-  /** Exact center in UNPADDED raw PNG pixel coordinates (immune to cast-shadow padding!) */
-  cx: number;
-  cy: number;
-  /** Tight 2:1 isometric ellipse radii in logical pixels */
-  rx: number;
-  ry: number;
-}
-
-/** Pixel-measured ground footprint colliders inside unpadded public/assets/sprites/*.png (1:1 Human Scale!) */
-const SPRITE_COLLIDERS: Partial<Record<PropDef['kind'], RawColliderSpec>> = {
-  campTent: { cx: 84, cy: 94, rx: 54, ry: 26 },
-  largeTent: { cx: 113, cy: 124, rx: 77, ry: 37 },
-  constructionScaffolding: { cx: 95, cy: 142, rx: 68, ry: 32 },
-  smallHouse: { cx: 154, cy: 189, rx: 117, ry: 54 },
-  campfire: { cx: 21, cy: 45, rx: 17, ry: 8 },
-  campBench: { cx: 34, cy: 31, rx: 28, ry: 13 },
-  campSupplies: { cx: 28, cy: 32, rx: 21, ry: 11 },
-  storageChest: { cx: 16, cy: 23, rx: 14, ry: 7 },
-  workbench: { cx: 42, cy: 51, rx: 38, ry: 17 },
-  townTaskBoard: { cx: 29, cy: 65, rx: 24, ry: 11 },
-  captivePost: { cx: 11.5, cy: 38, rx: 10, ry: 5 },
-  banditTreasureChest: { cx: 17, cy: 25, rx: 16, ry: 8 },
-  caveEntranceMossy: { cx: 84, cy: 120, rx: 52, ry: 22 },
-  caveEntranceCrag: { cx: 72, cy: 124, rx: 46, ry: 22 },
-  mountainCragMossy: { cx: 84, cy: 104, rx: 64, ry: 28 },
-  mountainCragSlate: { cx: 87, cy: 112, rx: 68, ry: 30 },
-  boulderCluster: { cx: 28, cy: 31, rx: 21, ry: 10 },
-  ironOreNode: { cx: 28, cy: 31, rx: 21, ry: 10 },
-  fallenLog: { cx: 29, cy: 31, rx: 24, ry: 11 },
-  treeStump: { cx: 25, cy: 27, rx: 13, ry: 6.5 },
-  forestOak: { cx: 50, cy: 124, rx: 12, ry: 6 },
-  forestWoodland: { cx: 48, cy: 109, rx: 11, ry: 5.5 },
-  forestPine: { cx: 37, cy: 118, rx: 10, ry: 5 },
-  cypressTree: { cx: 14, cy: 89, rx: 6.5, ry: 3.5 },
-  youngTree: { cx: 26, cy: 52, rx: 7, ry: 3.5 },
-};
-
-export interface PropDef {
-  id: string;
-  kind:
-    | 'campTent'
-    | 'largeTent'
-    | 'constructionScaffolding'
-    | 'smallHouse'
-    | 'campfire'
-    | 'campBench'
-    | 'campSupplies'
-    | 'storageChest'
-    | 'workbench'
-    | 'townTaskBoard'
-    | 'captivePost'
-    | 'palisadeWall'
-    | 'banditGateClosed'
-    | 'banditGateOpen'
-    | 'stoneFortWall'
-    | 'stoneGateClosed'
-    | 'stoneGateOpen'
-    | 'banditTreasureChest'
-    | 'caveEntranceMossy'
-    | 'caveEntranceCrag'
-    | 'mountainCragMossy'
-    | 'mountainCragSlate'
-    | 'pondCattails'
-    | 'pondLilyPads'
-    | 'boulderCluster'
-    | 'ironOreNode'
-    | 'fallenLog'
-    | 'treeStump'
-    | 'forestOak'
-    | 'forestWoodland'
-    | 'forestPine'
-    | 'cypressTree'
-    | 'berryBush'
-    | 'berryBushEmpty'
-    | 'plantedSapling'
-    | 'youngTree'
-    | 'fernFlowers'
-    | 'mushrooms';
-  tx: number;
-  ty: number;
-  anchorX: number;
-  anchorY: number;
-  flipX?: boolean;
-  depthBias?: number;
-  occluder?: boolean;
-  occludeBox?: { dx: number; dy: number; w: number; h: number };
-}
-
-export interface PlacementValidation {
-  valid: boolean;
-  reason: string;
-  gridTx: number;
-  gridTy: number;
-  centerTx: number;
-  centerTy: number;
-}
-
-interface PlacedPlanVisual {
-  id: string;
-  defId: BuildingDefId;
-  gridTx: number;
-  gridTy: number;
-  w: number;
-  h: number;
-  facing: BuildingFacing;
-}
-
-export interface SpawnedProp {
-  def: PropDef;
-  sprite: Sprite;
-  /** Rigid 1:1 ground-contour Contact AO (NEVER detaches or skews away from angled walls!) */
-  contactShadowSprite?: Sprite;
-  /** Directional upper-left sun Cast Shadow (softens dynamically with Time of Day & Weather) */
-  castShadowSprite?: Sprite;
-  grassFringeSprite?: Sprite;
-  fringeBaseX?: number;
-  glowSprite?: Sprite;
-  baseX: number;
-  baseY: number;
-  /** Resolved world-pixel collider center (computed from unpadded PNG top-left + SPRITE_COLLIDERS!) */
-  colX: number;
-  colY: number;
-  colRx: number;
-  colRy: number;
-  hp: number;
-  maxHp: number;
-  shakeTimer: number;
-  /** Seconds remaining until an empty berry bush regrows ripe berries */
-  berryRegrowTimer: number;
-  /** Seconds remaining until a planted sapling / young tree advances to its next growth stage */
-  growthTimer: number;
-  removed: boolean;
-}
-
-interface MeadowGrassTuft {
-  sprite: Sprite;
-  baseX: number;
-  baseY: number;
-  phase: number;
-  bend: number;
-}
-
-export interface ChopResult {
-  hitWorldX: number;
-  hitWorldY: number;
-  felled: boolean;
-  wasStump: boolean;
-  clearedKind: PropDef['kind'];
-  drops: Array<{ itemId: ItemId; count: number }>;
-  dropTx: number;
-  dropTy: number;
-}
-
-export interface ForageResult {
-  kind: 'berryBush' | 'mushrooms';
-  hitWorldX: number;
-  hitWorldY: number;
-  drops: Array<{ itemId: ItemId; count: number }>;
-  dropTx: number;
-  dropTy: number;
-}
-
-export interface SaplingValidation {
-  valid: boolean;
-  reason: string;
-  tileTx: number;
-  tileTy: number;
-  centerTx: number;
-  centerTy: number;
-}
-
-export interface FarmActionValidation {
-  valid: boolean;
-  reason: string;
-  tileTx: number;
-  tileTy: number;
-  centerTx: number;
-  centerTy: number;
-  isPondRefill?: boolean;
-}
-
-interface FarmPlotVisual {
-  tileTx: number;
-  tileTy: number;
-  soilSprite: Sprite;
-  cropSprite?: Sprite;
-  isMature: boolean;
-  baseX: number;
-  baseY: number;
-  phase: number;
-}
-
-export interface MineResult {
-  hitWorldX: number;
-  hitWorldY: number;
-  shattered: boolean;
-  isIron: boolean;
-  drops: Array<{ itemId: ItemId; count: number }>;
-  dropTx: number;
-  dropTy: number;
-}
-
-/** Exact flame pixel socket measured inside public/assets/sprites/campfire.png (43x58) */
-const CAMPFIRE_FLAME_SOCKET = { x: 21, y: 36 };
+export * from './map/types';
 
 export class WorldMap implements WalkableWorld {
   readonly width = 180;
@@ -986,47 +799,39 @@ export class WorldMap implements WalkableWorld {
   }
 
   private getMaxHpForKind(kind: PropDef['kind']): number {
-    switch (kind) {
-      case 'forestOak':
-      case 'forestWoodland':
-      case 'forestPine':
-        return 3; // 2 visible trunk crack stages -> fells cleanly on 3rd chop!
-      case 'cypressTree':
-      case 'treeStump':
-      case 'youngTree':
-      case 'berryBush':
-      case 'berryBushEmpty':
-        return 2; // 1 visible crack/slash stage -> clears cleanly on 2nd chop!
-      case 'fallenLog':
-        return 3; // 2 visible log chop crack stages -> clears cleanly on 3rd chop!
-      case 'plantedSapling':
-        return 1; // Uproots in 1 quick axe swing if the player changes their mind!
-      case 'boulderCluster':
-        return 3; // 2 visible stone fracture stages -> shatters cleanly on 3rd pickaxe strike!
-      case 'ironOreNode':
-        return 4; // 3 visible fracture stages -> rich ironstone shatters on 4th pickaxe strike!
-      default:
-        return 0;
-    }
+    return getMaxHpForPropKind(kind);
   }
 
   private isChoppableKind(kind: PropDef['kind']): boolean {
-    return (
-      kind === 'forestOak' ||
-      kind === 'forestWoodland' ||
-      kind === 'forestPine' ||
-      kind === 'cypressTree' ||
-      kind === 'treeStump' ||
-      kind === 'fallenLog' ||
-      kind === 'berryBush' ||
-      kind === 'berryBushEmpty' ||
-      kind === 'plantedSapling' ||
-      kind === 'youngTree'
-    );
+    return isChoppablePropKind(kind);
   }
 
   private isMinableKind(kind: PropDef['kind']): boolean {
-    return kind === 'boulderCluster' || kind === 'ironOreNode';
+    return isMinablePropKind(kind);
+  }
+
+  private collisionCtx(): WorldCollisionContext {
+    return {
+      width: this.width,
+      height: this.height,
+      cameraBounds: this.cameraBounds,
+      playerCollider: this.playerCollider,
+      blueprint: this.blueprint,
+      spawnedProps: this.spawnedProps,
+      openGateIds: this.openGateIds,
+    };
+  }
+
+  private placementCtx(): WorldPlacementContext {
+    return {
+      ...this.collisionCtx(),
+      envTextures: this.envTextures,
+      placementGridGfx: this.placementGridGfx,
+      placementGhostSprite: this.placementGhostSprite,
+      stakedPlanLayer: this.stakedPlanLayer,
+      placedPlans: this.placedPlans,
+      sampleGroundKind: (wx, wy) => this.sampleGroundKind(wx, wy),
+    };
   }
 
   private removePropCleanly(sp: SpawnedProp): void {
@@ -1397,113 +1202,9 @@ export class WorldMap implements WalkableWorld {
     buildings: BuildingManager,
     farm?: FarmManager,
   ): PlacementValidation {
-    const def = BUILDING_DEFS[defId];
-    const tTarget = def.tiers[1] ?? def.tiers[0];
-    const w = tTarget.footprintTiles.w;
-    const h = tTarget.footprintTiles.h;
-    const centerTx = gridTx + w / 2;
-    const centerTy = gridTy + h / 2;
-
-    const fail = (reason: string): PlacementValidation => ({
-      valid: false,
-      reason,
-      gridTx,
-      gridTy,
-      centerTx,
-      centerTy,
-    });
-
-    // 1. Near-player reach (~6.2 tiles)
-    if (Math.hypot(centerTx - playerTx, centerTy - playerTy) > 6.2) {
-      return fail('Too far — move closer');
-    }
-
-    // 2. Playable clearing & forest world bounds
-    const centerScr = tileToScreen(centerTx, centerTy, 0);
-    if (
-      gridTx < 10 ||
-      gridTy < 10 ||
-      gridTx + w > this.width - 10 ||
-      gridTy + h > this.height - 10 ||
-      centerScr.x < this.cameraBounds.minX + 120 ||
-      centerScr.x > this.cameraBounds.maxX - 120 ||
-      centerScr.y < this.cameraBounds.minY + 120 ||
-      centerScr.y > this.cameraBounds.maxY - 120
-    ) {
-      return fail('Out of buildable bounds');
-    }
-
-    // 3. Procedural Pond & Highland Lake shoreline check (sample footprint points against all water bodies)
-    for (let dy = 0; dy <= h; dy += 0.5) {
-      for (let dx = 0; dx <= w; dx += 0.5) {
-        const ws = sampleProceduralWaterAt(
-          this.blueprint.waterBodies,
-          gridTx + dx,
-          gridTy + dy,
-          this.blueprint.seedHash,
-        );
-        if (ws.inWater || ws.inShore) {
-          return fail(ws.body?.kind === 'lake' ? 'Blocked by Lake' : 'Blocked by Pond');
-        }
-      }
-    }
-
-    // 4. Existing buildings & staked plans overlap check
-    for (const inst of buildings.getAll()) {
-      const bDef = BUILDING_DEFS[inst.defId];
-      const bTier = bDef.tiers[Math.min(inst.tier, bDef.tiers.length - 1)];
-      const bw = bTier.footprintTiles.w;
-      const bh = bTier.footprintTiles.h;
-      const bx0 = bDef.placeableOnGrid ? inst.tx : inst.tx - bw / 2;
-      const by0 = bDef.placeableOnGrid ? inst.ty : inst.ty - bh / 2;
-      if (gridTx < bx0 + bw + 0.3 && gridTx + w + 0.3 > bx0 && gridTy < by0 + bh + 0.3 && gridTy + h + 0.3 > by0) {
-        return fail('Blocked by Building');
-      }
-    }
-
-    // 5. ALL solid & resource-bearing props block until manually cleared (only cosmetic `fernFlowers` auto-clears!)
-    const padTiles = 0.22;
-    for (const sp of this.spawnedProps) {
-      if (sp.removed || sp.def.kind === 'fernFlowers') continue;
-      // Compute prop's exact tile position from its grounded socket (or def.tx/ty for non-colliding berry bushes/mushrooms)
-      const pt = sp.colRx > 0 ? screenToTile(sp.colX, sp.colY, 0) : { x: sp.def.tx, y: sp.def.ty };
-      const extraR = sp.colRx > 0 ? Math.max(0.35, sp.colRx / 46) : 0.45;
-      if (
-        pt.x >= gridTx - padTiles - extraR &&
-        pt.x <= gridTx + w + padTiles + extraR &&
-        pt.y >= gridTy - padTiles - extraR &&
-        pt.y <= gridTy + h + padTiles + extraR
-      ) {
-        const k = sp.def.kind;
-        if (k === 'forestOak' || k === 'forestWoodland' || k === 'forestPine' || k === 'cypressTree') {
-          return fail('Blocked by Tree (chop with Axe)');
-        }
-        if (k === 'treeStump') return fail('Blocked by Stump (clear with Axe)');
-        if (k === 'boulderCluster' || k === 'ironOreNode') return fail('Blocked by Rock / Ore (mine with Pickaxe)');
-        if (k === 'mushrooms') return fail('Blocked by Mushrooms (forage with E)');
-        if (k === 'berryBush' || k === 'berryBushEmpty' || k === 'fallenLog') {
-          return fail('Blocked by Obstacle (clear with Axe)');
-        }
-        if (k === 'plantedSapling' || k === 'youngTree') return fail('Blocked by Sapling (clear with Axe)');
-        return fail('Blocked by Camp Structure');
-      }
-    }
-
-    // 6. Tilled farmland plots block building placement until cleared!
-    if (farm) {
-      for (let dy = 0; dy < h; dy++) {
-        for (let dx = 0; dx < w; dx++) {
-          if (farm.hasPlot(gridTx + dx, gridTy + dy)) {
-            return fail('Blocked by Farmland (clear empty plot with Pickaxe)');
-          }
-        }
-      }
-    }
-
-    return { valid: true, reason: 'Ready to Place', gridTx, gridTy, centerTx, centerTy };
+    return validatePlanPlacementOnMap(this.placementCtx(), defId, gridTx, gridTy, playerTx, playerTy, buildings, farm);
   }
 
-  /** Renders live tile-snapped isometric grid preview, near-player range ring, doorway arrow & ghost building! */
   updatePlacementPreview(
     active: boolean,
     defId: BuildingDefId | null,
@@ -1515,103 +1216,20 @@ export class WorldMap implements WalkableWorld {
     buildings: BuildingManager,
     farm?: FarmManager,
   ): PlacementValidation | null {
-    this.placementGridGfx.clear();
-    if (!active || !defId) {
-      this.placementGhostSprite.visible = false;
-      return null;
-    }
-
-    const def = BUILDING_DEFS[defId];
-    const tTarget = def.tiers[1] ?? def.tiers[0];
-    const w = tTarget.footprintTiles.w;
-    const h = tTarget.footprintTiles.h;
-
-    const rawTile = screenToTile(mouseWorldX, mouseWorldY, 0);
-    const gridTx = Math.floor(rawTile.x - w / 2 + 0.5);
-    const gridTy = Math.floor(rawTile.y - h / 2 + 0.5);
-    const check = this.validatePlanPlacement(defId, gridTx, gridTy, playerTx, playerTy, buildings, farm);
-
-    // 1. Subtle near-player 6-tile placement range ellipse around hero
-    const pScr = tileToScreen(playerTx, playerTy, 0);
-    this.placementGridGfx
-      .ellipse(pScr.x, pScr.y, 6.2 * 34, 6.2 * 17)
-      .stroke({ color: 0xf5f2e0, width: 1, alpha: 0.24 });
-
-    // 2. Subtle surrounding isometric tile grid right around cursor so snapping feels crisp!
-    for (let gy = gridTy - 2; gy <= gridTy + h + 1; gy++) {
-      for (let gx = gridTx - 2; gx <= gridTx + w + 1; gx++) {
-        const a = tileToScreen(gx, gy, 0);
-        const b = tileToScreen(gx + 1, gy, 0);
-        const c = tileToScreen(gx + 1, gy + 1, 0);
-        const d = tileToScreen(gx, gy + 1, 0);
-        this.placementGridGfx
-          .poly([a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y])
-          .stroke({ color: 0xf5f2e0, width: 1, alpha: 0.14 });
-      }
-    }
-
-    // 3. Highlighted WxH building footprint diamond (Emerald Green = valid, Crimson Red = blocked)
-    const fillCol = check.valid ? 0x72a44c : 0xc24a44;
-    const strokeCol = check.valid ? 0xb0d676 : 0xf08878;
-    for (let dy = 0; dy < h; dy++) {
-      for (let dx = 0; dx < w; dx++) {
-        const a = tileToScreen(gridTx + dx, gridTy + dy, 0);
-        const b = tileToScreen(gridTx + dx + 1, gridTy + dy, 0);
-        const c = tileToScreen(gridTx + dx + 1, gridTy + dy + 1, 0);
-        const d = tileToScreen(gridTx + dx, gridTy + dy + 1, 0);
-        this.placementGridGfx
-          .poly([a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y])
-          .fill({ color: fillCol, alpha: 0.34 })
-          .stroke({ color: strokeCol, width: 1, alpha: 0.85 });
-      }
-    }
-
-    // 4. Crisp Doorway Direction Arrow pointing out SE or SW so orientation is unmistakable!
-    const doorBase =
-      facing === 'SE'
-        ? tileToScreen(gridTx + w, gridTy + h / 2, 0)
-        : tileToScreen(gridTx + w / 2, gridTy + h, 0);
-    const doorTip =
-      facing === 'SE'
-        ? tileToScreen(gridTx + w + 0.85, gridTy + h / 2, 0)
-        : tileToScreen(gridTx + w / 2, gridTy + h + 0.85, 0);
-    const arrowLeft =
-      facing === 'SE'
-        ? tileToScreen(gridTx + w + 0.35, gridTy + h / 2 - 0.32, 0)
-        : tileToScreen(gridTx + w / 2 + 0.32, gridTy + h + 0.35, 0);
-    const arrowRight =
-      facing === 'SE'
-        ? tileToScreen(gridTx + w + 0.35, gridTy + h / 2 + 0.32, 0)
-        : tileToScreen(gridTx + w / 2 - 0.32, gridTy + h + 0.35, 0);
-    this.placementGridGfx
-      .moveTo(doorBase.x, doorBase.y)
-      .lineTo(doorTip.x, doorTip.y)
-      .stroke({ color: 0xf6d878, width: 2, alpha: 0.95 });
-    this.placementGridGfx
-      .poly([doorTip.x, doorTip.y, arrowLeft.x, arrowLeft.y, arrowRight.x, arrowRight.y])
-      .fill({ color: 0xf6d878, alpha: 0.95 });
-
-    // 5. Translucent building ghost sprite showing exact visual size & SE/SW flip!
-    const ghostTex = this.envTextures[tTarget.exteriorPropKind];
-    const centerPos = tileToScreen(check.centerTx, check.centerTy, 0);
-    this.placementGhostSprite.texture = ghostTex;
-    this.placementGhostSprite.anchor.set(0.5, tTarget.exteriorPropKind === 'smallHouse' ? 0.86 : 0.92);
-    this.placementGhostSprite.scale.set(facing === 'SW' ? -1 : 1, 1);
-    this.placementGhostSprite.x = Math.round(centerPos.x);
-    this.placementGhostSprite.y = Math.round(centerPos.y);
-    this.placementGhostSprite.tint = check.valid ? 0xd8f8c4 : 0xff9a8a;
-    this.placementGhostSprite.alpha = 0.62;
-    this.placementGhostSprite.visible = true;
-
-    return check;
+    return updatePlacementPreviewOnMap(
+      this.placementCtx(),
+      active,
+      defId,
+      facing,
+      mouseWorldX,
+      mouseWorldY,
+      playerTx,
+      playerTy,
+      buildings,
+      farm,
+    );
   }
 
-  /**
-   * Validates planting a Tree Sapling on an isometric tile near the player:
-   * - Within 4.0 tiles of the hero
-   * - Open Highland `grass` or `moss` (never sandy camp dirt, stepping stones, or pond water)
-   * - Clear of buildings, staked plans, trees, rocks, and other plants/obstacles
-   */
   validateSaplingPlanting(
     worldX: number,
     worldY: number,
@@ -1619,76 +1237,9 @@ export class WorldMap implements WalkableWorld {
     playerTy: number,
     buildings: BuildingManager,
   ): SaplingValidation {
-    const rawTile = screenToTile(worldX, worldY, 0);
-    const tileTx = Math.floor(rawTile.x);
-    const tileTy = Math.floor(rawTile.y);
-    const centerTx = tileTx + 0.5;
-    const centerTy = tileTy + 0.5;
-
-    const fail = (reason: string): SaplingValidation => ({
-      valid: false,
-      reason,
-      tileTx,
-      tileTy,
-      centerTx,
-      centerTy,
-    });
-
-    if (Math.hypot(centerTx - playerTx, centerTy - playerTy) > 4.0) {
-      return fail('Move closer to plant');
-    }
-
-    const centerPos = tileToScreen(centerTx, centerTy, 0);
-    if (
-      tileTx < 10 ||
-      tileTy < 10 ||
-      tileTx >= this.width - 10 ||
-      tileTy >= this.height - 10 ||
-      centerPos.x < this.cameraBounds.minX + 80 ||
-      centerPos.x > this.cameraBounds.maxX - 80 ||
-      centerPos.y < this.cameraBounds.minY + 80 ||
-      centerPos.y > this.cameraBounds.maxY - 80
-    ) {
-      return fail('Out of plantable bounds');
-    }
-
-    const ws = sampleProceduralWaterAt(this.blueprint.waterBodies, centerTx, centerTy, this.blueprint.seedHash);
-    if (ws.inWater || ws.inShore) {
-      return fail('Cannot plant in water or shoreline');
-    }
-
-    const gKind = this.sampleGroundKind(centerPos.x, centerPos.y);
-    if (gKind !== 'grass' && gKind !== 'moss') {
-      return fail('Plant saplings on open grass or moss');
-    }
-
-    // Keep clear of buildings & staked building plans
-    for (const inst of buildings.getAll()) {
-      const bDef = BUILDING_DEFS[inst.defId];
-      const bTier = bDef.tiers[Math.min(inst.tier, bDef.tiers.length - 1)];
-      const bw = bTier.footprintTiles.w;
-      const bh = bTier.footprintTiles.h;
-      const bx0 = bDef.placeableOnGrid ? inst.tx : inst.tx - bw / 2;
-      const by0 = bDef.placeableOnGrid ? inst.ty : inst.ty - bh / 2;
-      if (centerTx >= bx0 - 0.35 && centerTx <= bx0 + bw + 0.35 && centerTy >= by0 - 0.35 && centerTy <= by0 + bh + 0.35) {
-        return fail('Too close to a building or plan');
-      }
-    }
-
-    // Keep clear of all other non-cosmetic props
-    for (const sp of this.spawnedProps) {
-      if (sp.removed || sp.def.kind === 'fernFlowers') continue;
-      const pt = sp.colRx > 0 ? screenToTile(sp.colX, sp.colY, 0) : { x: sp.def.tx, y: sp.def.ty };
-      const minDist = sp.colRx > 0 ? Math.max(0.7, sp.colRx / 34) : 0.72;
-      if (Math.hypot(centerTx - pt.x, centerTy - pt.y) < minDist) {
-        return fail('Space occupied by another plant or obstacle');
-      }
-    }
-
-    return { valid: true, reason: 'Ready to Plant Sapling', tileTx, tileTy, centerTx, centerTy };
+    return validateSaplingPlantingOnMap(this.placementCtx(), worldX, worldY, playerTx, playerTy, buildings);
   }
 
-  /** Renders live 1-tile isometric sapling planting preview when `Tree Sapling` is selected on Quickbar */
   updateSaplingPreview(
     active: boolean,
     worldX: number,
@@ -1697,70 +1248,13 @@ export class WorldMap implements WalkableWorld {
     playerTy: number,
     buildings: BuildingManager,
   ): SaplingValidation | null {
-    this.placementGridGfx.clear();
-    if (!active) {
-      this.placementGhostSprite.visible = false;
-      return null;
-    }
-
-    const check = this.validateSaplingPlanting(worldX, worldY, playerTx, playerTy, buildings);
-
-    // Subtle 4-tile planting reach ring around hero
-    const pScr = tileToScreen(playerTx, playerTy, 0);
-    this.placementGridGfx
-      .ellipse(pScr.x, pScr.y, 4.0 * 34, 4.0 * 17)
-      .stroke({ color: 0xf5f2e0, width: 1, alpha: 0.18 });
-
-    // Highlighted 1x1 isometric tile diamond (Emerald Green = plantable grass/moss, Crimson Red = invalid)
-    const fillCol = check.valid ? 0x72a44c : 0xc24a44;
-    const strokeCol = check.valid ? 0xb0d676 : 0xf08878;
-    const a = tileToScreen(check.tileTx, check.tileTy, 0);
-    const b = tileToScreen(check.tileTx + 1, check.tileTy, 0);
-    const c = tileToScreen(check.tileTx + 1, check.tileTy + 1, 0);
-    const d = tileToScreen(check.tileTx, check.tileTy + 1, 0);
-    this.placementGridGfx
-      .poly([a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y])
-      .fill({ color: fillCol, alpha: 0.32 })
-      .stroke({ color: strokeCol, width: 1, alpha: 0.88 });
-
-    // Translucent planted sapling preview sprite seated on the tile center
-    const centerPos = tileToScreen(check.centerTx, check.centerTy, 0);
-    this.placementGhostSprite.texture = this.envTextures.plantedSapling;
-    this.placementGhostSprite.anchor.set(0.5, 0.88);
-    this.placementGhostSprite.scale.set(1, 1);
-    this.placementGhostSprite.x = Math.round(centerPos.x);
-    this.placementGhostSprite.y = Math.round(centerPos.y);
-    this.placementGhostSprite.tint = check.valid ? 0xd8f8c4 : 0xff9a8a;
-    this.placementGhostSprite.alpha = 0.72;
-    this.placementGhostSprite.visible = true;
-
-    return check;
+    return updateSaplingPreviewOnMap(this.placementCtx(), active, worldX, worldY, playerTx, playerTy, buildings);
   }
 
-  /** Checks whether the hero is standing beside ANY procedural Pond or Lake shoreline to refill their Watering Can */
   isNearPondShore(playerTx: number, playerTy: number): boolean {
-    const centerSample = sampleProceduralWaterAt(this.blueprint.waterBodies, playerTx, playerTy, this.blueprint.seedHash);
-    if (centerSample.inWater || centerSample.inShore) return true;
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      const s = sampleProceduralWaterAt(
-        this.blueprint.waterBodies,
-        playerTx + Math.cos(a) * 1.45,
-        playerTy + Math.sin(a) * 1.45,
-        this.blueprint.seedHash,
-      );
-      if (s.inWater) return true;
-    }
-    return false;
+    return isNearPondShoreTile(this.collisionCtx(), playerTx, playerTy);
   }
 
-  /** Checks if a world point lies over ANY procedural Pond or Lake water */
-  private isPointOverPond(wx: number, wy: number): boolean {
-    const t = screenToTile(wx, wy, 0);
-    return sampleProceduralWaterAt(this.blueprint.waterBodies, t.x, t.y, this.blueprint.seedHash).inWater;
-  }
-
-  /** Validates Garden Hoe tilling, Watering Can watering/refill, or Crop Seed planting on a 1x1 isometric tile */
   validateFarmAction(
     mode: 'till' | 'water' | 'seed',
     worldX: number,
@@ -1770,115 +1264,9 @@ export class WorldMap implements WalkableWorld {
     buildings: BuildingManager,
     farm: FarmManager,
   ): FarmActionValidation {
-    const rawTile = screenToTile(worldX, worldY, 0);
-    const tileTx = Math.floor(rawTile.x);
-    const tileTy = Math.floor(rawTile.y);
-    const centerTx = tileTx + 0.5;
-    const centerTy = tileTy + 0.5;
-    const centerPos = tileToScreen(centerTx, centerTy, 0);
-
-    const fail = (reason: string): FarmActionValidation => ({
-      valid: false,
-      reason,
-      tileTx,
-      tileTy,
-      centerTx,
-      centerTy,
-    });
-
-    // Pond refill check takes priority when holding Watering Can near the Forest Pond!
-    if (mode === 'water' && (this.isPointOverPond(worldX, worldY) || this.isNearPondShore(playerTx, playerTy))) {
-      if (this.isNearPondShore(playerTx, playerTy) && !farm.hasPlot(tileTx, tileTy)) {
-        return {
-          valid: true,
-          reason: 'Refill Watering Can at Pond',
-          tileTx,
-          tileTy,
-          centerTx,
-          centerTy,
-          isPondRefill: true,
-        };
-      }
-      if (this.isPointOverPond(worldX, worldY)) {
-        return this.isNearPondShore(playerTx, playerTy)
-          ? {
-              valid: true,
-              reason: 'Refill Watering Can at Pond',
-              tileTx,
-              tileTy,
-              centerTx,
-              centerTy,
-              isPondRefill: true,
-            }
-          : fail('Walk closer to the pond to refill');
-      }
-    }
-
-    if (Math.hypot(centerTx - playerTx, centerTy - playerTy) > 3.2) {
-      return fail('Move closer to farm this tile');
-    }
-
-    if (mode === 'water') {
-      if (!farm.hasPlot(tileTx, tileTy)) return fail('Water tilled farmland (or refill at Pond)');
-      if (farm.waterCharges <= 0) return fail('Watering Can empty — refill at the Forest Pond!');
-      return { valid: true, reason: 'Water Farmland', tileTx, tileTy, centerTx, centerTy };
-    }
-
-    if (mode === 'seed') {
-      const plot = farm.getPlot(tileTx, tileTy);
-      if (!plot) return fail('Till open grass with Garden Hoe (Key 5) first');
-      if (plot.cropId) return fail('A crop is already growing here');
-      return { valid: true, reason: 'Plant Crop Seeds', tileTx, tileTy, centerTx, centerTy };
-    }
-
-    // Mode: 'till' (Garden Hoe)
-    if (farm.hasPlot(tileTx, tileTy)) {
-      return fail('Soil already tilled');
-    }
-    if (
-      tileTx < 10 ||
-      tileTy < 10 ||
-      tileTx >= this.width - 10 ||
-      tileTy >= this.height - 10 ||
-      centerPos.x < this.cameraBounds.minX + 80 ||
-      centerPos.x > this.cameraBounds.maxX - 80 ||
-      centerPos.y < this.cameraBounds.minY + 80 ||
-      centerPos.y > this.cameraBounds.maxY - 80
-    ) {
-      return fail('Out of farmable bounds');
-    }
-    const ws = sampleProceduralWaterAt(this.blueprint.waterBodies, centerTx, centerTy, this.blueprint.seedHash);
-    if (ws.inWater || ws.inShore) {
-      return fail('Cannot till water or shoreline');
-    }
-    const gKind = this.sampleGroundKind(centerPos.x, centerPos.y);
-    if (gKind !== 'grass' && gKind !== 'moss') {
-      return fail('Till open grass or moss');
-    }
-    for (const inst of buildings.getAll()) {
-      const bDef = BUILDING_DEFS[inst.defId];
-      const bTier = bDef.tiers[Math.min(inst.tier, bDef.tiers.length - 1)];
-      const bw = bTier.footprintTiles.w;
-      const bh = bTier.footprintTiles.h;
-      const bx0 = bDef.placeableOnGrid ? inst.tx : inst.tx - bw / 2;
-      const by0 = bDef.placeableOnGrid ? inst.ty : inst.ty - bh / 2;
-      if (centerTx >= bx0 - 0.25 && centerTx <= bx0 + bw + 0.25 && centerTy >= by0 - 0.25 && centerTy <= by0 + bh + 0.25) {
-        return fail('Blocked by building or plan');
-      }
-    }
-    for (const sp of this.spawnedProps) {
-      if (sp.removed || sp.def.kind === 'fernFlowers') continue;
-      const pt = sp.colRx > 0 ? screenToTile(sp.colX, sp.colY, 0) : { x: sp.def.tx, y: sp.def.ty };
-      const minDist = sp.colRx > 0 ? Math.max(0.68, sp.colRx / 34) : 0.65;
-      if (Math.hypot(centerTx - pt.x, centerTy - pt.y) < minDist) {
-        return fail('Clear obstacle first');
-      }
-    }
-
-    return { valid: true, reason: 'Till Soil', tileTx, tileTy, centerTx, centerTy };
+    return validateFarmActionOnMap(this.placementCtx(), mode, worldX, worldY, playerTx, playerTy, buildings, farm);
   }
 
-  /** Renders live 1-tile isometric highlight when holding Garden Hoe, Watering Can, or Crop Seeds */
   updateFarmPreview(
     active: boolean,
     mode: 'till' | 'water' | 'seed',
@@ -1889,49 +1277,7 @@ export class WorldMap implements WalkableWorld {
     buildings: BuildingManager,
     farm: FarmManager,
   ): FarmActionValidation | null {
-    this.placementGridGfx.clear();
-    if (!active) {
-      this.placementGhostSprite.visible = false;
-      return null;
-    }
-
-    const check = this.validateFarmAction(mode, worldX, worldY, playerTx, playerTy, buildings, farm);
-    const fillCol = check.isPondRefill ? 0x528c94 : check.valid ? 0x72a44c : 0xc24a44;
-    const strokeCol = check.isPondRefill ? 0x92c8c8 : check.valid ? 0xb0d676 : 0xf08878;
-
-    const a = tileToScreen(check.tileTx, check.tileTy, 0);
-    const b = tileToScreen(check.tileTx + 1, check.tileTy, 0);
-    const c = tileToScreen(check.tileTx + 1, check.tileTy + 1, 0);
-    const d = tileToScreen(check.tileTx, check.tileTy + 1, 0);
-    this.placementGridGfx
-      .poly([a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y])
-      .fill({ color: fillCol, alpha: 0.3 })
-      .stroke({ color: strokeCol, width: 1, alpha: 0.88 });
-
-    const centerPos = tileToScreen(check.centerTx, check.centerTy, 0);
-    if (mode === 'till') {
-      this.placementGhostSprite.texture = this.envTextures.soilDry;
-      this.placementGhostSprite.anchor.set(0.5, 0.5);
-      this.placementGhostSprite.scale.set(1, 1);
-      this.placementGhostSprite.x = Math.round(centerPos.x);
-      this.placementGhostSprite.y = Math.round(centerPos.y);
-      this.placementGhostSprite.tint = check.valid ? 0xd8f8c4 : 0xff9a8a;
-      this.placementGhostSprite.alpha = 0.56;
-      this.placementGhostSprite.visible = true;
-    } else if (mode === 'seed' && check.valid) {
-      this.placementGhostSprite.texture = this.envTextures.cropSeeded;
-      this.placementGhostSprite.anchor.set(0.5, 0.65);
-      this.placementGhostSprite.scale.set(1, 1);
-      this.placementGhostSprite.x = Math.round(centerPos.x);
-      this.placementGhostSprite.y = Math.round(centerPos.y);
-      this.placementGhostSprite.tint = 0xd8f8c4;
-      this.placementGhostSprite.alpha = 0.78;
-      this.placementGhostSprite.visible = true;
-    } else {
-      this.placementGhostSprite.visible = false;
-    }
-
-    return check;
+    return updateFarmPreviewOnMap(this.placementCtx(), active, mode, worldX, worldY, playerTx, playerTy, buildings, farm);
   }
 
   /** Clears cosmetic ferns/tufts when tilling a new 1x1 farm bed */
@@ -2053,7 +1399,6 @@ export class WorldMap implements WalkableWorld {
     }
   }
 
-  /** Validates placing a crafted Wooden Storage Chest (1×1 tile, near player, grass/moss/dirt/stones OK!) */
   validateChestPlacement(
     worldX: number,
     worldY: number,
@@ -2062,73 +1407,9 @@ export class WorldMap implements WalkableWorld {
     buildings: BuildingManager,
     farm: FarmManager,
   ): SaplingValidation {
-    const rawTile = screenToTile(worldX, worldY, 0);
-    const tileTx = Math.floor(rawTile.x);
-    const tileTy = Math.floor(rawTile.y);
-    const centerTx = tileTx + 0.5;
-    const centerTy = tileTy + 0.5;
-
-    const fail = (reason: string): SaplingValidation => ({
-      valid: false,
-      reason,
-      tileTx,
-      tileTy,
-      centerTx,
-      centerTy,
-    });
-
-    if (Math.hypot(centerTx - playerTx, centerTy - playerTy) > 4.2) {
-      return fail('Move closer to place chest');
-    }
-
-    const centerPos = tileToScreen(centerTx, centerTy, 0);
-    if (
-      tileTx < 10 ||
-      tileTy < 10 ||
-      tileTx >= this.width - 10 ||
-      tileTy >= this.height - 10 ||
-      centerPos.x < this.cameraBounds.minX + 80 ||
-      centerPos.x > this.cameraBounds.maxX - 80 ||
-      centerPos.y < this.cameraBounds.minY + 80 ||
-      centerPos.y > this.cameraBounds.maxY - 80
-    ) {
-      return fail('Out of placeable bounds');
-    }
-
-    const ws = sampleProceduralWaterAt(this.blueprint.waterBodies, centerTx, centerTy, this.blueprint.seedHash);
-    if (ws.inWater || ws.inShore) {
-      return fail('Cannot place in water or shoreline');
-    }
-
-    if (farm.hasPlot(tileTx, tileTy)) {
-      return fail('Blocked by tilled farmland');
-    }
-
-    for (const inst of buildings.getAll()) {
-      const bDef = BUILDING_DEFS[inst.defId];
-      const bTier = bDef.tiers[Math.min(inst.tier, bDef.tiers.length - 1)];
-      const bw = bTier.footprintTiles.w;
-      const bh = bTier.footprintTiles.h;
-      const bx0 = bDef.placeableOnGrid ? inst.tx : inst.tx - bw / 2;
-      const by0 = bDef.placeableOnGrid ? inst.ty : inst.ty - bh / 2;
-      if (centerTx >= bx0 - 0.2 && centerTx <= bx0 + bw + 0.2 && centerTy >= by0 - 0.2 && centerTy <= by0 + bh + 0.2) {
-        return fail('Blocked by building or plan');
-      }
-    }
-
-    for (const sp of this.spawnedProps) {
-      if (sp.removed || sp.def.kind === 'fernFlowers') continue;
-      const pt = sp.colRx > 0 ? screenToTile(sp.colX, sp.colY, 0) : { x: sp.def.tx, y: sp.def.ty };
-      const minDist = sp.colRx > 0 ? Math.max(0.7, sp.colRx / 34) : 0.65;
-      if (Math.hypot(centerTx - pt.x, centerTy - pt.y) < minDist) {
-        return fail('Space occupied by obstacle');
-      }
-    }
-
-    return { valid: true, reason: 'Ready to Place Chest', tileTx, tileTy, centerTx, centerTy };
+    return validateChestPlacementOnMap(this.placementCtx(), worldX, worldY, playerTx, playerTy, buildings, farm);
   }
 
-  /** Renders live 1-tile isometric preview when holding a crafted Wooden Storage Chest */
   updateChestPreview(
     active: boolean,
     worldX: number,
@@ -2138,36 +1419,7 @@ export class WorldMap implements WalkableWorld {
     buildings: BuildingManager,
     farm: FarmManager,
   ): SaplingValidation | null {
-    this.placementGridGfx.clear();
-    if (!active) {
-      this.placementGhostSprite.visible = false;
-      return null;
-    }
-
-    const check = this.validateChestPlacement(worldX, worldY, playerTx, playerTy, buildings, farm);
-    const fillCol = check.valid ? 0x72a44c : 0xc24a44;
-    const strokeCol = check.valid ? 0xb0d676 : 0xf08878;
-
-    const a = tileToScreen(check.tileTx, check.tileTy, 0);
-    const b = tileToScreen(check.tileTx + 1, check.tileTy, 0);
-    const c = tileToScreen(check.tileTx + 1, check.tileTy + 1, 0);
-    const d = tileToScreen(check.tileTx, check.tileTy + 1, 0);
-    this.placementGridGfx
-      .poly([a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y])
-      .fill({ color: fillCol, alpha: 0.3 })
-      .stroke({ color: strokeCol, width: 1, alpha: 0.88 });
-
-    const centerPos = tileToScreen(check.centerTx, check.centerTy, 0);
-    this.placementGhostSprite.texture = this.envTextures.storageChest;
-    this.placementGhostSprite.anchor.set(0.5, 0.92);
-    this.placementGhostSprite.scale.set(1, 1);
-    this.placementGhostSprite.x = Math.round(centerPos.x);
-    this.placementGhostSprite.y = Math.round(centerPos.y);
-    this.placementGhostSprite.tint = check.valid ? 0xd8f8c4 : 0xff9a8a;
-    this.placementGhostSprite.alpha = 0.72;
-    this.placementGhostSprite.visible = true;
-
-    return check;
+    return updateChestPreviewOnMap(this.placementCtx(), active, worldX, worldY, playerTx, playerTy, buildings, farm);
   }
 
   /** Synchronizes all placed overworld Wooden Storage Chests (sprites, colliders, shadows & grass fringes!) */
@@ -2473,48 +1725,8 @@ export class WorldMap implements WalkableWorld {
     this.attachPropGrassFringe(sp, Math.round(sp.baseX * 7 + sp.baseY));
   }
 
-  /** Draws crisp 1x pixel-art wooden corner stakes, taut rope perimeter & doorway marker for all unbuilt plans */
   private redrawStakedPlans(): void {
-    this.stakedPlanLayer.clear();
-    for (const plan of this.placedPlans.values()) {
-      const p0 = tileToScreen(plan.gridTx, plan.gridTy, 0);
-      const p1 = tileToScreen(plan.gridTx + plan.w, plan.gridTy, 0);
-      const p2 = tileToScreen(plan.gridTx + plan.w, plan.gridTy + plan.h, 0);
-      const p3 = tileToScreen(plan.gridTx, plan.gridTy + plan.h, 0);
-
-      // Soft foundation blueprint pad on the ground (walkable!)
-      this.stakedPlanLayer
-        .poly([p0.x, p0.y, p1.x, p1.y, p2.x, p2.y, p3.x, p3.y])
-        .fill({ color: PALETTE.dirtBase, alpha: 0.32 })
-        .stroke({ color: PALETTE.plasterLight, width: 1, alpha: 0.85 });
-
-      // Inner taut rope line
-      this.stakedPlanLayer
-        .moveTo(p0.x, p0.y - 4)
-        .lineTo(p1.x, p1.y - 4)
-        .lineTo(p2.x, p2.y - 4)
-        .lineTo(p3.x, p3.y - 4)
-        .lineTo(p0.x, p0.y - 4)
-        .stroke({ color: PALETTE.dirtLight, width: 1, alpha: 0.9 });
-
-      // 4 crisp 1x pixel wooden corner stakes with grounded shadow
-      for (const c of [p0, p1, p2, p3]) {
-        const sx = Math.round(c.x);
-        const sy = Math.round(c.y);
-        this.stakedPlanLayer.rect(sx - 1, sy, 4, 2).fill({ color: PALETTE.ink, alpha: 0.5 });
-        this.stakedPlanLayer.rect(sx - 1, sy - 7, 3, 8).fill({ color: PALETTE.ink });
-        this.stakedPlanLayer.rect(sx, sy - 6, 1, 6).fill({ color: PALETTE.woodLight });
-      }
-
-      // Doorway threshold marker on SE or SW front edge
-      const dm =
-        plan.facing === 'SE'
-          ? tileToScreen(plan.gridTx + plan.w, plan.gridTy + plan.h / 2, 0)
-          : tileToScreen(plan.gridTx + plan.w / 2, plan.gridTy + plan.h, 0);
-      this.stakedPlanLayer
-        .rect(Math.round(dm.x - 4), Math.round(dm.y - 1), 8, 3)
-        .fill({ color: PALETTE.amberBase, alpha: 0.85 });
-    }
+    redrawStakedPlansOnMap(this.stakedPlanLayer, this.placedPlans);
   }
 
   /** Auto-clears ONLY non-resource cosmetic foliage (ferns & grass tufts) inside a newly placed plan */
@@ -2922,186 +2134,16 @@ export class WorldMap implements WalkableWorld {
     return 0;
   }
 
-  /**
-   * Smooth sub-tile elliptical collision & tangential slide resolution in 2:1 screen-pixel space.
-   * Matches every tree trunk, prop base, and curved pond shoreline to the pixel—zero invisible tile forcefields!
-   */
   resolveMovement(targetTx: number, targetTy: number, fromTx?: number, fromTy?: number): { tx: number; ty: number } {
-    const pos = tileToScreen(targetTx, targetTy, 0);
-    let px = Math.max(this.cameraBounds.minX + 20, Math.min(this.cameraBounds.maxX - 20, pos.x));
-    let py = Math.max(this.cameraBounds.minY + 20, Math.min(this.cameraBounds.maxY - 20, pos.y));
-
-    const prx = this.playerCollider.rx;
-    const pry = this.playerCollider.ry;
-
-    const pushOutEllipse = (cx: number, cy: number, rx: number, ry: number) => {
-      const nx = (px - cx) / rx;
-      const ny = (py - cy) / ry;
-      const d = Math.hypot(nx, ny);
-      if (d < 1.0) {
-        if (d < 0.0001) {
-          py = cy + ry;
-        } else {
-          px = cx + (nx / d) * rx;
-          py = cy + (ny / d) * ry;
-        }
-      }
-    };
-
-    for (let iter = 0; iter < 2; iter++) {
-      // 1. Tight sub-tile trunks & camp prop bases (exact raw-PNG grounded sockets!)
-      for (const sp of this.spawnedProps) {
-        if (sp.removed || sp.colRx <= 0) continue;
-        const rx = sp.colRx + prx;
-        const ry = sp.colRy + pry;
-        if (Math.abs(px - sp.colX) >= rx || Math.abs(py - sp.colY) >= ry) continue;
-        pushOutEllipse(sp.colX, sp.colY, rx, ry);
-      }
-    }
-
-    const resolved = screenToTile(px, py, 0);
-    let rtx = resolved.x;
-    let rty = resolved.y;
-
-    // 2. Smooth organic shoreline collision against EVERY procedural Pond & Highland Lake!
-    for (let step = 0; step < 3; step++) {
-      const ws = sampleProceduralWaterAt(this.blueprint.waterBodies, rtx, rty, this.blueprint.seedHash);
-      if (!ws.inWater || !ws.body) break;
-      const eps = 0.12;
-      const fx =
-        sampleProceduralWaterAt(this.blueprint.waterBodies, rtx + eps, rty, this.blueprint.seedHash).field -
-        sampleProceduralWaterAt(this.blueprint.waterBodies, rtx - eps, rty, this.blueprint.seedHash).field;
-      const fy =
-        sampleProceduralWaterAt(this.blueprint.waterBodies, rtx, rty + eps, this.blueprint.seedHash).field -
-        sampleProceduralWaterAt(this.blueprint.waterBodies, rtx, rty - eps, this.blueprint.seedHash).field;
-      let gx = -fx;
-      let gy = -fy;
-      const gl = Math.hypot(gx, gy);
-      if (gl > 0.0001) {
-        gx /= gl;
-        gy /= gl;
-      } else {
-        const dx = rtx - ws.body.centerTx;
-        const dy = rty - ws.body.centerTy;
-        const dl = Math.hypot(dx, dy) || 1;
-        gx = dx / dl;
-        gy = dy / dl;
-      }
-      const pushDist = Math.max(0.14, (ws.field - ws.body.waterThreshold) * 1.45 + 0.08);
-      rtx += gx * pushDist;
-      rty += gy * pushDist;
-    }
-
-    // 3. Exact 2:1 isometric tile-axis collision for all procedurally placed Timber & Stone Fortress walls & gates!
-    const pushOutTileRect = (minTx: number, maxTx: number, minTy: number, maxTy: number) => {
-      if (rtx > minTx && rtx < maxTx && rty > minTy && rty < maxTy) {
-        const dLeft = rtx - minTx;
-        const dRight = maxTx - rtx;
-        const dTop = rty - minTy;
-        const dBot = maxTy - rty;
-        const m = Math.min(dLeft, dRight, dTop, dBot);
-        if (m === dLeft) rtx = minTx;
-        else if (m === dRight) rtx = maxTx;
-        else if (m === dTop) rty = minTy;
-        else rty = maxTy;
-      }
-    };
-
-    const wallPad = 0.22; // Keeps character foot collider ellipses strictly outside wall wireframes!
-    if (fromTx !== undefined && fromTy !== undefined) {
-      // Axis-separated swept wall resolution (X then Y) — mathematically prevents seam/corner/gate tunneling!
-      for (const w of this.blueprint.wallRects) {
-        if (w.gateId && this.openGateIds.has(w.gateId)) continue;
-        const wMinTx = w.minTx - wallPad;
-        const wMaxTx = w.maxTx + wallPad;
-        const wMinTy = w.minTy - wallPad;
-        const wMaxTy = w.maxTy + wallPad;
-        if (fromTy > wMinTy && fromTy < wMaxTy && rtx > wMinTx && rtx < wMaxTx) {
-          if (fromTx <= wMinTx) rtx = wMinTx;
-          else if (fromTx >= wMaxTx) rtx = wMaxTx;
-        }
-      }
-      for (const w of this.blueprint.wallRects) {
-        if (w.gateId && this.openGateIds.has(w.gateId)) continue;
-        const wMinTx = w.minTx - wallPad;
-        const wMaxTx = w.maxTx + wallPad;
-        const wMinTy = w.minTy - wallPad;
-        const wMaxTy = w.maxTy + wallPad;
-        if (rtx > wMinTx && rtx < wMaxTx && rty > wMinTy && rty < wMaxTy) {
-          if (fromTy <= wMinTy) rty = wMinTy;
-          else if (fromTy >= wMaxTy) rty = wMaxTy;
-        }
-      }
-    }
-
-    // Fallback overlap ejection (for stateless callers or pre-existing overlaps)
-    for (let pass = 0; pass < 2; pass++) {
-      for (const w of this.blueprint.wallRects) {
-        if (w.gateId && this.openGateIds.has(w.gateId)) continue;
-        const wMinTx = w.minTx - wallPad;
-        const wMaxTx = w.maxTx + wallPad;
-        const wMinTy = w.minTy - wallPad;
-        const wMaxTy = w.maxTy + wallPad;
-        if (rtx > wMinTx && rtx < wMaxTx && rty > wMinTy && rty < wMaxTy) {
-          pushOutTileRect(wMinTx, wMaxTx, wMinTy, wMaxTy);
-        }
-      }
-    }
-
-    return { tx: rtx, ty: rty };
+    return resolveWorldMovement(this.collisionCtx(), targetTx, targetTy, fromTx, fromTy);
   }
 
-  /**
-   * Returns true if `(tx, ty)` overlaps any fortress wall/gate, procedural water, solid prop/building,
-   * or falls outside walkable map bounds — used to keep all NPC & enemy spawns/respawns unobstructed.
-   */
   isPositionBlockedForSpawn(tx: number, ty: number, wallPad = 0.45): boolean {
-    if (tx < 10 || ty < 10 || tx > this.width - 10 || ty > this.height - 10) {
-      return true;
-    }
-    const pos = tileToScreen(tx, ty, 0);
-    if (
-      pos.x < this.cameraBounds.minX + 28 ||
-      pos.x > this.cameraBounds.maxX - 28 ||
-      pos.y < this.cameraBounds.minY + 28 ||
-      pos.y > this.cameraBounds.maxY - 28
-    ) {
-      return true;
-    }
-    for (const w of this.blueprint.wallRects) {
-      if (tx >= w.minTx - wallPad && tx <= w.maxTx + wallPad && ty >= w.minTy - wallPad && ty <= w.maxTy + wallPad) {
-        return true;
-      }
-    }
-    const ws = sampleProceduralWaterAt(this.blueprint.waterBodies, tx, ty, this.blueprint.seedHash);
-    if (ws.inWater) return true;
-    for (const sp of this.spawnedProps) {
-      if (sp.removed || sp.colRx <= 0) continue;
-      const rx = sp.colRx + this.playerCollider.rx + 4;
-      const ry = sp.colRy + this.playerCollider.ry + 2;
-      if (Math.hypot((pos.x - sp.colX) / rx, (pos.y - sp.colY) / ry) < 1.0) {
-        return true;
-      }
-    }
-    return false;
+    return isWorldPositionBlockedForSpawn(this.collisionCtx(), tx, ty, wallPad);
   }
 
-  /** Spirals outward from `(tx, ty)` to find the nearest guaranteed unobstructed spawn tile. */
   findSafeSpawnPosition(tx: number, ty: number, maxRadius = 8.5): { tx: number; ty: number } {
-    if (!this.isPositionBlockedForSpawn(tx, ty)) {
-      return { tx, ty };
-    }
-    for (let r = 0.5; r <= maxRadius; r += 0.5) {
-      for (let i = 0; i < 16; i++) {
-        const a = (i / 16) * Math.PI * 2;
-        const candTx = tx + Math.cos(a) * r;
-        const candTy = ty + Math.sin(a) * r;
-        if (!this.isPositionBlockedForSpawn(candTx, candTy)) {
-          return { tx: candTx, ty: candTy };
-        }
-      }
-    }
-    return this.resolveMovement(tx, ty);
+    return findSafeWorldSpawnPosition(this.collisionCtx(), tx, ty, maxRadius);
   }
 
   updateOcclusion(playerScreenX: number, playerScreenY: number, playerZIndex: number, dt: number): void {
@@ -3279,92 +2321,7 @@ export class WorldMap implements WalkableWorld {
 
       // Diegetic 2-to-3 stage pixel-art cracks carved directly onto damaged trees, stumps, logs, bushes, boulders & iron ore!
       if (sp.maxHp > 0 && sp.hp > 0 && sp.hp < sp.maxHp) {
-        const hitsTaken = sp.maxHp - sp.hp;
-        const isRock = this.isMinableKind(sp.def.kind);
-        const isStump = sp.def.kind === 'treeStump';
-        const isLog = sp.def.kind === 'fallenLog';
-        const isBush = sp.def.kind === 'berryBush' || sp.def.kind === 'berryBushEmpty';
-        const shakeDx = sp.sprite.x - sp.baseX;
-        const baseCx = sp.colRx > 0 ? sp.colX : sp.baseX;
-        const baseCy = sp.colRx > 0 ? sp.colY : sp.baseY - 8;
-        const cx = Math.round(baseCx + shakeDx);
-        const cy = Math.round(baseCy - (isRock ? 13 : isStump ? 8 : isLog ? 5 : isBush ? 8 : 10));
-
-        if (isRock) {
-          // Stage 1: Initial jagged stone fracture from upper crest down the rock face
-          const stage = sp.maxHp >= 4 ? Math.min(3, hitsTaken) : Math.min(2, hitsTaken);
-          const chipCol = sp.def.kind === 'ironOreNode' ? PALETTE.ivory : PALETTE.plasterBase;
-          this.damageBarLayer.rect(cx - 2, cy - 7, 1, 4).fill({ color: PALETTE.ink });
-          this.damageBarLayer.rect(cx - 1, cy - 4, 2, 2).fill({ color: PALETTE.ink });
-          this.damageBarLayer.rect(cx, cy - 2, 1, 4).fill({ color: PALETTE.ink });
-          this.damageBarLayer.rect(cx - 1, cy - 6, 1, 2).fill({ color: chipCol });
-          this.damageBarLayer.rect(cx + 1, cy - 2, 1, 2).fill({ color: chipCol });
-
-          // Stage 2: Deep branching fault line splitting left & right faces of the boulder
-          if (stage >= 2) {
-            this.damageBarLayer.rect(cx - 7, cy - 3, 5, 1).fill({ color: PALETTE.ink });
-            this.damageBarLayer.rect(cx - 10, cy - 2, 4, 1).fill({ color: PALETTE.ink });
-            this.damageBarLayer.rect(cx - 9, cy - 1, 3, 1).fill({ color: chipCol });
-            this.damageBarLayer.rect(cx + 1, cy - 1, 5, 1).fill({ color: PALETTE.ink });
-            this.damageBarLayer.rect(cx + 5, cy, 4, 1).fill({ color: PALETTE.ink });
-            this.damageBarLayer.rect(cx + 4, cy + 1, 3, 1).fill({ color: chipCol });
-            this.damageBarLayer.rect(cx - 1, cy + 2, 2, 4).fill({ color: PALETTE.ink });
-          }
-
-          // Stage 3 (Iron Ore heavy seam): Webbed shatter cracks ready to burst open on the next strike!
-          if (stage >= 3) {
-            this.damageBarLayer.rect(cx - 5, cy + 1, 4, 2).fill({ color: PALETTE.ink });
-            this.damageBarLayer.rect(cx - 4, cy + 2, 3, 1).fill({ color: PALETTE.brickLight });
-            this.damageBarLayer.rect(cx + 4, cy - 6, 1, 4).fill({ color: PALETTE.ink });
-            this.damageBarLayer.rect(cx + 5, cy - 5, 1, 2).fill({ color: chipCol });
-            this.damageBarLayer.rect(cx - 7, cy - 7, 2, 3).fill({ color: PALETTE.ink });
-            this.damageBarLayer.rect(cx + 2, cy + 3, 5, 1).fill({ color: PALETTE.ink });
-          }
-        } else if (isStump) {
-          // Crisp splitting crack across the cut rings of the stump
-          this.damageBarLayer.rect(cx - 5, cy - 1, 4, 1).fill({ color: PALETTE.ink });
-          this.damageBarLayer.rect(cx - 1, cy, 4, 1).fill({ color: PALETTE.ink });
-          this.damageBarLayer.rect(cx + 2, cy + 1, 4, 1).fill({ color: PALETTE.ink });
-          this.damageBarLayer.rect(cx - 4, cy, 3, 1).fill({ color: PALETTE.dirtLight });
-          this.damageBarLayer.rect(cx, cy + 1, 3, 1).fill({ color: PALETTE.dirtLight });
-        } else if (isLog) {
-          // 2-stage diagonal axe cleft across the horizontal fallen log with bright heartwood chips!
-          const stage = hitsTaken >= 2 ? 2 : 1;
-          this.damageBarLayer.rect(cx - 3, cy - 4, 2, 7).fill({ color: PALETTE.ink });
-          this.damageBarLayer.rect(cx - 2, cy - 3, 1, 5).fill({ color: PALETTE.dirtLight });
-          this.damageBarLayer.rect(cx - 1, cy - 2, 2, 4).fill({ color: PALETTE.ink });
-          if (stage >= 2) {
-            this.damageBarLayer.rect(cx - 5, cy - 5, 5, 9).fill({ color: PALETTE.ink });
-            this.damageBarLayer.rect(cx - 4, cy - 4, 3, 7).fill({ color: PALETTE.dirtLight });
-            this.damageBarLayer.rect(cx - 3, cy - 3, 2, 4).fill({ color: PALETTE.ivory });
-            this.damageBarLayer.rect(cx + 2, cy - 2, 4, 2).fill({ color: PALETTE.ink });
-            this.damageBarLayer.rect(cx - 9, cy + 1, 4, 2).fill({ color: PALETTE.ink });
-          }
-        } else if (isBush) {
-          // Pruned axe slash notch through bush branches
-          this.damageBarLayer.rect(cx - 5, cy - 2, 4, 2).fill({ color: PALETTE.ink });
-          this.damageBarLayer.rect(cx - 2, cy, 5, 2).fill({ color: PALETTE.ink });
-          this.damageBarLayer.rect(cx - 4, cy - 1, 3, 1).fill({ color: PALETTE.woodLight });
-          this.damageBarLayer.rect(cx - 1, cy + 1, 3, 1).fill({ color: PALETTE.woodLight });
-        } else {
-          const stage = sp.maxHp <= 2 ? 2 : hitsTaken >= 2 ? 2 : 1;
-          // Stage 1: Fresh diagonal axe bite on left side of trunk with exposed pale heartwood
-          this.damageBarLayer.rect(cx - 6, cy - 1, 5, 3).fill({ color: PALETTE.ink });
-          this.damageBarLayer.rect(cx - 5, cy, 4, 1).fill({ color: PALETTE.dirtLight });
-          this.damageBarLayer.rect(cx - 1, cy - 2, 2, 1).fill({ color: PALETTE.ink });
-          this.damageBarLayer.rect(cx, cy + 2, 2, 1).fill({ color: PALETTE.ink });
-
-          // Stage 2: Deep wedge cleft cutting across trunk + jagged vertical bark cracks (ready to fall!)
-          if (stage >= 2) {
-            this.damageBarLayer.rect(cx - 6, cy - 1, 10, 3).fill({ color: PALETTE.ink });
-            this.damageBarLayer.rect(cx - 5, cy, 7, 2).fill({ color: PALETTE.dirtLight });
-            this.damageBarLayer.rect(cx - 4, cy, 4, 1).fill({ color: PALETTE.ivory });
-            this.damageBarLayer.rect(cx + 3, cy - 3, 1, 2).fill({ color: PALETTE.ink });
-            this.damageBarLayer.rect(cx + 4, cy - 5, 1, 2).fill({ color: PALETTE.ink });
-            this.damageBarLayer.rect(cx - 1, cy + 2, 2, 3).fill({ color: PALETTE.ink });
-            this.damageBarLayer.rect(cx + 2, cy + 2, 1, 3).fill({ color: PALETTE.ink });
-          }
-        }
+        drawPropDamageCracks(this.damageBarLayer, sp);
       }
 
       // Crisp 1x pixel construction hammer progress bar hovering neatly above active scaffolding
@@ -3402,53 +2359,15 @@ export class WorldMap implements WalkableWorld {
     // Optional F3 Debug Hitbox Overlay (exact visual audit of trunks, props, procedural ponds/lakes, walls & player feet)
     this.debugHitboxLayer.clear();
     if (this.showDebugHitboxes) {
-      // Trace crisp cyan F3 contour around EVERY procedural Pond & Highland Lake shoreline!
-      for (const wb of this.blueprint.waterBodies) {
-        const wScr = tileToScreen(wb.centerTx, wb.centerTy, 0);
-        if (Math.abs(wScr.x - playerScreenX) > 950 || Math.abs(wScr.y - playerScreenY) > 650) continue;
-        const rMax = Math.ceil(wb.boundRadius + 1);
-        for (let ty = Math.floor(wb.centerTy - rMax); ty <= Math.ceil(wb.centerTy + rMax); ty += 0.5) {
-          for (let tx = Math.floor(wb.centerTx - rMax); tx <= Math.ceil(wb.centerTx + rMax); tx += 0.5) {
-            const ws = sampleProceduralWaterAt(this.blueprint.waterBodies, tx, ty, this.blueprint.seedHash);
-            if (ws.inWater && ws.depth < 0.14) {
-              const pt = tileToScreen(tx, ty, 0);
-              this.debugHitboxLayer.rect(Math.round(pt.x - 1), Math.round(pt.y - 1), 2, 2).fill({ color: 0x52c8e8, alpha: 0.9 });
-            }
-          }
-        }
-      }
-
-      for (const sp of this.spawnedProps) {
-        if (sp.removed || sp.colRx <= 0) continue;
-        this.debugHitboxLayer
-          .ellipse(sp.colX, sp.colY, sp.colRx, sp.colRy)
-          .stroke({ color: 0xeab444, width: 1, alpha: 0.9 });
-      }
-      for (const d of this.doorways) {
-        this.debugHitboxLayer
-          .ellipse(d.doorWorldX, d.doorWorldY, d.triggerRadiusPx, d.triggerRadiusPx / 1.6)
-          .stroke({ color: 0xff7733, width: 1, alpha: 0.95 });
-      }
-      for (const c of this.blueprint.caveEntrances) {
-        const cp = tileToScreen(c.exitReturnTx - 0.35, c.exitReturnTy - 0.35, 0);
-        this.debugHitboxLayer
-          .ellipse(cp.x, cp.y, 44, 24)
-          .stroke({ color: 0xff7733, width: 1.5, alpha: 0.95 });
-      }
-      // Draw exact Timber & Stone Fortress perimeter walls & Closed/Open Gate hitboxes!
-      const drawTileRectWire = (minTx: number, maxTx: number, minTy: number, maxTy: number, color: number) => {
-        const p1 = tileToScreen(minTx, minTy, 0);
-        const p2 = tileToScreen(maxTx, minTy, 0);
-        const p3 = tileToScreen(maxTx, maxTy, 0);
-        const p4 = tileToScreen(minTx, maxTy, 0);
-        this.debugHitboxLayer
-          .poly([p1.x, p1.y, p2.x, p2.y, p3.x, p3.y, p4.x, p4.y])
-          .stroke({ color, width: 1.5, alpha: 0.95 });
-      };
-      for (const w of this.blueprint.wallRects) {
-        const col = w.gateId ? (this.openGateIds.has(w.gateId) ? 0x62f28a : 0xff5a5a) : 0xeab444;
-        drawTileRectWire(w.minTx, w.maxTx, w.minTy, w.maxTy, col);
-      }
+      drawWorldDebugHitboxes(
+        this.debugHitboxLayer,
+        this.blueprint,
+        this.spawnedProps,
+        this.doorways,
+        this.openGateIds,
+        playerScreenX,
+        playerScreenY,
+      );
     }
   }
 
@@ -3460,42 +2379,15 @@ export class WorldMap implements WalkableWorld {
   }
 
   /** Lightweight read-only world snapshot for the interactive World Map modal */
-  getCartographySnapshot(): {
-    season: Season;
-    bounds: CameraBounds;
-    pondTile: { tx: number; ty: number };
-    waterBodies: readonly WaterBodySpec[];
-    seedHash: number;
-    worldSeed: string;
-    fortressOutlines: readonly FortressOutlineSpec[];
-    sampleGroundAtWorld: (wx: number, wy: number) => GroundKind;
-    trees: Array<{ tx: number; ty: number; isYoung: boolean }>;
-  } {
-    const trees: Array<{ tx: number; ty: number; isYoung: boolean }> = [];
-    for (const sp of this.spawnedProps) {
-      if (sp.removed) continue;
-      const k = sp.def.kind;
-      if (
-        k === 'forestOak' ||
-        k === 'forestWoodland' ||
-        k === 'forestPine' ||
-        k === 'cypressTree' ||
-        k === 'youngTree'
-      ) {
-        trees.push({ tx: sp.def.tx, ty: sp.def.ty, isYoung: k === 'youngTree' });
-      }
-    }
-    return {
-      season: this.currentSeason,
-      bounds: this.cameraBounds,
-      pondTile: this.pondTile,
-      waterBodies: this.blueprint.waterBodies,
-      seedHash: this.blueprint.seedHash,
-      worldSeed: this.blueprint.seed,
-      fortressOutlines: this.blueprint.fortressOutlines,
-      sampleGroundAtWorld: (wx: number, wy: number) => this.sampleGroundKind(wx, wy),
-      trees,
-    };
+  getCartographySnapshot(): ReturnType<typeof buildCartographySnapshot> {
+    return buildCartographySnapshot(
+      this.currentSeason,
+      this.cameraBounds,
+      this.pondTile,
+      this.blueprint,
+      this.spawnedProps,
+      (wx: number, wy: number) => this.sampleGroundKind(wx, wy),
+    );
   }
 
   /** Serializes compact world deltas (removed props, mutated stumps/bushes/damage, planted saplings, farmland, chests, dropped packs, enemies, map discovery, villagers & blended ground) */

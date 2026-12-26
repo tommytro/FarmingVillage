@@ -1,0 +1,607 @@
+import type { PixelCamera } from '../engine/camera';
+import type { InputManager } from '../engine/input';
+import { tileToScreen } from '../engine/iso';
+import type { Season } from '../engine/palette';
+import type { BuildingManager } from '../sim/buildings';
+import { isCropSeedItem, WATERING_CAN_MAX_CHARGES, type FarmManager } from '../sim/farming';
+import type { PlayerInventory } from '../sim/inventory';
+import type { DroppedPackRecord, PlayerStats } from '../sim/playerStats';
+import type { StorageManager } from '../sim/storage';
+import type { VillagerManager } from '../sim/villagers';
+import type { BuildingUi } from '../ui/buildingUi';
+import type { CraftingUi } from '../ui/craftingUi';
+import type { InventoryUi } from '../ui/inventoryUi';
+import type { MapUi } from '../ui/mapUi';
+import type { SaveMenuUi } from '../ui/saveMenuUi';
+import type { StorageUi } from '../ui/storageUi';
+import type { VillageUi } from '../ui/villageUi';
+import type { CaveScene } from '../world/caveScene';
+import type { EnvironmentSystem } from '../world/environment';
+import type { InteriorScene } from '../world/interiorScene';
+import type { PickupSystem } from '../world/pickups';
+import type { Player } from '../world/player';
+import type { FarmActionValidation, SaplingValidation, WorldMap } from '../world/worldMap';
+import type { ActiveSceneKind, SceneController } from './sceneController';
+
+export interface InteractionControllerDeps {
+  world: WorldMap;
+  player: Player;
+  input: InputManager;
+  camera: PixelCamera;
+  env: EnvironmentSystem;
+  inventory: PlayerInventory;
+  playerStats: PlayerStats;
+  buildings: BuildingManager;
+  farm: FarmManager;
+  storage: StorageManager;
+  villagers: VillagerManager;
+  pickups: PickupSystem;
+  scenes: SceneController;
+  inventoryUi: InventoryUi;
+  buildingUi: BuildingUi;
+  storageUi: StorageUi;
+  craftingUi: CraftingUi;
+  mapUi: MapUi;
+  saveMenuUi: () => SaveMenuUi;
+  villageUi: VillageUi;
+  eatItemFromSlot: (slotIdx: number) => boolean;
+  recoverDroppedPack: (pack: DroppedPackRecord) => void;
+  setSeason: (season: Season) => void;
+  saveAutosave: () => void;
+  getCurrentSeason: () => Season;
+  getActiveScene: () => ActiveSceneKind;
+  getActiveDoorway: () => { buildingId: string } | null;
+  getActiveCave: () => CaveScene | null;
+  getActiveInterior: () => InteriorScene;
+  getIsTransitioning: () => boolean;
+  getDroppedPacks: () => DroppedPackRecord[];
+  getLastFarmCheck: () => FarmActionValidation | null;
+  clearLastFarmCheck: () => void;
+  getLastChestCheck: () => SaplingValidation | null;
+  clearLastChestCheck: () => void;
+  getLastSaplingCheck: () => SaplingValidation | null;
+  clearLastSaplingCheck: () => void;
+}
+
+export function createInteractionController(deps: InteractionControllerDeps) {
+  const computeFarmTarget = (mode: 'till' | 'water' | 'seed'): FarmActionValidation => {
+    const facingVec =
+      deps.player.facing === 'SE'
+        ? { dx: 1.05, dy: 0 }
+        : deps.player.facing === 'SW'
+          ? { dx: 0, dy: 1.05 }
+          : deps.player.facing === 'NE'
+            ? { dx: 0, dy: -1.05 }
+            : { dx: -1.05, dy: 0 };
+    const fallbackPos = tileToScreen(deps.player.tx + facingVec.dx, deps.player.ty + facingVec.dy, 0);
+    const targetWorld = deps.input.hasMouse
+      ? deps.camera.clientToWorld(deps.input.mouseClientX, deps.input.mouseClientY)
+      : fallbackPos;
+    return deps.world.validateFarmAction(
+      mode,
+      targetWorld.x,
+      targetWorld.y,
+      deps.player.tx,
+      deps.player.ty,
+      deps.buildings,
+      deps.farm,
+    );
+  };
+
+  const handleContextInteract = () => {
+    if (
+      deps.getIsTransitioning() ||
+      deps.buildingUi.isOpen ||
+      deps.storageUi.isOpen ||
+      deps.craftingUi.isOpen ||
+      deps.mapUi.isOpen ||
+      deps.saveMenuUi().isOpen ||
+      deps.villageUi.isOpen
+    ) {
+      return;
+    }
+    const activeScene = deps.getActiveScene();
+    const activeCave = deps.getActiveCave();
+
+    if (activeScene === 'overworld') {
+      const nearPack = deps.world.findNearbyDroppedPack(deps.player.tx, deps.player.ty, deps.getDroppedPacks());
+      if (nearPack) {
+        deps.recoverDroppedPack(nearPack);
+        return;
+      }
+      const nearVillager = deps.villagers.findNearbyVillager(deps.player.tx, deps.player.ty);
+      if (nearVillager) {
+        if (nearVillager.status === 'captive') {
+          const res = deps.villagers.rescueCaptive(nearVillager.id);
+          if (res.rescued && res.villager) {
+            const vPos = tileToScreen(res.villager.tx, res.villager.ty, 0);
+            deps.player.spawnFarmBurst(vPos.x, vPos.y - 12, 'harvest');
+            const lvl = deps.playerStats.addXp(res.xpReward);
+            deps.player.spawnWorldNumber(vPos.x, vPos.y - 46, `+${res.xpReward} XP`, 0xb0d676);
+            if (lvl.leveledUp) deps.player.triggerLevelUpFeedback(lvl.newLevel);
+            deps.saveAutosave();
+            deps.inventoryUi.showToast(
+              `Rescued ${res.villager.name}! She joined your village and is heading back to camp (+${res.xpReward} XP)!`,
+            );
+          }
+          return;
+        }
+        deps.villageUi.openTalk(nearVillager.id);
+        return;
+      }
+      const nearGate = deps.world.findNearbyBanditGate(deps.player.tx, deps.player.ty);
+      if (nearGate) {
+        const opened = deps.world.toggleGate(nearGate.id);
+        const gPos = tileToScreen(nearGate.tx, nearGate.ty, 0);
+        deps.player.spawnBuildBurst(gPos.x, gPos.y - 16, false);
+        deps.inventoryUi.showToast(
+          opened ? `Swung open the ${nearGate.label}!` : `Barred the ${nearGate.label} shut!`,
+        );
+        return;
+      }
+      if (deps.world.findNearbyTaskBoard(deps.player.tx, deps.player.ty)) {
+        deps.villageUi.openBoard();
+        return;
+      }
+      const nearCave = deps.world.findNearbyCaveEntrance(deps.player.tx, deps.player.ty);
+      if (nearCave) {
+        deps.scenes.enterCave(nearCave);
+        return;
+      }
+      const door = deps.world.findNearbyDoorway(deps.player.tx, deps.player.ty);
+      if (door) {
+        deps.scenes.enterBuilding(door);
+        return;
+      }
+      const nearBld = deps.world.findNearbyBuilding(deps.player.tx, deps.player.ty, deps.buildings);
+      if (nearBld) {
+        const inst = deps.buildings.get(nearBld.id);
+        if (inst?.defId === 'workbench' && inst.state === 'active' && inst.tier >= 1) {
+          deps.craftingUi.openStation('workbench');
+          return;
+        }
+        deps.buildingUi.openFor(nearBld.id);
+        return;
+      }
+      const nearChest = deps.world.findNearbyStorageChest(deps.player.tx, deps.player.ty, deps.storage);
+      if (nearChest) {
+        deps.storageUi.openFor(nearChest.id);
+        return;
+      }
+      if (deps.world.findNearbyCampfire(deps.player.tx, deps.player.ty)) {
+        deps.craftingUi.openStation('campfire');
+        return;
+      }
+      const ripeCrop = deps.world.findHarvestableCropNearby(deps.player.tx, deps.player.ty, deps.farm);
+      if (ripeCrop) {
+        const res = deps.farm.harvestPlot(ripeCrop.tileTx, ripeCrop.tileTy);
+        if (res.harvested && res.cropDef) {
+          deps.world.syncFarmVisuals(deps.farm);
+          const pos = tileToScreen(ripeCrop.tileTx + 0.5, ripeCrop.tileTy + 0.5, 0);
+          deps.player.spawnFarmBurst(pos.x, pos.y - 6, 'harvest');
+          for (const drop of res.drops) {
+            deps.pickups.spawnDrop(drop.itemId, drop.count, ripeCrop.tileTx + 0.5, ripeCrop.tileTy + 0.5);
+          }
+          deps.inventoryUi.showToast(`Harvested ${res.cropDef.name}! Collect your produce & seeds.`);
+          return;
+        }
+      }
+      const selEntry = deps.inventory.getSelectedEntry();
+      if (
+        selEntry?.def.toolKind === 'watering_can' &&
+        deps.farm.waterCharges < WATERING_CAN_MAX_CHARGES &&
+        deps.world.isNearPondShore(deps.player.tx, deps.player.ty)
+      ) {
+        if (deps.farm.refillWateringCan()) {
+          const pPos = deps.player.screenPos;
+          deps.player.spawnFarmBurst(pPos.x, pPos.y - 4, 'water');
+          deps.inventoryUi.showToast(`Refilled Watering Can (${WATERING_CAN_MAX_CHARGES}/${WATERING_CAN_MAX_CHARGES})!`);
+          return;
+        }
+      }
+      const forage = deps.world.findForageableNearby(deps.player.tx, deps.player.ty);
+      if (forage) {
+        const res = deps.world.forageTarget(forage);
+        deps.player.spawnForageBurst(res.hitWorldX, res.hitWorldY, res.kind === 'berryBush' ? 'berries' : 'mushroom');
+        for (const drop of res.drops) {
+          deps.pickups.spawnDrop(drop.itemId, drop.count, res.dropTx, res.dropTy);
+        }
+        deps.inventoryUi.showToast(
+          res.kind === 'berryBush'
+            ? 'Foraged Wild Berries! The bush will regrow over time.'
+            : 'Foraged Woodland Mushrooms!',
+        );
+      }
+      return;
+    }
+
+    if (activeScene === 'cave' && activeCave) {
+      if (activeCave.isNearExitArch(deps.player.tx, deps.player.ty)) {
+        deps.scenes.exitCave();
+        return;
+      }
+      const nearSeam = activeCave.findNearbyPermanentSeam(deps.player.tx, deps.player.ty);
+      if (nearSeam) {
+        if (!nearSeam.claimed && activeCave.claimPermanentSeam()) {
+          deps.villagers.registerClaimedCaveSeam({
+            caveId: activeCave.entrance.id,
+            caveName: activeCave.entrance.name,
+            entranceTx: activeCave.entrance.exitReturnTx,
+            entranceTy: activeCave.entrance.exitReturnTy,
+            seamTx: nearSeam.seam.tx,
+            seamTy: nearSeam.seam.ty,
+            oreItemId: nearSeam.seam.itemId,
+            oreLabel: nearSeam.seam.label,
+          });
+          const sPos = tileToScreen(nearSeam.seam.tx, nearSeam.seam.ty, 0);
+          deps.player.spawnBuildBurst(sPos.x, sPos.y - 12, true);
+          deps.saveAutosave();
+          deps.inventoryUi.showToast(
+            `Claimed Permanent ${nearSeam.seam.label} Seam! Villagers with Cave Mining enabled will haul ores back to Town.`,
+          );
+        } else {
+          deps.inventoryUi.showToast(
+            `Permanent ${nearSeam.seam.label} Seam is claimed — villagers travel here automatically to mine!`,
+          );
+        }
+        return;
+      }
+      const caveChest = activeCave.findNearbyChest(deps.player.tx, deps.player.ty);
+      if (caveChest) deps.storageUi.openFor(caveChest.id);
+      return;
+    }
+
+    const activeInterior = deps.getActiveInterior();
+    const nearby = activeInterior.findNearbyInteractable(deps.player.tx, deps.player.ty);
+    if (!nearby) return;
+    if (nearby.action === 'exit') {
+      deps.scenes.exitBuilding();
+    } else if (nearby.action === 'open_pack') {
+      deps.inventoryUi.setOpen(true);
+    } else if (nearby.action === 'open_chest') {
+      const activeDoorway = deps.getActiveDoorway();
+      const chestId = `interior-${activeDoorway?.buildingId ?? activeInterior.def.id}-chest`;
+      const chest = deps.storage.ensureBuiltInChest(chestId, `${activeInterior.def.name} Chest`);
+      deps.storageUi.openFor(chest.id);
+    } else if (nearby.action === 'inspect_hearth') {
+      deps.inventoryUi.showToast('A warm stone hearth crackling softly inside your Highland home.');
+    } else if (nearby.action === 'inspect_bed') {
+      if (deps.playerStats.isFullHp) {
+        deps.inventoryUi.showToast('Already feeling rested at full health!');
+      } else {
+        const restored = deps.playerStats.fullHeal();
+        deps.player.triggerHealFeedback(restored);
+        deps.inventoryUi.showToast(`Rested soundly — restored +${restored} HP!`);
+      }
+    }
+  };
+
+  const handleToolImpact = () => {
+    const activeScene = deps.getActiveScene();
+    const activeCave = deps.getActiveCave();
+    if (activeScene === 'cave' && activeCave) {
+      const sel = deps.inventory.getSelectedEntry();
+      if (sel?.def.toolKind === 'pickaxe') {
+        const rock = activeCave.findMinableInFront(deps.player.tx, deps.player.ty, deps.player.facing);
+        if (rock) {
+          const res = activeCave.mineTarget(rock, sel.def.minePower ?? 1);
+          deps.player.spawnMineBurst(res.hitWorldX, res.hitWorldY, res.shattered, res.oreKind !== 'ironOreNode');
+          if (res.isPermanentSeam) {
+            if (res.drops.length > 0) {
+              for (const drop of res.drops) {
+                activeCave.pickups.spawnDrop(drop.itemId, drop.count, res.dropTx, res.dropTy);
+              }
+              deps.inventoryUi.showToast('Extracted rare ore from the Permanent Seam (recharges in 6s)!');
+            } else {
+              deps.inventoryUi.showToast('Permanent Seam is recharging — try again in a few seconds!');
+            }
+          } else if (res.shattered) {
+            for (const drop of res.drops) {
+              activeCave.pickups.spawnDrop(drop.itemId, drop.count, res.dropTx, res.dropTy);
+            }
+            const label =
+              res.oreKind === 'crystalNode'
+                ? 'Highland Crystal harvested!'
+                : res.oreKind === 'goldOreNode'
+                  ? 'Gold vein mined! Collect Raw Gold Ore.'
+                  : res.oreKind === 'silverOreNode'
+                    ? 'Silver vein mined! Collect Raw Silver Ore.'
+                    : 'Iron deposit mined! Collect Raw Iron Ore.';
+            deps.inventoryUi.showToast(label);
+          }
+        }
+      }
+      return;
+    }
+    if (activeScene !== 'overworld') return;
+
+    const sel = deps.inventory.getSelectedEntry();
+    if (sel?.def.toolKind === 'hammer') {
+      const site = deps.world.findBuildingToHammer(deps.player.tx, deps.player.ty, deps.buildings);
+      if (site) {
+        const outcome = deps.buildings.applyHammerHit(site.id, sel.def.buildPower ?? 1);
+        if (outcome.applied) {
+          deps.world.shakeBuilding(site.id);
+          deps.player.spawnBuildBurst(site.hitX, site.hitY, outcome.completed);
+          const inst = deps.buildings.get(site.id);
+          if (inst) {
+            const needsTerrainRebake = deps.world.syncBuildingVisual(inst, deps.buildings);
+            if (needsTerrainRebake) deps.setSeason(deps.getCurrentSeason());
+          }
+          if (outcome.completed) {
+            deps.villagers.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));
+            if (inst?.defId === 'small_house') {
+              deps.villagers.notifyHousingBuilt();
+              deps.inventoryUi.showToast(
+                `Construction Complete! ${outcome.newTierName} built (+2 Villager Beds — a traveler will arrive soon)!`,
+              );
+            } else {
+              deps.inventoryUi.showToast(`Construction Complete! ${outcome.newTierName} built!`);
+            }
+            deps.saveAutosave();
+          } else {
+            deps.inventoryUi.showToast(`Building... (${outcome.workDone} / ${outcome.workRequired} hits)`);
+          }
+        }
+      } else {
+        const nearBld = deps.world.findNearbyBuilding(deps.player.tx, deps.player.ty, deps.buildings);
+        const nearInst = nearBld ? deps.buildings.get(nearBld.id) : undefined;
+        if (nearInst && deps.buildings.getNextTierDef(nearInst)) {
+          deps.inventoryUi.showToast('Open the Building UI to supply materials & Start Build before hammering!');
+        }
+      }
+      return;
+    }
+
+    if (sel?.def.toolKind === 'axe') {
+      const tree = deps.world.findChoppableInFront(deps.player.tx, deps.player.ty, deps.player.facing);
+      if (tree) {
+        const res = deps.world.chopTarget(tree, sel.def.chopPower ?? 1);
+        deps.player.spawnChopBurst(res.hitWorldX, res.hitWorldY, res.felled);
+        if (res.felled) {
+          for (const drop of res.drops) {
+            deps.pickups.spawnDrop(drop.itemId, drop.count, res.dropTx, res.dropTy);
+          }
+          if (res.clearedKind === 'treeStump') deps.inventoryUi.showToast('Stump cleared! (+1 Timber Log)');
+          else if (res.clearedKind === 'fallenLog') {
+            deps.inventoryUi.showToast('Fallen log cleared! Collect Timber Logs & Woodland Mushroom.');
+          } else if (res.clearedKind === 'berryBush') {
+            deps.inventoryUi.showToast('Berry bush cleared! Collect Wild Berries & Timber Log.');
+          } else if (res.clearedKind === 'berryBushEmpty') {
+            deps.inventoryUi.showToast('Bush cleared! (+1 Timber Log)');
+          } else if (res.clearedKind === 'plantedSapling') {
+            deps.inventoryUi.showToast('Sapling uprooted! (+1 Tree Sapling)');
+          } else if (res.clearedKind === 'youngTree') {
+            deps.inventoryUi.showToast('Young tree cleared! Collect Timber Log & Tree Sapling.');
+          } else {
+            deps.inventoryUi.showToast('Tree felled! Collect the Timber Logs & Sapling.');
+          }
+        }
+      } else if (deps.world.findBuildingToHammer(deps.player.tx, deps.player.ty, deps.buildings)) {
+        deps.inventoryUi.showToast("Equip Builder's Hammer (Key 4) to build!");
+      } else if (deps.world.findMinableInFront(deps.player.tx, deps.player.ty, deps.player.facing)) {
+        deps.inventoryUi.showToast('Equip Iron Pickaxe (Key 2) to mine rocks & iron ore!');
+      }
+      return;
+    }
+
+    if (sel?.def.toolKind === 'pickaxe') {
+      const rock = deps.world.findMinableInFront(deps.player.tx, deps.player.ty, deps.player.facing);
+      if (rock) {
+        const res = deps.world.mineTarget(rock, sel.def.minePower ?? 1);
+        deps.player.spawnMineBurst(res.hitWorldX, res.hitWorldY, res.shattered, res.isIron);
+        if (res.shattered) {
+          for (const drop of res.drops) {
+            deps.pickups.spawnDrop(drop.itemId, drop.count, res.dropTx, res.dropTy);
+          }
+          deps.inventoryUi.showToast(
+            res.isIron
+              ? 'Iron deposit mined! Collect Raw Iron Ore & Stone.'
+              : 'Boulder broken! Collect the Highland Stone.',
+          );
+        }
+      } else if (deps.world.findBuildingToHammer(deps.player.tx, deps.player.ty, deps.buildings)) {
+        deps.inventoryUi.showToast("Equip Builder's Hammer (Key 4) to build!");
+      } else if (deps.world.findChoppableInFront(deps.player.tx, deps.player.ty, deps.player.facing)) {
+        deps.inventoryUi.showToast("Equip Woodsman's Axe (Key 1) to chop trees!");
+      } else {
+        const emptyPlot = deps.world.findEmptyFarmPlotInFront(deps.player.tx, deps.player.ty, deps.player.facing, deps.farm);
+        if (emptyPlot && deps.farm.untillTile(emptyPlot.tileTx, emptyPlot.tileTy)) {
+          deps.world.syncFarmVisuals(deps.farm);
+          const pos = tileToScreen(emptyPlot.tileTx + 0.5, emptyPlot.tileTy + 0.5, 0);
+          deps.player.spawnFarmBurst(pos.x, pos.y, 'till');
+          deps.inventoryUi.showToast('Cleared empty farmland plot back to meadow.');
+        }
+      }
+      return;
+    }
+
+    if (sel?.def.toolKind === 'hoe') {
+      const check = deps.getLastFarmCheck() ?? computeFarmTarget('till');
+      if (check.valid) {
+        deps.world.clearCosmeticAtTile(check.tileTx, check.tileTy);
+        deps.farm.tillTile(check.tileTx, check.tileTy, deps.env.weather === 'rain');
+        deps.world.syncFarmVisuals(deps.farm);
+        const pos = tileToScreen(check.centerTx, check.centerTy, 0);
+        deps.player.spawnFarmBurst(pos.x, pos.y, 'till');
+        deps.inventoryUi.showToast('Tilled soil! Plant seeds (Keys 7–9) & water to grow faster.');
+      } else {
+        deps.inventoryUi.showToast(`Cannot till here: ${check.reason}`);
+      }
+      return;
+    }
+
+    if (sel?.def.toolKind === 'watering_can') {
+      const check = deps.getLastFarmCheck() ?? computeFarmTarget('water');
+      if (check.isPondRefill) {
+        if (deps.farm.refillWateringCan()) {
+          const pPos = deps.player.screenPos;
+          deps.player.spawnFarmBurst(pPos.x, pPos.y - 4, 'water');
+          deps.inventoryUi.showToast(`Refilled Watering Can (${WATERING_CAN_MAX_CHARGES}/${WATERING_CAN_MAX_CHARGES})!`);
+        } else {
+          deps.inventoryUi.showToast(`Watering Can is already full (${WATERING_CAN_MAX_CHARGES}/${WATERING_CAN_MAX_CHARGES}).`);
+        }
+        return;
+      }
+      if (check.valid) {
+        const res = deps.farm.waterTile(check.tileTx, check.tileTy);
+        if (res.watered) {
+          deps.world.syncFarmVisuals(deps.farm);
+          const pos = tileToScreen(check.centerTx, check.centerTy, 0);
+          deps.player.spawnFarmBurst(pos.x, pos.y - 2, 'water');
+          deps.inventoryUi.showToast(`Watered soil (${deps.farm.waterCharges}/${WATERING_CAN_MAX_CHARGES} water left)`);
+        } else if (res.outOfWater) {
+          deps.inventoryUi.showToast('Watering Can empty — walk to the Forest Pond to refill!');
+        }
+      } else {
+        deps.inventoryUi.showToast(check.reason);
+      }
+    }
+  };
+
+  const handleUseAction = () => {
+    const activeScene = deps.getActiveScene();
+    if (activeScene === 'interior') return;
+    const sel = deps.inventory.getSelectedEntry();
+    if (activeScene === 'cave') {
+      if (sel?.def.toolKind === 'pickaxe') deps.player.triggerAction('tool', deps.input);
+      else if (sel?.def.toolKind === 'sword') deps.player.triggerAction('attack', deps.input);
+      else if (sel?.def.healAmount && sel.def.healAmount > 0) deps.eatItemFromSlot(deps.inventory.selectedQuickbarIndex);
+      return;
+    }
+    if (
+      sel?.def.toolKind === 'axe' ||
+      sel?.def.toolKind === 'pickaxe' ||
+      sel?.def.toolKind === 'hammer' ||
+      sel?.def.toolKind === 'hoe' ||
+      sel?.def.toolKind === 'watering_can'
+    ) {
+      deps.player.triggerAction('tool', deps.input);
+      return;
+    }
+    if (sel?.def.toolKind === 'sword') {
+      if (deps.world.findBuildingToHammer(deps.player.tx, deps.player.ty, deps.buildings)) {
+        deps.inventoryUi.showToast("Equip Builder's Hammer (Key 4) to build!");
+      } else if (deps.world.findChoppableInFront(deps.player.tx, deps.player.ty, deps.player.facing)) {
+        deps.inventoryUi.showToast("Equip Woodsman's Axe (Key 1) to chop trees!");
+      } else if (deps.world.findMinableInFront(deps.player.tx, deps.player.ty, deps.player.facing)) {
+        deps.inventoryUi.showToast('Equip Iron Pickaxe (Key 2) to mine rocks & iron ore!');
+      }
+      deps.player.triggerAction('attack', deps.input);
+      return;
+    }
+    if (sel && isCropSeedItem(sel.stack.itemId)) {
+      const check = deps.getLastFarmCheck() ?? computeFarmTarget('seed');
+      if (check.valid) {
+        const res = deps.farm.plantSeed(check.tileTx, check.tileTy, sel.stack.itemId);
+        if (res.planted && res.cropDef) {
+          deps.inventory.removeFromSlot(deps.inventory.selectedQuickbarIndex, 1);
+          deps.world.syncFarmVisuals(deps.farm);
+          const pos = tileToScreen(check.centerTx, check.centerTy, 0);
+          deps.player.spawnFarmBurst(pos.x, pos.y, 'seed');
+          deps.inventoryUi.showToast(
+            deps.getCurrentSeason() === 'winter'
+              ? `Planted ${res.cropDef.name} (dormant until Spring!).`
+              : `Planted ${res.cropDef.name}! Water it to speed up growth.`,
+          );
+          if (!deps.inventory.getSelectedEntry()) {
+            deps.clearLastFarmCheck();
+            deps.world.updateFarmPreview(false, 'seed', 0, 0, deps.player.tx, deps.player.ty, deps.buildings, deps.farm);
+          }
+        }
+      } else {
+        deps.inventoryUi.showToast(`Cannot plant here: ${check.reason}`);
+      }
+      return;
+    }
+    if (sel?.def.healAmount && sel.def.healAmount > 0) {
+      deps.eatItemFromSlot(deps.inventory.selectedQuickbarIndex);
+      return;
+    }
+    if (sel?.stack.itemId === 'storage_chest') {
+      const facingVec =
+        deps.player.facing === 'SE'
+          ? { dx: 1.15, dy: 0 }
+          : deps.player.facing === 'SW'
+            ? { dx: 0, dy: 1.15 }
+            : deps.player.facing === 'NE'
+              ? { dx: 0, dy: -1.15 }
+              : { dx: -1.15, dy: 0 };
+      const fallbackPos = tileToScreen(deps.player.tx + facingVec.dx, deps.player.ty + facingVec.dy, 0);
+      const targetWorld = deps.input.hasMouse
+        ? deps.camera.clientToWorld(deps.input.mouseClientX, deps.input.mouseClientY)
+        : fallbackPos;
+      const check =
+        deps.getLastChestCheck() ??
+        deps.world.validateChestPlacement(
+          targetWorld.x,
+          targetWorld.y,
+          deps.player.tx,
+          deps.player.ty,
+          deps.buildings,
+          deps.farm,
+        );
+      if (check.valid) {
+        deps.inventory.removeFromSlot(deps.inventory.selectedQuickbarIndex, 1);
+        const chest = deps.storage.placeOverworldChest(check.tileTx, check.tileTy);
+        deps.world.syncStorageVisuals(deps.storage);
+        const pos = tileToScreen(chest.tx, chest.ty, 0);
+        deps.player.spawnBuildBurst(pos.x, pos.y - 6, false);
+        deps.saveAutosave();
+        deps.inventoryUi.showToast(`Placed ${chest.label}! Walk up and press E to store items.`);
+        if (!deps.inventory.getSelectedEntry()) {
+          deps.clearLastChestCheck();
+          deps.world.updateChestPreview(false, 0, 0, deps.player.tx, deps.player.ty, deps.buildings, deps.farm);
+        }
+      } else {
+        deps.inventoryUi.showToast(`Cannot place chest: ${check.reason}`);
+      }
+      return;
+    }
+    if (sel?.stack.itemId === 'tree_sapling') {
+      const facingVec =
+        deps.player.facing === 'SE'
+          ? { dx: 1.25, dy: 0 }
+          : deps.player.facing === 'SW'
+            ? { dx: 0, dy: 1.25 }
+            : deps.player.facing === 'NE'
+              ? { dx: 0, dy: -1.25 }
+              : { dx: -1.25, dy: 0 };
+      const fallbackPos = tileToScreen(deps.player.tx + facingVec.dx, deps.player.ty + facingVec.dy, 0);
+      const targetWorld = deps.input.hasMouse
+        ? deps.camera.clientToWorld(deps.input.mouseClientX, deps.input.mouseClientY)
+        : fallbackPos;
+      const check =
+        deps.getLastSaplingCheck() ??
+        deps.world.validateSaplingPlanting(
+          targetWorld.x,
+          targetWorld.y,
+          deps.player.tx,
+          deps.player.ty,
+          deps.buildings,
+        );
+      if (check.valid) {
+        deps.inventory.removeFromSlot(deps.inventory.selectedQuickbarIndex, 1);
+        const planted = deps.world.plantSapling(check.centerTx, check.centerTy);
+        deps.player.spawnForageBurst(planted.worldX, planted.worldY, 'plant');
+        deps.inventoryUi.showToast('Planted a Tree Sapling — it will grow into a forest tree!');
+        if (!deps.inventory.getSelectedEntry()) {
+          deps.clearLastSaplingCheck();
+          deps.world.updateSaplingPreview(false, 0, 0, deps.player.tx, deps.player.ty, deps.buildings);
+        }
+      } else {
+        deps.inventoryUi.showToast(`Cannot plant here: ${check.reason}`);
+      }
+      return;
+    }
+    if (deps.world.findBuildingToHammer(deps.player.tx, deps.player.ty, deps.buildings)) {
+      deps.inventoryUi.showToast("Requires Builder's Hammer (Key 4) to build!");
+    } else if (deps.world.findChoppableInFront(deps.player.tx, deps.player.ty, deps.player.facing)) {
+      deps.inventoryUi.showToast("Requires Woodsman's Axe (Key 1) to chop trees!");
+    } else if (deps.world.findMinableInFront(deps.player.tx, deps.player.ty, deps.player.facing)) {
+      deps.inventoryUi.showToast('Requires Iron Pickaxe (Key 2) to mine rocks & iron ore!');
+    }
+  };
+
+  return { computeFarmTarget, handleContextInteract, handleToolImpact, handleUseAction };
+}

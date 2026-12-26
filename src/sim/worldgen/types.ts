@@ -1,0 +1,276 @@
+import type { CaveEntranceSpec } from '../caveGen';
+import type { EnemyKind } from '../enemies';
+import type { ItemId } from '../items';
+import type { WorldPoiDef } from '../worldMapState';
+import type { SeededRng } from './math';
+
+export const WORLD_GEN_VERSION = 3;
+export const DEFAULT_WORLD_WIDTH = 180;
+export const DEFAULT_WORLD_HEIGHT = 180;
+export const DEFAULT_WORLD_CENTER_TX = 90;
+export const DEFAULT_WORLD_CENTER_TY = 90;
+
+export interface TilePoint {
+  readonly tx: number;
+  readonly ty: number;
+}
+
+export interface WaterLobe {
+  readonly tx: number;
+  readonly ty: number;
+  readonly rx: number;
+  readonly ry: number;
+  readonly cosR: number;
+  readonly sinR: number;
+}
+
+export interface WaterBodySpec {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: 'pond' | 'lake';
+  readonly centerTx: number;
+  readonly centerTy: number;
+  readonly lobes: readonly WaterLobe[];
+  /** Width of shallow wet-pebble shore ring around the water basin (in metaball field units) */
+  readonly shoreThreshold: number;
+  readonly waterThreshold: number;
+  /** Conservative outer bounding radius in tiles for fast broadphase & placement exclusion */
+  readonly boundRadius: number;
+}
+
+export interface WallColliderRect {
+  readonly minTx: number;
+  readonly maxTx: number;
+  readonly minTy: number;
+  readonly maxTy: number;
+  /** Present on interactive Fortress Gate colliders (solid when closed, open when swung open) */
+  readonly gateId?: string;
+}
+
+export interface FortressGateSpec {
+  readonly id: string;
+  readonly propId: string;
+  readonly label: string;
+  readonly style: 'timber' | 'stone';
+  readonly tx: number;
+  readonly ty: number;
+}
+
+export interface FortressOutlineSpec {
+  readonly id: string;
+  readonly style: 'timber' | 'stone';
+  readonly minTx: number;
+  readonly maxTx: number;
+  readonly minTy: number;
+  readonly maxTy: number;
+}
+
+export interface WorldRoadSegment {
+  readonly x0: number;
+  readonly y0: number;
+  readonly x1: number;
+  readonly y1: number;
+  readonly halfWidth: number;
+}
+
+export interface ClearingPadSpec {
+  readonly cx: number;
+  readonly cy: number;
+  readonly rx: number;
+  readonly ry: number;
+  readonly stoneCore: boolean;
+}
+
+export interface RectPadSpec {
+  readonly minTx: number;
+  readonly maxTx: number;
+  readonly minTy: number;
+  readonly maxTy: number;
+  readonly stoneMinTx?: number;
+  readonly stoneMaxTx?: number;
+  readonly stoneMinTy?: number;
+  readonly stoneMaxTy?: number;
+  readonly fullStoneCourtyard?: boolean;
+  readonly gateApproachTiles?: ReadonlyArray<{ readonly tx: number; readonly ty: number }>;
+}
+
+export interface MeadowGladeSpec {
+  readonly cx: number;
+  readonly cy: number;
+  readonly rx: number;
+  readonly ry: number;
+}
+
+export type WorldPropKind =
+  | 'campTent'
+  | 'largeTent'
+  | 'constructionScaffolding'
+  | 'smallHouse'
+  | 'campfire'
+  | 'campBench'
+  | 'campSupplies'
+  | 'storageChest'
+  | 'workbench'
+  | 'townTaskBoard'
+  | 'captivePost'
+  | 'palisadeWall'
+  | 'banditGateClosed'
+  | 'banditGateOpen'
+  | 'stoneFortWall'
+  | 'stoneGateClosed'
+  | 'stoneGateOpen'
+  | 'banditTreasureChest'
+  | 'caveEntranceMossy'
+  | 'caveEntranceCrag'
+  | 'mountainCragMossy'
+  | 'mountainCragSlate'
+  | 'pondCattails'
+  | 'pondLilyPads'
+  | 'boulderCluster'
+  | 'ironOreNode'
+  | 'fallenLog'
+  | 'treeStump'
+  | 'forestOak'
+  | 'forestWoodland'
+  | 'forestPine'
+  | 'cypressTree'
+  | 'berryBush'
+  | 'berryBushEmpty'
+  | 'plantedSapling'
+  | 'youngTree'
+  | 'fernFlowers'
+  | 'mushrooms';
+
+export interface BlueprintPropSpec {
+  readonly id: string;
+  readonly kind: WorldPropKind;
+  readonly tx: number;
+  readonly ty: number;
+  readonly anchorX: number;
+  readonly anchorY: number;
+  readonly flipX?: boolean;
+  readonly depthBias?: number;
+  readonly occluder?: boolean;
+  readonly occludeBox?: { readonly dx: number; readonly dy: number; readonly w: number; readonly h: number };
+}
+
+export interface EnemySpawnSpec {
+  readonly id: string;
+  readonly kind: EnemyKind;
+  readonly tx: number;
+  readonly ty: number;
+}
+
+export interface LootChestSpec {
+  readonly id: string;
+  readonly label: string;
+  readonly tx: number;
+  readonly ty: number;
+  readonly items: ReadonlyArray<readonly [ItemId, number]>;
+}
+
+export interface CaptiveSpawnSpec {
+  readonly id: string;
+  readonly name: string;
+  readonly tx: number;
+  readonly ty: number;
+}
+
+export interface ExclusionCircle {
+  readonly cx: number;
+  readonly cy: number;
+  readonly rx: number;
+  readonly ry: number;
+}
+
+export interface ExclusionBox {
+  readonly minTx: number;
+  readonly maxTx: number;
+  readonly minTy: number;
+  readonly maxTy: number;
+}
+
+export interface WaterSampleResult {
+  readonly inWater: boolean;
+  readonly inShore: boolean;
+  /** Smooth 0..1+ depth inside water (0 = shoreline edge, 1 = deep lake center) */
+  readonly depth: number;
+  /** Smooth scalar field value (higher = deeper inside water) */
+  readonly field: number;
+  readonly body: WaterBodySpec | null;
+}
+
+export interface GeneratedWorldBlueprint {
+  readonly seed: string;
+  readonly seedHash: number;
+  readonly genVersion: number;
+  readonly width: number;
+  readonly height: number;
+  readonly centerTx: number;
+  readonly centerTy: number;
+  readonly pondTile: TilePoint;
+  readonly waterBodies: readonly WaterBodySpec[];
+  readonly gates: readonly FortressGateSpec[];
+  readonly fortressOutlines: readonly FortressOutlineSpec[];
+  readonly banditCampCount: number;
+  readonly hasStoneFortress: boolean;
+  readonly safeCampRadius: number;
+  readonly meadowGlades: readonly MeadowGladeSpec[];
+  readonly roads: readonly WorldRoadSegment[];
+  readonly clearingPads: readonly ClearingPadSpec[];
+  readonly rectPads: readonly RectPadSpec[];
+  readonly wallRects: readonly WallColliderRect[];
+  readonly treeExclusionCircles: readonly ExclusionCircle[];
+  readonly treeExclusionBoxes: readonly ExclusionBox[];
+  readonly structureProps: readonly BlueprintPropSpec[];
+  readonly decorProps: readonly BlueprintPropSpec[];
+  readonly enemySpawns: readonly EnemySpawnSpec[];
+  readonly lootChests: readonly LootChestSpec[];
+  readonly captiveSpawn: CaptiveSpawnSpec;
+  readonly caveEntrances: readonly CaveEntranceSpec[];
+  readonly pois: readonly WorldPoiDef[];
+}
+
+export interface PlacedSectorPoint {
+  tx: number;
+  ty: number;
+  dxScr: number;
+  dyScr: number;
+}
+
+/** Shared mutable builder state passed across worldgen submodules in strict RNG order */
+export interface WorldGenContext {
+  readonly seed: string;
+  readonly seedHash: number;
+  readonly width: number;
+  readonly height: number;
+  readonly cx: number;
+  readonly cy: number;
+  readonly rng: SeededRng;
+  readonly baseRotation: number;
+  readonly waterBodies: WaterBodySpec[];
+  readonly pois: WorldPoiDef[];
+  readonly structureProps: BlueprintPropSpec[];
+  readonly decorProps: BlueprintPropSpec[];
+  readonly wallRects: WallColliderRect[];
+  readonly gates: FortressGateSpec[];
+  readonly fortressOutlines: FortressOutlineSpec[];
+  readonly roads: WorldRoadSegment[];
+  readonly meadowGlades: MeadowGladeSpec[];
+  readonly clearingPads: ClearingPadSpec[];
+  readonly rectPads: RectPadSpec[];
+  readonly treeExclusionCircles: ExclusionCircle[];
+  readonly treeExclusionBoxes: ExclusionBox[];
+  readonly enemySpawns: EnemySpawnSpec[];
+  readonly lootChests: LootChestSpec[];
+  readonly caveEntrances: CaveEntranceSpec[];
+  readonly isInsidePlayableScreen: (tx: number, ty: number, marginX?: number, marginY?: number) => boolean;
+  readonly placeInSector: (
+    angleCenter: number,
+    angleSpread: number,
+    minNormR: number,
+    maxNormR: number,
+    selfRadius: number,
+    snapInt?: boolean,
+  ) => PlacedSectorPoint;
+}

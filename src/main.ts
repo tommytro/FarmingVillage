@@ -7,26 +7,18 @@ import { tileToScreen } from './engine/iso';
 import type { Season } from './engine/palette';
 import { SaveStorage } from './engine/saveStorage';
 import { BUILDING_DEFS, BuildingManager, type BuildingDefId, type BuildingFacing } from './sim/buildings';
-import { ENEMY_DEFS, EnemyManager } from './sim/enemies';
+import { EnemyManager } from './sim/enemies';
 import { FarmManager, isCropSeedItem, WATERING_CAN_MAX_CHARGES } from './sim/farming';
 import { PlayerInventory, QUICKBAR_SIZE } from './sim/inventory';
-import { getItemDef } from './sim/items';
-import {
-  extractDroppableResourcesOnDefeat,
-  PlayerStats,
-  type DroppedPackRecord,
-} from './sim/playerStats';
-import { SAVE_SCHEMA_VERSION, type CaveSaveState, type SaveGameData, type SaveSlotId } from './sim/saveSchema';
+import { PlayerStats, type DroppedPackRecord } from './sim/playerStats';
 import { isInsideTownBoundary, StorageManager } from './sim/storage';
 import { VillagerManager } from './sim/villagers';
-import { generateCaveBlueprint, type CaveEntranceSpec } from './sim/caveGen';
-import {
-  createRandomWorldSeed,
-  generateWorldBlueprint,
-  WORLD_GEN_VERSION,
-  type GeneratedWorldBlueprint,
-} from './sim/worldGen';
+import { createRandomWorldSeed, generateWorldBlueprint, type GeneratedWorldBlueprint } from './sim/worldGen';
 import { WorldMapState } from './sim/worldMapState';
+import { createCombatController } from './game/combatAndDeath';
+import { createInteractionController } from './game/interactions';
+import { createSaveController } from './game/saveController';
+import { createSceneController, type ActiveSceneKind } from './game/sceneController';
 import { BuildingUi } from './ui/buildingUi';
 import { BuildMenuUi } from './ui/buildMenuUi';
 import { CraftingUi } from './ui/craftingUi';
@@ -166,33 +158,6 @@ async function bootstrap(): Promise<void> {
 
   const caveRoot = new Container();
   caveRoot.visible = false;
-  const caveScenes = new Map<string, CaveScene>();
-  const savedCaveDeltas = new Map<string, CaveSaveState>();
-  const getOrCreateCaveScene = (entrance: CaveEntranceSpec): CaveScene => {
-    const existing = caveScenes.get(entrance.id);
-    if (existing) return existing;
-    const bp = generateCaveBlueprint(entrance);
-    const scene = new CaveScene(atlas, bp, storage);
-    scene.showDebugHitboxes = world.showDebugHitboxes;
-    const pending = savedCaveDeltas.get(entrance.id);
-    if (pending) scene.restoreState(pending);
-    scene.root.visible = false;
-    scene.glowLayer.visible = false;
-    caveRoot.addChild(scene.root);
-    worldGlowContainer.addChild(scene.glowLayer);
-    caveScenes.set(entrance.id, scene);
-    return scene;
-  };
-  const clearAllCaveScenes = (): void => {
-    for (const scene of caveScenes.values()) {
-      scene.root.removeFromParent();
-      scene.glowLayer.removeFromParent();
-      scene.root.destroy({ children: true });
-      scene.glowLayer.destroy({ children: true });
-    }
-    caveScenes.clear();
-    savedCaveDeltas.clear();
-  };
 
   world.shadowLayer.addChild(player.shadowSprite);
   world.objectLayer.addChild(player.sprite);
@@ -202,15 +167,24 @@ async function bootstrap(): Promise<void> {
   worldContainer.addChild(caveRoot);
   worldGlowContainer.addChild(world.glowLayer);
 
-  // Smooth dark-ink curtain for RPG exterior <-> interior / cave scene transitions
-  const fadeCurtain = document.createElement('div');
-  fadeCurtain.className = 'scene-fade-curtain';
-  document.body.appendChild(fadeCurtain);
-
-  let activeScene: 'overworld' | 'interior' | 'cave' = 'overworld';
+  let activeScene: ActiveSceneKind = 'overworld';
   let activeDoorway: BuildingDoorway | null = null;
   let activeCave: CaveScene | null = null;
   let isTransitioning = false;
+  let applyPlayerDamageRef: (amt: number, bypassInvuln?: boolean) => void = () => {};
+  let eatItemFromSlotRef: (slotIdx: number) => boolean = () => false;
+  let saveWorldToSlotRef: (slotId: import('./sim/saveSchema').SaveSlotId, toastMsg?: string) => boolean = () => false;
+  let applyLoadedSaveRef: (data: import('./sim/saveSchema').SaveGameData, toastMsg?: string) => void = () => {};
+  let slotDisplayNameRef: (slotId: import('./sim/saveSchema').SaveSlotId) => string = (s) => s;
+  let resetToNewWorldRef: (customSeed?: string) => void = () => {};
+  let runSceneFadeRef: (onSwap: () => void) => void = (cb) => cb();
+  const saveWorldToSlot = (slotId: import('./sim/saveSchema').SaveSlotId, toastMsg?: string) => saveWorldToSlotRef(slotId, toastMsg);
+  const applyLoadedSave = (data: import('./sim/saveSchema').SaveGameData, toastMsg?: string) => applyLoadedSaveRef(data, toastMsg);
+  const slotDisplayName = (slotId: import('./sim/saveSchema').SaveSlotId) => slotDisplayNameRef(slotId);
+  const resetToNewWorld = (customSeed?: string) => resetToNewWorldRef(customSeed);
+  const runSceneFade = (onSwap: () => void) => runSceneFadeRef(onSwap);
+  const applyPlayerDamage = (amt: number, bypassInvuln = false) => applyPlayerDamageRef(amt, bypassInvuln);
+  const eatItemFromSlot = (slotIdx: number) => eatItemFromSlotRef(slotIdx);
 
   app.stage.addChild(worldContainer);
   app.stage.addChild(lightingLayer);
@@ -353,23 +327,6 @@ async function bootstrap(): Promise<void> {
     lastFarmMode = null;
     syncUiBlocking();
     inventoryUi.showToast('Move cursor to choose a spot · Press R to rotate · Left-click to place plan.');
-  };
-
-  const eatItemFromSlot = (slotIdx: number): boolean => {
-    if (!inventory.isSlotUnlocked(slotIdx)) return false;
-    const stack = inventory.slots[slotIdx];
-    if (!stack) return false;
-    const def = getItemDef(stack.itemId);
-    if (!def.healAmount || def.healAmount <= 0) return false;
-    if (playerStats.isFullHp) {
-      inventoryUi.showToast('Already at full health!');
-      return true;
-    }
-    inventory.removeFromSlot(slotIdx, 1);
-    const restored = playerStats.heal(def.healAmount);
-    player.triggerHealFeedback(restored);
-    inventoryUi.showToast(`Ate ${def.name} (+${restored} HP)`);
-    return true;
   };
 
   const inventoryUi = new InventoryUi(
@@ -610,396 +567,135 @@ async function bootstrap(): Promise<void> {
   let autoSaveTimer = 0;
   const AUTO_SAVE_INTERVAL_SEC = 60;
 
-  const slotDisplayName = (slotId: SaveSlotId): string => {
-    switch (slotId) {
-      case 'autosave':
-        return 'Auto-Save';
-      case 'slot-1':
-        return 'World Slot 1';
-      case 'slot-2':
-        return 'World Slot 2';
-      case 'slot-3':
-        return 'World Slot 3';
-    }
-  };
-
-  const serializeAllCaves = (): Record<string, CaveSaveState> => {
-    const out: Record<string, CaveSaveState> = {};
-    for (const [id, st] of savedCaveDeltas) out[id] = st;
-    for (const [id, scene] of caveScenes) out[id] = scene.serializeState();
-    return out;
-  };
-
-  const buildSaveData = (slotId: SaveSlotId): SaveGameData => ({
-    version: SAVE_SCHEMA_VERSION,
-    meta: {
-      slotId,
-      name: slotDisplayName(slotId),
-      savedAtIso: new Date().toISOString(),
-      season: currentSeason,
-      timeLabel: env.getFormattedTime(),
-      locationLabel:
-        activeScene === 'cave' && activeCave
-          ? activeCave.entrance.name
-          : activeScene === 'interior'
-            ? activeInterior.def.name
-            : 'Forest Camp',
-      buildingCount: buildings.getAll().length,
-      playTimeSec: totalPlayTimeSec,
-      version: SAVE_SCHEMA_VERSION,
-      worldSeed: currentBlueprint.seed,
+  // Wire modular game controllers (scene transitions, save/load, combat/defeat, interactions)
+  const scenes = createSceneController({
+    app,
+    atlas,
+    world,
+    storage,
+    farm,
+    buildings,
+    player,
+    camera,
+    interiors,
+    overworldRoot,
+    interiorRoot,
+    caveRoot,
+    worldGlowContainer,
+    weatherLayer,
+    getHud: () => hud,
+    getInventoryUi: () => inventoryUi,
+    syncUiBlocking,
+    saveAutosave: () => saveWorldToSlot('autosave'),
+    getActiveScene: () => activeScene,
+    setActiveScene: (s) => {
+      activeScene = s;
     },
-    environment: {
-      season: currentSeason,
-      timeHours: env.timeHours,
-      autoCycle: env.autoCycle,
-      weather: env.weather,
+    getActiveDoorway: () => activeDoorway,
+    setActiveDoorway: (d) => {
+      activeDoorway = d;
     },
-    world: {
-      ...world.serializeWorldState(buildings, farm, storage, droppedPacks, enemies, mapState, villagers),
-      caves: serializeAllCaves(),
+    getActiveCave: () => activeCave,
+    setActiveCave: (c) => {
+      activeCave = c;
     },
-    buildings: buildings.serialize(),
-    players: {
-      'local-player': {
-        id: 'local-player',
-        tx: player.tx,
-        ty: player.ty,
-        facing: player.facing,
-        scene: activeScene,
-        interiorBuildingId: activeScene === 'interior' ? activeDoorway?.buildingId : undefined,
-        caveId: activeScene === 'cave' ? activeCave?.entrance.id : undefined,
-        hp: playerStats.hp,
-        maxHp: playerStats.maxHp,
-        level: playerStats.level,
-        xp: playerStats.xp,
-        skillPoints: playerStats.skillPoints,
-        bonusAttackPower: playerStats.bonusAttackPower,
-        inventory: inventory.serialize(),
-      },
+    getActiveInterior: () => activeInterior,
+    setActiveInterior: (i) => {
+      activeInterior = i;
     },
-    pickups: pickups.serialize(),
+    getIsTransitioning: () => isTransitioning,
+    setIsTransitioning: (t) => {
+      isTransitioning = t;
+    },
   });
+  const { caveScenes, enterBuilding, enterCave, exitCave } = scenes;
+  runSceneFadeRef = scenes.runSceneFade;
 
-  const saveWorldToSlot = (slotId: SaveSlotId, toastMsg?: string): boolean => {
-    const ok = saveStorage.saveToSlot(slotId, buildSaveData(slotId));
-    if (ok) {
-      autoSaveTimer = 0;
-      if (toastMsg) inventoryUi.showToast(toastMsg);
-    } else {
-      inventoryUi.showToast('Save failed — browser storage may be full.');
-    }
-    return ok;
-  };
-
-  const applyLoadedSave = (data: SaveGameData, toastMsg?: string): void => {
-    if (placementDefId) exitPlacementMode();
-    if (inventoryUi.isOpen) inventoryUi.setOpen(false);
-    if (buildingUi.isOpen) buildingUi.close();
-    if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
-    if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
-    if (storageUi.isOpen) storageUi.close();
-    if (craftingUi.isOpen) craftingUi.close();
-    if (mapUi.isOpen) mapUi.setOpen(false);
-    if (villageUi.isOpen) villageUi.close();
-    lastSaplingCheck = null;
-    lastChestCheck = null;
-    lastFarmCheck = null;
-    lastFarmMode = null;
-
-    currentSeason = data.environment.season;
-    totalPlayTimeSec = data.meta.playTimeSec;
-    autoSaveTimer = 0;
-
-    env.restoreState(data.environment.timeHours, data.environment.autoCycle, data.environment.weather);
-    hud?.setActiveSeason(currentSeason);
-    hud?.setActiveTime(env.getClosestTimePreset());
-    hud?.setActiveWeather(env.weather);
-
-    const savedMapW = data.world.mapWidth ?? 56;
-    const isLegacySmallMap = savedMapW < world.width;
-    const isPreProceduralSave = !data.world.worldSeed || (data.world.worldGenVersion ?? 0) < WORLD_GEN_VERSION;
-    const shift = isLegacySmallMap ? Math.round((world.width - savedMapW) / 2) : 0;
-
-    // Reconstruct exact seeded procedural blueprint for this save (or assign a deterministic classic seed for pre-procedural saves!)
-    const loadedSeed = data.world.worldSeed ?? data.meta.worldSeed ?? 'HIGHLAND-CLASSIC';
-    currentBlueprint = generateWorldBlueprint(loadedSeed, world.width, world.height);
-    enemies.setSpawnSpecs(currentBlueprint.enemySpawns);
-    villagers.setCaptiveSpawn(currentBlueprint.captiveSpawn.tx, currentBlueprint.captiveSpawn.ty);
-    mapState.setPois(currentBlueprint.pois);
-
-    if (isLegacySmallMap || isPreProceduralSave) {
-      // Smoothly migrate pre-expansion or pre-procedural saves into the seeded 180x180 Highland Valley!
-      for (const inst of data.buildings.instances) {
-        inst.tx += shift;
-        inst.ty += shift;
-      }
-      if (data.world.farming) {
-        for (const p of data.world.farming.plots) {
-          p.tileTx += shift;
-          p.tileTy += shift;
-        }
-      }
-      if (data.world.storage) {
-        data.world.storage.chests = data.world.storage.chests.filter((c) => !c.id.startsWith('bandit-'));
-        for (const c of data.world.storage.chests) {
-          c.tx += shift;
-          c.ty += shift;
-        }
-      }
-      if (data.world.villagers) {
-        for (const v of data.world.villagers.villagers) {
-          if (v.status === 'captive') {
-            v.tx = currentBlueprint.captiveSpawn.tx;
-            v.ty = currentBlueprint.captiveSpawn.ty;
-          } else {
-            v.tx += shift;
-            v.ty += shift;
-          }
-        }
-      }
-      for (const p of Object.values(data.players)) {
-        if (p.scene === 'overworld') {
-          p.tx += shift;
-          p.ty += shift;
-        }
-      }
-    }
-
-    const campTentInst = data.buildings.instances.find((b) => b.id === 'camp-tent');
-    if (campTentInst && Math.hypot(campTentInst.tx - 86.8, campTentInst.ty - 86.8) > 0.05) {
-      campTentInst.tx = 86.8;
-      campTentInst.ty = 86.8;
-    }
-
-    buildings.deserialize(data.buildings);
-    farm.deserialize(data.world.farming);
-    storage.deserialize(data.world.storage);
-    storage.seedBanditLootChests(currentBlueprint.lootChests);
-    if (isLegacySmallMap || isPreProceduralSave) {
-      enemies.resetToInitialSpawns(currentBlueprint.enemySpawns);
-    } else {
-      enemies.deserialize(data.world.enemies);
-    }
-    villagers.deserialize(data.world.villagers);
-    droppedPacks = (data.world.droppedPacks ?? []).map((dp) => ({
-      id: dp.id,
-      tx: dp.tx + shift,
-      ty: dp.ty + shift,
-      items: dp.items.map((s) => ({ itemId: s.itemId, count: s.count })),
-    }));
-    nextDroppedPackId = Math.max(1, droppedPacks.length + 1);
-    world.resetAndRestoreWorld(
-      isLegacySmallMap || isPreProceduralSave ? null : data.world,
-      currentSeason,
-      buildings,
-      farm,
-      storage,
-      droppedPacks,
-      currentBlueprint,
-    );
-    enemyRenderer.reattachToLayer(world.objectLayer);
-    villagerRenderer.reattachToLayer(world.objectLayer);
-    enemies.sanitizePositions((tx, ty) => world.findSafeSpawnPosition(tx, ty));
-    villagers.sanitizePositions((tx, ty) => world.findSafeSpawnPosition(tx, ty));
-    pickups.restore(isLegacySmallMap || isPreProceduralSave ? [] : data.pickups);
-
-    const pState = data.players['local-player'] ?? Object.values(data.players)[0];
-    if (isLegacySmallMap || isPreProceduralSave) {
-      mapState.reset(
-        pState.scene === 'overworld' ? pState.tx : 89.2,
-        pState.scene === 'overworld' ? pState.ty : 90.2,
-        currentBlueprint.pois,
-      );
-    } else {
-      mapState.deserialize(
-        data.world.mapDiscovery,
-        pState.scene === 'overworld' ? pState.tx : 89.2,
-        pState.scene === 'overworld' ? pState.ty : 90.2,
-      );
-    }
-    playerStats.restore(
-      pState.hp,
-      pState.maxHp,
-      pState.level,
-      pState.xp,
-      pState.skillPoints,
-      pState.bonusAttackPower,
-    );
-    inventory.deserialize(pState.inventory);
-    const grantedFarmGear = inventory.ensureStarterFarmingGear();
-
-    clearAllCaveScenes();
-    if (!isLegacySmallMap && !isPreProceduralSave && data.world.caves) {
-      for (const [cid, cState] of Object.entries(data.world.caves)) {
-        savedCaveDeltas.set(cid, cState);
-      }
-    }
-
-    // Restore scene cleanly (supports resuming directly inside an interior, cave, OR overworld!)
-    const targetCaveEnt =
-      pState.scene === 'cave' && pState.caveId
-        ? currentBlueprint.caveEntrances.find((c) => c.id === pState.caveId)
-        : undefined;
-    const targetDoor =
-      pState.scene === 'interior' && pState.interiorBuildingId
-        ? world.doorways.find((d) => d.buildingId === pState.interiorBuildingId)
-        : undefined;
-    const targetInterior = targetDoor ? interiors.get(targetDoor.interiorId) : undefined;
-
-    if (targetCaveEnt) {
-      const caveScene = getOrCreateCaveScene(targetCaveEnt);
-      activeScene = 'cave';
-      activeDoorway = null;
-      activeCave = caveScene;
-      overworldRoot.visible = false;
-      world.glowLayer.visible = false;
-      interiorRoot.visible = false;
-      for (const scene of interiors.values()) {
-        scene.root.visible = false;
-        scene.glowLayer.visible = false;
-      }
-      caveRoot.visible = true;
-      caveScene.root.visible = true;
-      caveScene.glowLayer.visible = true;
-      weatherLayer.visible = false;
-      app.renderer.background.color = 0x14161a;
-      player.shadowSprite.visible = false;
-      caveScene.objectLayer.addChild(player.sprite);
-      caveScene.root.addChild(player.vfxLayer);
-      const safeCavePos = caveScene.findSafeSpawnPosition(pState.tx, pState.ty);
-      player.teleportTo(safeCavePos.tx, safeCavePos.ty, pState.facing);
-      camera.setWorldBounds(caveScene.cameraBounds);
-      hud?.setLocation(targetCaveEnt.name);
-    } else if (targetDoor && targetInterior) {
-      activeScene = 'interior';
-      activeDoorway = targetDoor;
-      activeCave = null;
-      activeInterior = targetInterior;
-      overworldRoot.visible = false;
-      world.glowLayer.visible = false;
-      caveRoot.visible = false;
-      interiorRoot.visible = true;
-      for (const scene of interiors.values()) {
-        const isCur = scene === activeInterior;
-        scene.root.visible = isCur;
-        scene.glowLayer.visible = isCur;
-      }
-      weatherLayer.visible = false;
-      app.renderer.background.color = 0x16181d;
-      player.shadowSprite.visible = false;
-      activeInterior.objectLayer.addChild(player.sprite);
-      activeInterior.root.addChild(player.vfxLayer);
-      player.teleportTo(pState.tx, pState.ty, pState.facing);
-      camera.setWorldBounds(activeInterior.cameraBounds);
-      hud?.setLocation(activeInterior.def.name);
-    } else {
-      activeScene = 'overworld';
-      activeDoorway = null;
-      activeCave = null;
-      caveRoot.visible = false;
-      interiorRoot.visible = false;
-      for (const scene of interiors.values()) {
-        scene.root.visible = false;
-        scene.glowLayer.visible = false;
-      }
-      overworldRoot.visible = true;
-      world.glowLayer.visible = true;
-      weatherLayer.visible = true;
-      world.syncFarmVisuals(farm);
-      app.renderer.background.color = 0x1e322c;
-      player.shadowSprite.visible = true;
-      if (!world.shadowLayer.children.includes(player.shadowSprite)) {
-        world.shadowLayer.addChild(player.shadowSprite);
-      }
-      world.objectLayer.addChild(player.sprite);
-      overworldRoot.addChild(player.vfxLayer);
-      player.teleportTo(pState.tx, pState.ty, pState.facing);
-      camera.setWorldBounds(world.cameraBounds);
-      hud?.setLocation('Forest Camp');
-    }
-
-    const pPos = player.screenPos;
-    camera.follow(pPos.x, pPos.y - 10, 1, true);
-    inventoryUi.setInteractPrompt(null);
-    if (grantedFarmGear) {
-      inventoryUi.showToast(
-        toastMsg ? `${toastMsg} · Added starter Garden Hoe, Watering Can & Seeds!` : 'Added starter farming tools & seeds!',
-      );
-    } else if (toastMsg) {
-      inventoryUi.showToast(toastMsg);
-    }
-  };
-
-  const resetToNewWorld = (customSeed?: string): void => {
-    if (placementDefId) exitPlacementMode();
-    if (storageUi.isOpen) storageUi.close();
-    if (craftingUi.isOpen) craftingUi.close();
-    if (mapUi.isOpen) mapUi.setOpen(false);
-    if (villageUi.isOpen) villageUi.close();
-    lastSaplingCheck = null;
-    lastChestCheck = null;
-    lastFarmCheck = null;
-    lastFarmMode = null;
-    saveStorage.clearMostRecentPointer();
-    totalPlayTimeSec = 0;
-    autoSaveTimer = 0;
-    currentSeason = 'summer';
-    env.restoreState(12.5, false, 'clear');
-    hud?.setActiveSeason('summer');
-    hud?.setActiveTime('day');
-    hud?.setActiveWeather('clear');
-
-    // Generate brand-new deterministic procedural world from custom or freshly rolled seed!
-    currentBlueprint = generateWorldBlueprint(customSeed ?? createRandomWorldSeed(), world.width, world.height);
-
-    inventory.resetToStarterLoadout();
-    playerStats.reset();
-    enemies.resetToInitialSpawns(currentBlueprint.enemySpawns);
-    villagers.reset(currentBlueprint.captiveSpawn);
-    droppedPacks = [];
-    nextDroppedPackId = 1;
-    buildings.clearAll();
-    registerStarterBuildings();
-    farm.clearAll();
-    storage.clearAll();
-    storage.seedBanditLootChests(currentBlueprint.lootChests);
-    mapState.reset(89.2, 90.2, currentBlueprint.pois);
-    pickups.clearAll();
-    world.resetAndRestoreWorld(null, 'summer', buildings, farm, storage, droppedPacks, currentBlueprint);
-    enemyRenderer.reattachToLayer(world.objectLayer);
-    villagerRenderer.reattachToLayer(world.objectLayer);
-    enemies.sanitizePositions((tx, ty) => world.findSafeSpawnPosition(tx, ty));
-    villagers.sanitizePositions((tx, ty) => world.findSafeSpawnPosition(tx, ty));
-
-    activeScene = 'overworld';
-    activeDoorway = null;
-    activeCave = null;
-    clearAllCaveScenes();
-    caveRoot.visible = false;
-    interiorRoot.visible = false;
-    for (const scene of interiors.values()) {
-      scene.root.visible = false;
-      scene.glowLayer.visible = false;
-    }
-    overworldRoot.visible = true;
-    world.glowLayer.visible = true;
-    weatherLayer.visible = true;
-    app.renderer.background.color = 0x1e322c;
-    player.shadowSprite.visible = true;
-    if (!world.shadowLayer.children.includes(player.shadowSprite)) {
-      world.shadowLayer.addChild(player.shadowSprite);
-    }
-    world.objectLayer.addChild(player.sprite);
-    overworldRoot.addChild(player.vfxLayer);
-    player.teleportTo(89.2, 90.2, 'SE');
-    camera.setWorldBounds(world.cameraBounds);
-    const pPos = player.screenPos;
-    camera.follow(pPos.x, pPos.y - 10, 1, true);
-    hud?.setLocation('Forest Camp');
-    inventoryUi.setInteractPrompt(null);
-    inventoryUi.showToast(`Generated new Highland world · Seed: ${currentBlueprint.seed}`);
-  };
+  const saves = createSaveController({
+    app,
+    world,
+    interiors,
+    overworldRoot,
+    interiorRoot,
+    caveRoot,
+    weatherLayer,
+    env,
+    player,
+    camera,
+    inventory,
+    playerStats,
+    enemies,
+    enemyRenderer,
+    villagers,
+    villagerRenderer,
+    buildings,
+    farm,
+    storage,
+    mapState,
+    pickups,
+    saveStorage,
+    scenes,
+    hud: () => hud,
+    inventoryUi,
+    buildingUi,
+    buildMenuUi,
+    storageUi,
+    craftingUi,
+    mapUi,
+    villageUi,
+    getSaveMenuUi: () => saveMenuUi,
+    registerStarterBuildings,
+    exitPlacementMode,
+    isPlacementActive: () => Boolean(placementDefId),
+    clearPreviewCaches: () => {
+      lastSaplingCheck = null;
+      lastChestCheck = null;
+      lastFarmCheck = null;
+      lastFarmMode = null;
+    },
+    getCurrentSeason: () => currentSeason,
+    setCurrentSeason: (s) => {
+      currentSeason = s;
+    },
+    getCurrentBlueprint: () => currentBlueprint,
+    setCurrentBlueprint: (bp) => {
+      currentBlueprint = bp;
+    },
+    getTotalPlayTimeSec: () => totalPlayTimeSec,
+    setTotalPlayTimeSec: (s) => {
+      totalPlayTimeSec = s;
+    },
+    setAutoSaveTimer: (t) => {
+      autoSaveTimer = t;
+    },
+    getDroppedPacks: () => droppedPacks,
+    setDroppedPacks: (packs) => {
+      droppedPacks = packs;
+    },
+    setNextDroppedPackId: (id) => {
+      nextDroppedPackId = id;
+    },
+    getActiveScene: () => activeScene,
+    setActiveScene: (s) => {
+      activeScene = s;
+    },
+    getActiveDoorway: () => activeDoorway,
+    setActiveDoorway: (d) => {
+      activeDoorway = d;
+    },
+    getActiveCave: () => activeCave,
+    setActiveCave: (c) => {
+      activeCave = c;
+    },
+    getActiveInterior: () => activeInterior,
+    setActiveInterior: (i) => {
+      activeInterior = i;
+    },
+  });
+  slotDisplayNameRef = saves.slotDisplayName;
+  saveWorldToSlotRef = saves.saveWorldToSlot;
+  applyLoadedSaveRef = saves.applyLoadedSave;
+  resetToNewWorldRef = saves.resetToNewWorld;
 
   saveMenuUi = new SaveMenuUi(hudEl, {
     getSlotSummaries: () => saveStorage.listSlotSummaries(),
@@ -1057,284 +753,41 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  const runSceneFade = (onSwap: () => void) => {
-    if (isTransitioning) return;
-    isTransitioning = true;
-    syncUiBlocking();
-    fadeCurtain.classList.add('active');
-    window.setTimeout(() => {
-      onSwap();
-      fadeCurtain.classList.remove('active');
-      window.setTimeout(() => {
-        isTransitioning = false;
-        syncUiBlocking();
-      }, 200);
-    }, 200);
-  };
-
-  const enterBuilding = (doorway: BuildingDoorway) => {
-    const targetInterior = interiors.get(doorway.interiorId);
-    if (!targetInterior) return;
-    runSceneFade(() => {
-      activeScene = 'interior';
-      activeDoorway = doorway;
-      activeInterior = targetInterior;
-
-      overworldRoot.visible = false;
-      world.glowLayer.visible = false;
-      interiorRoot.visible = true;
-      for (const scene of interiors.values()) {
-        const isCur = scene === activeInterior;
-        scene.root.visible = isCur;
-        scene.glowLayer.visible = isCur;
-      }
-      weatherLayer.visible = false; // Sheltered & dry inside!
-
-      app.renderer.background.color = 0x16181d;
-      player.shadowSprite.visible = false;
-      activeInterior.objectLayer.addChild(player.sprite);
-      activeInterior.root.addChild(player.vfxLayer);
-      player.teleportTo(activeInterior.def.spawnTx, activeInterior.def.spawnTy, activeInterior.def.spawnFacing);
-
-      camera.setWorldBounds(activeInterior.cameraBounds);
-      const pPos = player.screenPos;
-      camera.follow(pPos.x, pPos.y - 10, 1, true);
-      hud?.setLocation(activeInterior.def.name);
-      inventoryUi.setInteractPrompt(null);
-      saveWorldToSlot('autosave');
-    });
-  };
-
-  const enterCave = (entrance: CaveEntranceSpec) => {
-    const caveScene = getOrCreateCaveScene(entrance);
-    runSceneFade(() => {
-      activeScene = 'cave';
-      activeDoorway = null;
-      activeCave = caveScene;
-
-      overworldRoot.visible = false;
-      world.glowLayer.visible = false;
-      interiorRoot.visible = false;
-      for (const scene of interiors.values()) {
-        scene.root.visible = false;
-        scene.glowLayer.visible = false;
-      }
-      for (const cs of caveScenes.values()) {
-        const isCur = cs === caveScene;
-        cs.root.visible = isCur;
-        cs.glowLayer.visible = isCur;
-      }
-      caveRoot.visible = true;
-      weatherLayer.visible = false;
-
-      app.renderer.background.color = 0x14161a;
-      player.shadowSprite.visible = false;
-      caveScene.objectLayer.addChild(player.sprite);
-      caveScene.root.addChild(player.vfxLayer);
-      const safe = caveScene.findSafeSpawnPosition(caveScene.blueprint.spawnTx, caveScene.blueprint.spawnTy);
-      player.teleportTo(safe.tx, safe.ty, 'SE');
-
-      camera.setWorldBounds(caveScene.cameraBounds);
-      const pPos = player.screenPos;
-      camera.follow(pPos.x, pPos.y - 10, 1, true);
-      hud?.setLocation(entrance.name);
-      inventoryUi.setInteractPrompt(null);
-      saveWorldToSlot('autosave');
-      inventoryUi.showToast(`Entered ${entrance.name} — the outer world continues live above!`);
-    });
-  };
-
-  const exitCave = () => {
-    if (!activeCave) return;
-    const ent = activeCave.entrance;
-    runSceneFade(() => {
-      activeScene = 'overworld';
-      activeCave = null;
-      caveRoot.visible = false;
-      for (const cs of caveScenes.values()) {
-        cs.root.visible = false;
-        cs.glowLayer.visible = false;
-      }
-      overworldRoot.visible = true;
-      world.glowLayer.visible = true;
-      weatherLayer.visible = true;
-      world.syncFarmVisuals(farm);
-      world.syncStorageVisuals(storage);
-      for (const inst of buildings.getAll()) {
-        world.syncBuildingVisual(inst, buildings);
-      }
-
-      app.renderer.background.color = 0x1e322c;
-      player.shadowSprite.visible = true;
-      if (!world.shadowLayer.children.includes(player.shadowSprite)) {
-        world.shadowLayer.addChild(player.shadowSprite);
-      }
-      world.objectLayer.addChild(player.sprite);
-      overworldRoot.addChild(player.vfxLayer);
-      player.teleportTo(ent.exitReturnTx, ent.exitReturnTy, 'SE');
-
-      camera.setWorldBounds(world.cameraBounds);
-      const pPos = player.screenPos;
-      camera.follow(pPos.x, pPos.y - 10, 1, true);
-      hud?.setLocation('Forest Camp');
-      inventoryUi.setInteractPrompt(null);
-      saveWorldToSlot('autosave');
-    });
-  };
-
-  const exitBuilding = () => {
-    if (!activeDoorway) return;
-    const door = activeDoorway;
-    runSceneFade(() => {
-      activeScene = 'overworld';
-      activeDoorway = null;
-
-      interiorRoot.visible = false;
-      for (const scene of interiors.values()) {
-        scene.root.visible = false;
-        scene.glowLayer.visible = false;
-      }
-      overworldRoot.visible = true;
-      world.glowLayer.visible = true;
-      weatherLayer.visible = true;
-      world.syncFarmVisuals(farm);
-
-      app.renderer.background.color = 0x1e322c;
-      player.shadowSprite.visible = true;
-      if (!world.shadowLayer.children.includes(player.shadowSprite)) {
-        world.shadowLayer.addChild(player.shadowSprite);
-      }
-      world.objectLayer.addChild(player.sprite);
-      overworldRoot.addChild(player.vfxLayer);
-      player.teleportTo(door.returnTx, door.returnTy, door.returnFacing);
-
-      camera.setWorldBounds(world.cameraBounds);
-      const pPos = player.screenPos;
-      camera.follow(pPos.x, pPos.y - 10, 1, true);
-      hud?.setLocation('Forest Camp');
-      inventoryUi.setInteractPrompt(null);
-      saveWorldToSlot('autosave');
-    });
-  };
-
-  const applyPlayerDamage = (amount: number, bypassInvuln = false): void => {
-    if (isTransitioning || playerStats.isDead) return;
-    const res = playerStats.takeDamage(amount, bypassInvuln);
-    if (res.applied <= 0) return;
-    player.triggerDamageFeedback(res.applied);
-
-    if (res.died) {
-      if (placementDefId) exitPlacementMode();
-      if (inventoryUi.isOpen) inventoryUi.setOpen(false);
-      if (buildingUi.isOpen) buildingUi.close();
-      if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
-      if (storageUi.isOpen) storageUi.close();
-      if (craftingUi.isOpen) craftingUi.close();
-      if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
-      if (mapUi.isOpen) mapUi.setOpen(false);
-      if (villageUi.isOpen) villageUi.close();
-
-      const dropTx =
-        activeScene === 'cave' && activeCave
-          ? activeCave.entrance.exitReturnTx
-          : activeScene === 'interior' && activeDoorway
-            ? activeDoorway.returnTx
-            : player.tx;
-      const dropTy =
-        activeScene === 'cave' && activeCave
-          ? activeCave.entrance.exitReturnTy
-          : activeScene === 'interior' && activeDoorway
-            ? activeDoorway.returnTy
-            : player.ty;
-      const droppedItems = extractDroppableResourcesOnDefeat(inventory);
-      if (droppedItems.length > 0) {
-        droppedPacks.push({
-          id: `dropped-pack-${Date.now()}-${nextDroppedPackId++}`,
-          tx: dropTx,
-          ty: dropTy,
-          items: droppedItems,
-        });
-        world.syncDroppedPackVisuals(droppedPacks);
-      }
-
-      // Respawn safely at Small House doorway if built, otherwise Large Tent or Camp Tent doorway!
-      const homeDoor =
-        world.doorways.find((d) => d.interiorId === 'small-house') ??
-        world.doorways.find((d) => d.interiorId === 'large-tent') ??
-        world.doorways.find((d) => d.interiorId === 'camp-tent');
-      const respawnTx = homeDoor?.returnTx ?? 88.8;
-      const respawnTy = homeDoor?.returnTy ?? 88.8;
-      const respawnFacing = homeDoor?.returnFacing ?? 'SE';
-
-      runSceneFade(() => {
-        activeScene = 'overworld';
-        activeDoorway = null;
-        activeCave = null;
-        caveRoot.visible = false;
-        for (const cs of caveScenes.values()) {
-          cs.root.visible = false;
-          cs.glowLayer.visible = false;
-        }
-        interiorRoot.visible = false;
-        for (const scene of interiors.values()) {
-          scene.root.visible = false;
-          scene.glowLayer.visible = false;
-        }
-        overworldRoot.visible = true;
-        world.glowLayer.visible = true;
-        weatherLayer.visible = true;
-        app.renderer.background.color = 0x1e322c;
-        player.shadowSprite.visible = true;
-        if (!world.shadowLayer.children.includes(player.shadowSprite)) {
-          world.shadowLayer.addChild(player.shadowSprite);
-        }
-        world.objectLayer.addChild(player.sprite);
-        overworldRoot.addChild(player.vfxLayer);
-        playerStats.revive(1.0);
-        player.teleportTo(respawnTx, respawnTy, respawnFacing);
-        camera.setWorldBounds(world.cameraBounds);
-        const pPos = player.screenPos;
-        camera.follow(pPos.x, pPos.y - 10, 1, true);
-        hud?.setLocation('Forest Camp');
-        inventoryUi.setInteractPrompt(null);
-        saveWorldToSlot('autosave');
-        inventoryUi.showToast(
-          droppedItems.length > 0
-            ? 'You fainted and woke up at camp! Tools are safe — recover your dropped pack where you fell.'
-            : 'You fainted and woke up safely back at camp!',
-        );
-      });
-    }
-  };
-
-  const recoverDroppedPack = (pack: DroppedPackRecord): void => {
-    const remaining: typeof pack.items = [];
-    let recoveredStacks = 0;
-    for (const stack of pack.items) {
-      const leftover = inventory.addItem(stack.itemId, stack.count);
-      if (leftover < stack.count) recoveredStacks++;
-      if (leftover > 0) {
-        remaining.push({ itemId: stack.itemId, count: leftover });
-      }
-    }
-    const pos = tileToScreen(pack.tx, pack.ty, 0);
-    if (remaining.length === 0) {
-      droppedPacks = droppedPacks.filter((p) => p.id !== pack.id);
-      world.syncDroppedPackVisuals(droppedPacks);
-      player.spawnFarmBurst(pos.x, pos.y - 4, 'harvest');
-      saveWorldToSlot('autosave');
-      inventoryUi.showToast('Recovered all dropped resources from your travel pack!');
-    } else {
-      pack.items.length = 0;
-      pack.items.push(...remaining);
-      player.spawnFarmBurst(pos.x, pos.y - 4, 'harvest');
-      inventoryUi.showToast(
-        recoveredStacks > 0
-          ? 'Recovered what fits — make space in your Pack to collect the rest!'
-          : 'Your Pack is full! Store or clear space to recover your dropped pack.',
-      );
-    }
-  };
+  const combat = createCombatController({
+    world,
+    player,
+    camera,
+    inventory,
+    playerStats,
+    enemies,
+    pickups,
+    scenes,
+    hud: () => hud,
+    inventoryUi,
+    buildingUi,
+    buildMenuUi,
+    storageUi,
+    craftingUi,
+    saveMenuUi: () => saveMenuUi,
+    mapUi,
+    villageUi,
+    isPlacementActive: () => Boolean(placementDefId),
+    exitPlacementMode,
+    saveAutosave: () => saveWorldToSlot('autosave'),
+    getActiveScene: () => activeScene,
+    getActiveDoorway: () => activeDoorway,
+    getActiveCave: () => activeCave,
+    getIsTransitioning: () => isTransitioning,
+    getDroppedPacks: () => droppedPacks,
+    setDroppedPacks: (packs) => {
+      droppedPacks = packs;
+    },
+    nextDroppedPackId: () => nextDroppedPackId++,
+  });
+  eatItemFromSlotRef = combat.eatItemFromSlot;
+  applyPlayerDamageRef = combat.applyPlayerDamage;
+  const recoverDroppedPack = combat.recoverDroppedPack;
+  player.onAttackImpact = combat.handlePlayerAttackImpact;
 
   if ((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV) {
     (window as unknown as Record<string, unknown>).__farmingVillageDebug = {
@@ -1353,428 +806,54 @@ async function bootstrap(): Promise<void> {
     };
   }
 
-  const handleContextInteract = () => {
-    if (
-      isTransitioning ||
-      buildingUi.isOpen ||
-      storageUi.isOpen ||
-      craftingUi.isOpen ||
-      mapUi.isOpen ||
-      saveMenuUi.isOpen ||
-      villageUi.isOpen
-    ) {
-      return;
-    }
-    if (activeScene === 'overworld') {
-      const nearPack = world.findNearbyDroppedPack(player.tx, player.ty, droppedPacks);
-      if (nearPack) {
-        recoverDroppedPack(nearPack);
-        return;
-      }
-      const nearVillager = villagers.findNearbyVillager(player.tx, player.ty);
-      if (nearVillager) {
-        if (nearVillager.status === 'captive') {
-          const res = villagers.rescueCaptive(nearVillager.id);
-          if (res.rescued && res.villager) {
-            const vPos = tileToScreen(res.villager.tx, res.villager.ty, 0);
-            player.spawnFarmBurst(vPos.x, vPos.y - 12, 'harvest');
-            const lvl = playerStats.addXp(res.xpReward);
-            player.spawnWorldNumber(vPos.x, vPos.y - 46, `+${res.xpReward} XP`, 0xb0d676);
-            if (lvl.leveledUp) {
-              player.triggerLevelUpFeedback(lvl.newLevel);
-            }
-            saveWorldToSlot('autosave');
-            inventoryUi.showToast(
-              `Rescued ${res.villager.name}! She joined your village and is heading back to camp (+${res.xpReward} XP)!`,
-            );
-          }
-          return;
-        }
-        villageUi.openTalk(nearVillager.id);
-        return;
-      }
-      const nearGate = world.findNearbyBanditGate(player.tx, player.ty);
-      if (nearGate) {
-        const opened = world.toggleGate(nearGate.id);
-        const gPos = tileToScreen(nearGate.tx, nearGate.ty, 0);
-        player.spawnBuildBurst(gPos.x, gPos.y - 16, false);
-        inventoryUi.showToast(
-          opened ? `Swung open the ${nearGate.label}!` : `Barred the ${nearGate.label} shut!`,
-        );
-        return;
-      }
-      if (world.findNearbyTaskBoard(player.tx, player.ty)) {
-        villageUi.openBoard();
-        return;
-      }
-      const nearCave = world.findNearbyCaveEntrance(player.tx, player.ty);
-      if (nearCave) {
-        enterCave(nearCave);
-        return;
-      }
-      const door = world.findNearbyDoorway(player.tx, player.ty);
-      if (door) {
-        enterBuilding(door);
-        return;
-      }
-      const nearBld = world.findNearbyBuilding(player.tx, player.ty, buildings);
-      if (nearBld) {
-        const inst = buildings.get(nearBld.id);
-        if (inst?.defId === 'workbench' && inst.state === 'active' && inst.tier >= 1) {
-          craftingUi.openStation('workbench');
-          return;
-        }
-        buildingUi.openFor(nearBld.id);
-        return;
-      }
-      const nearChest = world.findNearbyStorageChest(player.tx, player.ty, storage);
-      if (nearChest) {
-        storageUi.openFor(nearChest.id);
-        return;
-      }
-      if (world.findNearbyCampfire(player.tx, player.ty)) {
-        craftingUi.openStation('campfire');
-        return;
-      }
-      const ripeCrop = world.findHarvestableCropNearby(player.tx, player.ty, farm);
-      if (ripeCrop) {
-        const res = farm.harvestPlot(ripeCrop.tileTx, ripeCrop.tileTy);
-        if (res.harvested && res.cropDef) {
-          world.syncFarmVisuals(farm);
-          const pos = tileToScreen(ripeCrop.tileTx + 0.5, ripeCrop.tileTy + 0.5, 0);
-          player.spawnFarmBurst(pos.x, pos.y - 6, 'harvest');
-          for (const drop of res.drops) {
-            pickups.spawnDrop(drop.itemId, drop.count, ripeCrop.tileTx + 0.5, ripeCrop.tileTy + 0.5);
-          }
-          inventoryUi.showToast(`Harvested ${res.cropDef.name}! Collect your produce & seeds.`);
-          return;
-        }
-      }
-      const selEntry = inventory.getSelectedEntry();
-      if (
-        selEntry?.def.toolKind === 'watering_can' &&
-        farm.waterCharges < WATERING_CAN_MAX_CHARGES &&
-        world.isNearPondShore(player.tx, player.ty)
-      ) {
-        if (farm.refillWateringCan()) {
-          const pPos = player.screenPos;
-          player.spawnFarmBurst(pPos.x, pPos.y - 4, 'water');
-          inventoryUi.showToast(`Refilled Watering Can (${WATERING_CAN_MAX_CHARGES}/${WATERING_CAN_MAX_CHARGES})!`);
-          return;
-        }
-      }
-      const forage = world.findForageableNearby(player.tx, player.ty);
-      if (forage) {
-        const res = world.forageTarget(forage);
-        player.spawnForageBurst(res.hitWorldX, res.hitWorldY, res.kind === 'berryBush' ? 'berries' : 'mushroom');
-        for (const drop of res.drops) {
-          pickups.spawnDrop(drop.itemId, drop.count, res.dropTx, res.dropTy);
-        }
-        inventoryUi.showToast(
-          res.kind === 'berryBush'
-            ? 'Foraged Wild Berries! The bush will regrow over time.'
-            : 'Foraged Woodland Mushrooms!',
-        );
-      }
-      return;
-    }
-    if (activeScene === 'cave' && activeCave) {
-      if (activeCave.isNearExitArch(player.tx, player.ty)) {
-        exitCave();
-        return;
-      }
-      const nearSeam = activeCave.findNearbyPermanentSeam(player.tx, player.ty);
-      if (nearSeam) {
-        if (!nearSeam.claimed && activeCave.claimPermanentSeam()) {
-          villagers.registerClaimedCaveSeam({
-            caveId: activeCave.entrance.id,
-            caveName: activeCave.entrance.name,
-            entranceTx: activeCave.entrance.exitReturnTx,
-            entranceTy: activeCave.entrance.exitReturnTy,
-            seamTx: nearSeam.seam.tx,
-            seamTy: nearSeam.seam.ty,
-            oreItemId: nearSeam.seam.itemId,
-            oreLabel: nearSeam.seam.label,
-          });
-          const sPos = tileToScreen(nearSeam.seam.tx, nearSeam.seam.ty, 0);
-          player.spawnBuildBurst(sPos.x, sPos.y - 12, true);
-          saveWorldToSlot('autosave');
-          inventoryUi.showToast(
-            `Claimed Permanent ${nearSeam.seam.label} Seam! Villagers with Cave Mining enabled will haul ores back to Town.`,
-          );
-        } else {
-          inventoryUi.showToast(
-            `Permanent ${nearSeam.seam.label} Seam is claimed — villagers travel here automatically to mine!`,
-          );
-        }
-        return;
-      }
-      const caveChest = activeCave.findNearbyChest(player.tx, player.ty);
-      if (caveChest) {
-        storageUi.openFor(caveChest.id);
-      }
-      return;
-    }
-    const nearby = activeInterior.findNearbyInteractable(player.tx, player.ty);
-    if (!nearby) return;
-    if (nearby.action === 'exit') {
-      exitBuilding();
-    } else if (nearby.action === 'open_pack') {
-      inventoryUi.setOpen(true);
-    } else if (nearby.action === 'open_chest') {
-      const chestId = `interior-${activeDoorway?.buildingId ?? activeInterior.def.id}-chest`;
-      const chest = storage.ensureBuiltInChest(chestId, `${activeInterior.def.name} Chest`);
-      storageUi.openFor(chest.id);
-    } else if (nearby.action === 'inspect_hearth') {
-      inventoryUi.showToast('A warm stone hearth crackling softly inside your Highland home.');
-    } else if (nearby.action === 'inspect_bed') {
-      if (playerStats.isFullHp) {
-        inventoryUi.showToast('Already feeling rested at full health!');
-      } else {
-        const restored = playerStats.fullHeal();
-        player.triggerHealFeedback(restored);
-        inventoryUi.showToast(`Rested soundly — restored +${restored} HP!`);
-      }
-    }
-  };
-
-  // Wire real-time melee sword impact against Overworld Enemies OR Cave Monsters (with Parry Riposte 1.75× Crits + XP/Leveling!)
-  player.onAttackImpact = () => {
-    if (activeScene === 'interior') return;
-    const sel = inventory.getSelectedEntry();
-    if (sel?.def.toolKind !== 'sword') return;
-
-    const targetEnemies = activeScene === 'cave' && activeCave ? activeCave.enemies : enemies;
-    const targetPickups = activeScene === 'cave' && activeCave ? activeCave.pickups : pickups;
-    const baseDmg = playerStats.getMeleeDamage(sel.def.attackPower ?? 8);
-    const hits = targetEnemies.applyPlayerSwordArc(player.tx, player.ty, player.facing, baseDmg);
-    for (const hit of hits) {
-      const ePos = tileToScreen(hit.enemy.tx, hit.enemy.ty, 0);
-      player.spawnWorldNumber(
-        ePos.x,
-        ePos.y - 34,
-        hit.wasCrit ? `CRIT -${hit.damageDealt}!` : `-${hit.damageDealt}`,
-        hit.wasCrit ? 0xf6d878 : 0xf5f2e0,
-      );
-      if (hit.killed) {
-        const def = ENEMY_DEFS[hit.enemy.kind];
-        player.spawnFarmBurst(ePos.x, ePos.y - 12, 'harvest');
-        for (const drop of hit.drops) {
-          targetPickups.spawnDrop(drop.itemId, drop.count, hit.enemy.tx, hit.enemy.ty);
-        }
-        const lvl = playerStats.addXp(hit.xpReward);
-        player.spawnWorldNumber(ePos.x, ePos.y - 48, `+${hit.xpReward} XP`, 0xb0d676);
-        if (lvl.leveledUp) {
-          player.triggerLevelUpFeedback(lvl.newLevel);
-          saveWorldToSlot('autosave');
-          inventoryUi.showToast(
-            `Level Up! Reached Level ${lvl.newLevel} (+15 Max HP, +2 Attack, +1 Skill Point)!`,
-          );
-        } else {
-          inventoryUi.showToast(`Defeated ${def.name}! (+${hit.xpReward} XP)`);
-        }
-      }
-    }
-  };
-
-  // Wire active Quickbar tool/weapon usage: Axe -> trees, Pickaxe -> rocks/ore (incl. Cave Silver/Gold/Crystal!), Hammer -> build!
-  player.onToolImpact = () => {
-    if (activeScene === 'cave' && activeCave) {
-      const sel = inventory.getSelectedEntry();
-      if (sel?.def.toolKind === 'pickaxe') {
-        const rock = activeCave.findMinableInFront(player.tx, player.ty, player.facing);
-        if (rock) {
-          const res = activeCave.mineTarget(rock, sel.def.minePower ?? 1);
-          player.spawnMineBurst(res.hitWorldX, res.hitWorldY, res.shattered, res.oreKind !== 'ironOreNode');
-          if (res.isPermanentSeam) {
-            if (res.drops.length > 0) {
-              for (const drop of res.drops) {
-                activeCave.pickups.spawnDrop(drop.itemId, drop.count, res.dropTx, res.dropTy);
-              }
-              inventoryUi.showToast('Extracted rare ore from the Permanent Seam (recharges in 6s)!');
-            } else {
-              inventoryUi.showToast('Permanent Seam is recharging — try again in a few seconds!');
-            }
-          } else if (res.shattered) {
-            for (const drop of res.drops) {
-              activeCave.pickups.spawnDrop(drop.itemId, drop.count, res.dropTx, res.dropTy);
-            }
-            const label =
-              res.oreKind === 'crystalNode'
-                ? 'Highland Crystal harvested!'
-                : res.oreKind === 'goldOreNode'
-                  ? 'Gold vein mined! Collect Raw Gold Ore.'
-                  : res.oreKind === 'silverOreNode'
-                    ? 'Silver vein mined! Collect Raw Silver Ore.'
-                    : 'Iron deposit mined! Collect Raw Iron Ore.';
-            inventoryUi.showToast(label);
-          }
-        }
-      }
-      return;
-    }
-    if (activeScene !== 'overworld') return;
-    const sel = inventory.getSelectedEntry();
-    if (sel?.def.toolKind === 'hammer') {
-      const site = world.findBuildingToHammer(player.tx, player.ty, buildings);
-      if (site) {
-        const outcome = buildings.applyHammerHit(site.id, sel.def.buildPower ?? 1);
-        if (outcome.applied) {
-          world.shakeBuilding(site.id);
-          player.spawnBuildBurst(site.hitX, site.hitY, outcome.completed);
-          const inst = buildings.get(site.id);
-          if (inst) {
-            const needsTerrainRebake = world.syncBuildingVisual(inst, buildings);
-            if (needsTerrainRebake) {
-              // Organic ground blending! Re-bake terrain so dirt yard & cobble doorstep blend seamlessly!
-              setSeason(currentSeason);
-            }
-          }
-          if (outcome.completed) {
-            villagers.sanitizePositions((tx, ty) => world.findSafeSpawnPosition(tx, ty));
-            if (inst?.defId === 'small_house') {
-              villagers.notifyHousingBuilt();
-              inventoryUi.showToast(
-                `Construction Complete! ${outcome.newTierName} built (+2 Villager Beds — a traveler will arrive soon)!`,
-              );
-            } else {
-              inventoryUi.showToast(`Construction Complete! ${outcome.newTierName} built!`);
-            }
-            saveWorldToSlot('autosave');
-          } else {
-            inventoryUi.showToast(`Building... (${outcome.workDone} / ${outcome.workRequired} hits)`);
-          }
-        }
-      } else {
-        const nearBld = world.findNearbyBuilding(player.tx, player.ty, buildings);
-        const nearInst = nearBld ? buildings.get(nearBld.id) : undefined;
-        if (nearInst && buildings.getNextTierDef(nearInst)) {
-          inventoryUi.showToast('Open the Building UI to supply materials & Start Build before hammering!');
-        }
-      }
-      return;
-    }
-
-    if (sel?.def.toolKind === 'axe') {
-      const tree = world.findChoppableInFront(player.tx, player.ty, player.facing);
-      if (tree) {
-        const res = world.chopTarget(tree, sel.def.chopPower ?? 1);
-        player.spawnChopBurst(res.hitWorldX, res.hitWorldY, res.felled);
-        if (res.felled) {
-          for (const drop of res.drops) {
-            pickups.spawnDrop(drop.itemId, drop.count, res.dropTx, res.dropTy);
-          }
-          if (res.clearedKind === 'treeStump') {
-            inventoryUi.showToast('Stump cleared! (+1 Timber Log)');
-          } else if (res.clearedKind === 'fallenLog') {
-            inventoryUi.showToast('Fallen log cleared! Collect Timber Logs & Woodland Mushroom.');
-          } else if (res.clearedKind === 'berryBush') {
-            inventoryUi.showToast('Berry bush cleared! Collect Wild Berries & Timber Log.');
-          } else if (res.clearedKind === 'berryBushEmpty') {
-            inventoryUi.showToast('Bush cleared! (+1 Timber Log)');
-          } else if (res.clearedKind === 'plantedSapling') {
-            inventoryUi.showToast('Sapling uprooted! (+1 Tree Sapling)');
-          } else if (res.clearedKind === 'youngTree') {
-            inventoryUi.showToast('Young tree cleared! Collect Timber Log & Tree Sapling.');
-          } else {
-            inventoryUi.showToast('Tree felled! Collect the Timber Logs & Sapling.');
-          }
-        }
-      } else if (world.findBuildingToHammer(player.tx, player.ty, buildings)) {
-        inventoryUi.showToast("Equip Builder's Hammer (Key 4) to build!");
-      } else if (world.findMinableInFront(player.tx, player.ty, player.facing)) {
-        inventoryUi.showToast('Equip Iron Pickaxe (Key 2) to mine rocks & iron ore!');
-      }
-      return;
-    }
-
-    if (sel?.def.toolKind === 'pickaxe') {
-      const rock = world.findMinableInFront(player.tx, player.ty, player.facing);
-      if (rock) {
-        const res = world.mineTarget(rock, sel.def.minePower ?? 1);
-        player.spawnMineBurst(res.hitWorldX, res.hitWorldY, res.shattered, res.isIron);
-        if (res.shattered) {
-          for (const drop of res.drops) {
-            pickups.spawnDrop(drop.itemId, drop.count, res.dropTx, res.dropTy);
-          }
-          if (res.isIron) {
-            inventoryUi.showToast('Iron deposit mined! Collect Raw Iron Ore & Stone.');
-          } else {
-            inventoryUi.showToast('Boulder broken! Collect the Highland Stone.');
-          }
-        }
-      } else if (world.findBuildingToHammer(player.tx, player.ty, buildings)) {
-        inventoryUi.showToast("Equip Builder's Hammer (Key 4) to build!");
-      } else if (world.findChoppableInFront(player.tx, player.ty, player.facing)) {
-        inventoryUi.showToast("Equip Woodsman's Axe (Key 1) to chop trees!");
-      } else {
-        const emptyPlot = world.findEmptyFarmPlotInFront(player.tx, player.ty, player.facing, farm);
-        if (emptyPlot && farm.untillTile(emptyPlot.tileTx, emptyPlot.tileTy)) {
-          world.syncFarmVisuals(farm);
-          const pos = tileToScreen(emptyPlot.tileTx + 0.5, emptyPlot.tileTy + 0.5, 0);
-          player.spawnFarmBurst(pos.x, pos.y, 'till');
-          inventoryUi.showToast('Cleared empty farmland plot back to meadow.');
-        }
-      }
-      return;
-    }
-
-    if (sel?.def.toolKind === 'hoe') {
-      const check = lastFarmCheck ?? computeFarmTarget('till');
-      if (check.valid) {
-        world.clearCosmeticAtTile(check.tileTx, check.tileTy);
-        farm.tillTile(check.tileTx, check.tileTy, env.weather === 'rain');
-        world.syncFarmVisuals(farm);
-        const pos = tileToScreen(check.centerTx, check.centerTy, 0);
-        player.spawnFarmBurst(pos.x, pos.y, 'till');
-        inventoryUi.showToast('Tilled soil! Plant seeds (Keys 7–9) & water to grow faster.');
-      } else {
-        inventoryUi.showToast(`Cannot till here: ${check.reason}`);
-      }
-      return;
-    }
-
-    if (sel?.def.toolKind === 'watering_can') {
-      const check = lastFarmCheck ?? computeFarmTarget('water');
-      if (check.isPondRefill) {
-        if (farm.refillWateringCan()) {
-          const pPos = player.screenPos;
-          player.spawnFarmBurst(pPos.x, pPos.y - 4, 'water');
-          inventoryUi.showToast(`Refilled Watering Can (${WATERING_CAN_MAX_CHARGES}/${WATERING_CAN_MAX_CHARGES})!`);
-        } else {
-          inventoryUi.showToast(`Watering Can is already full (${WATERING_CAN_MAX_CHARGES}/${WATERING_CAN_MAX_CHARGES}).`);
-        }
-        return;
-      }
-      if (check.valid) {
-        const res = farm.waterTile(check.tileTx, check.tileTy);
-        if (res.watered) {
-          world.syncFarmVisuals(farm);
-          const pos = tileToScreen(check.centerTx, check.centerTy, 0);
-          player.spawnFarmBurst(pos.x, pos.y - 2, 'water');
-          inventoryUi.showToast(`Watered soil (${farm.waterCharges}/${WATERING_CAN_MAX_CHARGES} water left)`);
-        } else if (res.outOfWater) {
-          inventoryUi.showToast('Watering Can empty — walk to the Forest Pond to refill!');
-        }
-      } else {
-        inventoryUi.showToast(check.reason);
-      }
-    }
-  };
-
-  const computeFarmTarget = (mode: 'till' | 'water' | 'seed'): FarmActionValidation => {
-    const facingVec =
-      player.facing === 'SE'
-        ? { dx: 1.05, dy: 0 }
-        : player.facing === 'SW'
-          ? { dx: 0, dy: 1.05 }
-          : player.facing === 'NE'
-            ? { dx: 0, dy: -1.05 }
-            : { dx: -1.05, dy: 0 };
-    const fallbackPos = tileToScreen(player.tx + facingVec.dx, player.ty + facingVec.dy, 0);
-    const targetWorld = input.hasMouse ? camera.clientToWorld(input.mouseClientX, input.mouseClientY) : fallbackPos;
-    return world.validateFarmAction(mode, targetWorld.x, targetWorld.y, player.tx, player.ty, buildings, farm);
-  };
+  const interactions = createInteractionController({
+    world,
+    player,
+    input,
+    camera,
+    env,
+    inventory,
+    playerStats,
+    buildings,
+    farm,
+    storage,
+    villagers,
+    pickups,
+    scenes,
+    inventoryUi,
+    buildingUi,
+    storageUi,
+    craftingUi,
+    mapUi,
+    saveMenuUi: () => saveMenuUi,
+    villageUi,
+    eatItemFromSlot,
+    recoverDroppedPack,
+    setSeason,
+    saveAutosave: () => saveWorldToSlot('autosave'),
+    getCurrentSeason: () => currentSeason,
+    getActiveScene: () => activeScene,
+    getActiveDoorway: () => activeDoorway,
+    getActiveCave: () => activeCave,
+    getActiveInterior: () => activeInterior,
+    getIsTransitioning: () => isTransitioning,
+    getDroppedPacks: () => droppedPacks,
+    getLastFarmCheck: () => lastFarmCheck,
+    clearLastFarmCheck: () => {
+      lastFarmCheck = null;
+      lastFarmMode = null;
+    },
+    getLastChestCheck: () => lastChestCheck,
+    clearLastChestCheck: () => {
+      lastChestCheck = null;
+    },
+    getLastSaplingCheck: () => lastSaplingCheck,
+    clearLastSaplingCheck: () => {
+      lastSaplingCheck = null;
+    },
+  });
+  const handleContextInteract = interactions.handleContextInteract;
+  player.onToolImpact = interactions.handleToolImpact;
 
   input.onAction('interact', () => {
     handleContextInteract();
@@ -1793,136 +872,7 @@ async function bootstrap(): Promise<void> {
   });
 
   input.onAction('use', () => {
-    if (activeScene === 'interior') return;
-    const sel = inventory.getSelectedEntry();
-    if (activeScene === 'cave') {
-      if (sel?.def.toolKind === 'pickaxe') {
-        player.triggerAction('tool', input);
-      } else if (sel?.def.toolKind === 'sword') {
-        player.triggerAction('attack', input);
-      } else if (sel?.def.healAmount && sel.def.healAmount > 0) {
-        eatItemFromSlot(inventory.selectedQuickbarIndex);
-      }
-      return;
-    }
-    if (
-      sel?.def.toolKind === 'axe' ||
-      sel?.def.toolKind === 'pickaxe' ||
-      sel?.def.toolKind === 'hammer' ||
-      sel?.def.toolKind === 'hoe' ||
-      sel?.def.toolKind === 'watering_can'
-    ) {
-      player.triggerAction('tool', input);
-      return;
-    }
-    if (sel?.def.toolKind === 'sword') {
-      if (world.findBuildingToHammer(player.tx, player.ty, buildings)) {
-        inventoryUi.showToast("Equip Builder's Hammer (Key 4) to build!");
-      } else if (world.findChoppableInFront(player.tx, player.ty, player.facing)) {
-        inventoryUi.showToast("Equip Woodsman's Axe (Key 1) to chop trees!");
-      } else if (world.findMinableInFront(player.tx, player.ty, player.facing)) {
-        inventoryUi.showToast('Equip Iron Pickaxe (Key 2) to mine rocks & iron ore!');
-      }
-      player.triggerAction('attack', input);
-      return;
-    }
-    if (sel && isCropSeedItem(sel.stack.itemId)) {
-      const check = lastFarmCheck ?? computeFarmTarget('seed');
-      if (check.valid) {
-        const res = farm.plantSeed(check.tileTx, check.tileTy, sel.stack.itemId);
-        if (res.planted && res.cropDef) {
-          inventory.removeFromSlot(inventory.selectedQuickbarIndex, 1);
-          world.syncFarmVisuals(farm);
-          const pos = tileToScreen(check.centerTx, check.centerTy, 0);
-          player.spawnFarmBurst(pos.x, pos.y, 'seed');
-          inventoryUi.showToast(
-            currentSeason === 'winter'
-              ? `Planted ${res.cropDef.name} (dormant until Spring!).`
-              : `Planted ${res.cropDef.name}! Water it to speed up growth.`,
-          );
-          if (!inventory.getSelectedEntry()) {
-            lastFarmCheck = null;
-            lastFarmMode = null;
-            world.updateFarmPreview(false, 'seed', 0, 0, player.tx, player.ty, buildings, farm);
-          }
-        }
-      } else {
-        inventoryUi.showToast(`Cannot plant here: ${check.reason}`);
-      }
-      return;
-    }
-    if (sel?.def.healAmount && sel.def.healAmount > 0) {
-      eatItemFromSlot(inventory.selectedQuickbarIndex);
-      return;
-    }
-    if (sel?.stack.itemId === 'storage_chest') {
-      const facingVec =
-        player.facing === 'SE'
-          ? { dx: 1.15, dy: 0 }
-          : player.facing === 'SW'
-            ? { dx: 0, dy: 1.15 }
-            : player.facing === 'NE'
-              ? { dx: 0, dy: -1.15 }
-              : { dx: -1.15, dy: 0 };
-      const fallbackPos = tileToScreen(player.tx + facingVec.dx, player.ty + facingVec.dy, 0);
-      const targetWorld = input.hasMouse ? camera.clientToWorld(input.mouseClientX, input.mouseClientY) : fallbackPos;
-      const check =
-        lastChestCheck ?? world.validateChestPlacement(targetWorld.x, targetWorld.y, player.tx, player.ty, buildings, farm);
-      if (check.valid) {
-        inventory.removeFromSlot(inventory.selectedQuickbarIndex, 1);
-        const chest = storage.placeOverworldChest(check.tileTx, check.tileTy);
-        world.syncStorageVisuals(storage);
-        const pos = tileToScreen(chest.tx, chest.ty, 0);
-        player.spawnBuildBurst(pos.x, pos.y - 6, false);
-        saveWorldToSlot('autosave');
-        inventoryUi.showToast(`Placed ${chest.label}! Walk up and press E to store items.`);
-        if (!inventory.getSelectedEntry()) {
-          lastChestCheck = null;
-          world.updateChestPreview(false, 0, 0, player.tx, player.ty, buildings, farm);
-        }
-      } else {
-        inventoryUi.showToast(`Cannot place chest: ${check.reason}`);
-      }
-      return;
-    }
-    if (sel?.stack.itemId === 'tree_sapling') {
-      const facingVec =
-        player.facing === 'SE'
-          ? { dx: 1.25, dy: 0 }
-          : player.facing === 'SW'
-            ? { dx: 0, dy: 1.25 }
-            : player.facing === 'NE'
-              ? { dx: 0, dy: -1.25 }
-              : { dx: -1.25, dy: 0 };
-      const fallbackPos = tileToScreen(player.tx + facingVec.dx, player.ty + facingVec.dy, 0);
-      const targetWorld = input.hasMouse
-        ? camera.clientToWorld(input.mouseClientX, input.mouseClientY)
-        : fallbackPos;
-      const check =
-        lastSaplingCheck ??
-        world.validateSaplingPlanting(targetWorld.x, targetWorld.y, player.tx, player.ty, buildings);
-      if (check.valid) {
-        inventory.removeFromSlot(inventory.selectedQuickbarIndex, 1);
-        const planted = world.plantSapling(check.centerTx, check.centerTy);
-        player.spawnForageBurst(planted.worldX, planted.worldY, 'plant');
-        inventoryUi.showToast('Planted a Tree Sapling — it will grow into a forest tree!');
-        if (!inventory.getSelectedEntry()) {
-          lastSaplingCheck = null;
-          world.updateSaplingPreview(false, 0, 0, player.tx, player.ty, buildings);
-        }
-      } else {
-        inventoryUi.showToast(`Cannot plant here: ${check.reason}`);
-      }
-      return;
-    }
-    // No action bound to this item (or empty slot): never trigger a fallback tool/axe swing!
-    if (world.findBuildingToHammer(player.tx, player.ty, buildings)) {
-      inventoryUi.showToast("Requires Builder's Hammer (Key 4) to build!");
-    } else if (world.findChoppableInFront(player.tx, player.ty, player.facing)) {
-      inventoryUi.showToast("Requires Woodsman's Axe (Key 1) to chop trees!");
-    } else if (world.findMinableInFront(player.tx, player.ty, player.facing)) {
-      inventoryUi.showToast('Requires Iron Pickaxe (Key 2) to mine rocks & iron ore!');
-    }
+    interactions.handleUseAction();
   });
   input.onAction('dodge', () => {
     if (activeScene === 'overworld') player.triggerAction('dodge', input);

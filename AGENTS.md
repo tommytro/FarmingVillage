@@ -1,26 +1,18 @@
-# FarmingVillage — Project Rules & Context
+# FarmingVillage — Project Rules & Index
 
-## Project Overview
-A **2D isometric pixel-art village-rebuilding & RPG game** (working title: *FarmingVillage*).
-- **Core Fantasy**: Rebuild a run-down village starting from a couple of homes and grow it into a bustling city.
-- **3 Core Gameplay Loops**:
-  1. **Character Progression**: Real-time action RPG combat, customizable hero, inventory, leveling, and skill upgrades; outer-world exploration yields recipes, rare materials, unique-trait rescued villagers, and unique farm animals.
-  2. **Living Village Upgrading**: Large **procedurally generated (seeded)** chunk-streamed open map + hybrid Grid/Plots building; Town Task Board with priorities (building, farming, livestock, physical ambushable/escortable trade caravans); essential specialist roles (e.g., Healer); relationships, marriage (NPCs & player), children, and aging across **Male & Female** `Baby`, `Child`, `Teenager`, `Adult` (immortal adults for now).
-  3. **Village Defense & Diplomacy**: Advance-alarm raids from rival cities, bandits, and wild animals (lethal/destructive stakes); player builds walls, defenses & artillery and fights alongside villagers; cities start Neutral and shift Friendly/Hostile via player actions.
-- **Multiplayer**: Optional co-op (2–4) + persistent friend-group server; shared town progress with individual player houses. Build solo gameplay first on a multiplayer-ready architecture (pure-TS authoritative simulation decoupled from PixiJS).
-- **Engine & Stack**: **TypeScript + PixiJS + Vite + HTML/CSS UI** (purpose-built 2D isometric engine; browser-first dev with optional Tauri/Electron desktop packaging later).
-- **Art Bible v1.1 (Locked)**: `E-Expanded` geometry + **`Clear-Sky Highland 40`** palette (`docs/concept-art/palettes/palette_h2_clear_highland.jpg`), **full-viewport adaptive integer scaling** across any aspect ratio (`4:3`, `16:9`, `21:9`, `32:9+`; zero letterboxing, viewport-driven off-screen chunk prefetching for zero pop-in), **`48×24`** 2:1 tiles, `12px`/`24px` elevation, **`26–34 × 48–52` px** characters in **`64×64`** 4-diagonal layered paper-doll cells, Day/Night + Weather + 4 Seasons, separate interior transitions, discrete building upgrade tiers, charming custom pixel-art UI.
+## Overview
+2D isometric pixel-art village-to-city RPG (`TypeScript + PixiJS v8 + Vite + HTML/CSS UI`, solo-first on pure-TS multiplayer-ready `src/sim/`, deployed at `https://farmingvillage.trovinger.us`).
+- **Art Bible v1.1 (Locked)**: `E-Expanded` + `Clear-Sky Highland 40`, adaptive integer scaling (`4:3`–`32:9+`), `48×24` tiles, `26–34×48–52` px chars in `64×64` cells, 1:1 human-scale structures, Day/Night + Weather + 4 Seasons, separate interior & cave transitions.
 
-## Documentation & Skills Structure
-- **Art Bible & Pixel Spec**: `docs/art-style.md` — Locked v1.0 source of truth for resolution, grid geometry, sizing, *Clear-Sky Highland 40* palette, lighting/weather/seasons, interiors, building tiers, character rig, and UI direction.
-- **Game Design Document**: `docs/game-design.md` — Source of truth for confirmed game design decisions, core pillars, systems, and open questions.
-- **Technical Architecture**: `docs/architecture.md` — Engine stack, rendering/isometric strategy, UI layer, and technical decisions.
-- **Project Skill**: `.agents/skills/farming-village-design/SKILL.md` — Read this skill when making design, feature, art, or architecture decisions.
+## Documentation Index (Read Only What You Need)
+- [docs/game-design.md](docs/game-design.md) — Vision, 3 loops, open decisions, decision log.
+- [docs/architecture.md](docs/architecture.md) — Stack, rendering rules, module map.
+- [docs/art-style.md](docs/art-style.md) — Locked Art Bible v1.1 & §9 Anti-Drift Guardrails.
+- `docs/systems/`: [worldgen-and-caves.md](docs/systems/worldgen-and-caves.md) · [village-and-building.md](docs/systems/village-and-building.md) · [combat-and-progression.md](docs/systems/combat-and-progression.md) · [save-and-multiplayer.md](docs/systems/save-and-multiplayer.md)
+- [.agents/skills/farming-village-design/SKILL.md](.agents/skills/farming-village-design/SKILL.md) — Continuity & verification skill.
 
-## Multi-Session Workflow Rules
-1. **Persist every decision**: Whenever a design, engine, art, tooling, or architectural decision is finalized with the user, update `docs/game-design.md`, `docs/art-style.md`, `docs/architecture.md`, and `.agents/skills/farming-village-design/SKILL.md` so future sessions start with accurate context.
-2. **Keep confirmed vs. open separated**: Record finalized choices under confirmed sections and keep unresolved items clearly listed under open questions.
-3. **Stay concise and focused**: Put high-level summaries and navigation in `AGENTS.md` and `SKILL.md`, and keep detailed specs in `docs/`.
-4. **Enforce the 5 Art Anti-Drift Guardrails (`docs/art-style.md` §9)**: All production art uses the **Agent-Owned Hybrid Pipeline** (reference-locked AI base sheets + mandatory `Clear-Sky Highland 40` palette quantization + pixel-level cleanup). **Zero code-drawn world art**, always anchor generations visually to `docs/concept-art/palettes/palette_h2_clear_highland.jpg`, pass a **1:1 side-by-side Concept Match QA sheet** before integrating any asset, and use explicit `TEMP` placeholders rather than silently improvising off-style art.
-5. **Mandatory Live In-Game Functional Verification (With Screenshots)**: Whenever adding or modifying interactive gameplay mechanics, maps, or visuals (collisions, hitboxes, building doorways/interiors, tools, pickups, enemies, camps, UI flows), **always test how it actually works live in the browser**—walking into every wall, corner, obstacle, entrance, and exit with the **`F3` Debug Hitbox Overlay ON** and visually inspecting the wireframes against the pixel art—**and ALWAYS include 1 or more live in-game screenshots** copied directly into the root artifacts directory and presented visually to the user before reporting the feature complete. Never trust unverified coordinates, only check the happy path, or report verification complete without showing actual screenshot(s).
-6. **Procedural World-Gen First (No Static Hardcoded World Layout)**: Every new world starts from a deterministic **seeded procedural world generator** (`src/sim/worldGen.ts` + `worldSeed` & `worldGenVersion` in Save & Load). Whenever adding any new world feature—biomes, elevation terraces, rivers, trails, resource outcrops, wildlife, bandit camps/fortresses, loot chests, rescuable villagers, exotic farm animals, enterable caves, ruins, or neighboring cities—**always register it as a procedural rule/template in the world generator (and emit dynamic World Map POIs)** instead of hardcoding fixed coordinates.
+## Workflow Rules
+1. **Persist Decisions**: Record finalized choices in the matching `docs/systems/*.md` (and summarize in `docs/game-design.md` / `SKILL.md`), keeping confirmed vs. open separated.
+2. **5 Art Anti-Drift Guardrails (`docs/art-style.md` §9)**: Zero code-drawn world art; hard `Clear-Sky Highland 40` quantization; reference-anchor generations to `docs/concept-art/palettes/palette_h2_clear_highland.jpg`; pass a 1:1 QA sheet before integrating; use honest `TEMP` placeholders when blocked.
+3. **Procedural World-Gen First**: Never hardcode static world coordinates. Register new world features as pure-TS rules/templates in `src/sim/worldgen/` (and `src/sim/caveGen.ts` for caves) and emit dynamic World Map POIs.
+4. **Milestone-Batched Live Verification (`F3` + Screenshots)**: Iterate quickly with `npm run build` + offline seed/invariant audits. Run **one consolidated live browser pass** (`F3` Hitbox Overlay ON, checking walls/corners/doorways/exits, with 1+ screenshots copied into the root artifacts dir and shown to the user) **per completed feature milestone** or when explicitly requested—not on every micro-tweak.

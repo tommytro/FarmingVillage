@@ -1,0 +1,36 @@
+# Systems Spec — Combat, Progression, Gathering & Farming
+
+> Part of *FarmingVillage* docs. See [game-design.md](../game-design.md) & [architecture.md](../architecture.md).
+
+## 1. Real-Time Action RPG Combat (`src/sim/enemies.ts`, `src/game/combatAndDeath.ts`)
+- **Controls**: **`LMB`** Attack/Use Tool, **`Spacebar`** Dodge Dash (with i-frames), **`RMB`** Parry (with melee weapon equipped).
+- **Parry & Riposte**: Timing `RMB` against incoming melee hits or arrows negates all damage, deflects arrows, triggers metallic sparks + **`PARRY!`** popup, staggers melee attackers, and primes the next counter-strike for **`1.75×` critical damage**.
+- **Enemies**:
+  - Overworld wildlife: **Wild Forest Boars**, **Highland Wolves**.
+  - Bandits: **Swordsmen**, ranged **Archers**, elite **Bandit Heavy Knights**, **Bandit Crossbowmen**, and greatsword **Bandit King** boss (guarding **`Highland Steel Sword`** `24 ATK`).
+  - Cave monsters: **Cave Slimes**, **Cave Goblins**, **Cavern Spiders**.
+  - 3-layer spawn/movement safety guarantees NPCs and enemies never spawn inside walls.
+
+## 2. Player Vitality, Defeat Recovery & Leveling (`src/sim/playerStats.ts`)
+- **No Hunger / No Mandatory Sleep**: Players explore, gather, build, and adventure freely without chore meters.
+- **HP & Healing**: Pixel-art HP bar (`100/100+`) + floating `+HP/-HP` popups + hit i-frames. Eat food via Quickbar `LMB`/`Space` or Backpack Right-Click (blocked at full HP). Bed/Sleeping Bag rest restores full HP.
+- **Defeat Recovery**: Reaching `0 HP` wakes the hero at Camp/Home keeping **all tools, weapons, and upgrades**; gathered resources/consumables drop in a persistent **`E`-recoverable Dropped Travel Pack** (drops at cave entrance return tile if defeated underground).
+- **XP & Leveling**: Defeating enemies grants XP (`Lv. 1+` bar under HP). Each level grants **`+15 Max HP`**, **`+2 Attack`**, full heal, and **`+1 Skill Point`** for upcoming skill trees.
+
+## 3. Inventory, Quickbar & Tool-Gated Gathering (`src/sim/inventory.ts`, `src/sim/items.ts`)
+- **Quickbar & Backpack**: Minecraft-style bottom hotbar (`1–9`, scroll wheel, click) + upgradeable Backpack (`I`/`Tab`; expandable via Travel Satchel). Unbound items perform no fallback swing.
+- **Diegetic Damage**: Trees, rocks, and ore veins show **2–3 crack/fracture stages** directly on the sprite (no floating HP bars).
+- **Gathering & Clearing**:
+  - **Axe**: Chops trees (Timber + Saplings; leaves clearable stumps), fallen logs (Timber + Mushrooms), and berry bushes.
+  - **Pickaxe**: Mines boulders (`Highland Stone`), surface **Iron Ore**, and cave **Silver / Gold / Highland Crystal** veins.
+  - **Foraging (`E`) & Replanting**: Plucks regrowing **Wild Berries** and **Woodland Mushrooms**; plant **Tree Saplings** on grass/moss to grow full choppable trees.
+  - **Hammer**: Advances active construction sites (`buildPower` scales with upgrades).
+
+## 4. Farming & Crops (`src/sim/farming.ts`)
+- **Garden Hoe**: Freeform tilling on open grass/moss into 2:1 isometric soil beds (reversible when empty; blocks building placement until cleared).
+- **Watering Can**: Refillable at any procedural pond/lake shore (`12` charges); wet soil grows `~2.2×` faster. **Rain weather** auto-waters every farm tile.
+- **Starter Crops & Winter Dormancy**: **Highland Turnip**, **Golden Wheat**, **Wild Carrot** — `4` growth stages (`Seeded → Sprout → Growing → Mature`). Pressing **`E`** harvests produce + `1–2` replacement seeds. Crops safely **pause growth in Winter** instead of dying.
+
+## 5. Interactive World Map (`src/sim/worldMapState.ts`, `src/ui/mapUi.ts`)
+- **`M` World Map Modal** (clean main HUD, no permanent corner minimap), screen-aligned isometric directions (`W/A/S/D`).
+- **Exploration Fog of War**, dynamic **POI Discovery** toasts, live player/villager/building/farm/chest/Town Boundary/Dropped Pack markers, teal **Cave** legend dots, and clickable **Custom Waypoint Pins** (all persisted in Save & Load).
