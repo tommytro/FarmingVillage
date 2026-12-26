@@ -1,5 +1,5 @@
 import type { ItemStack, PlayerInventory } from './inventory';
-import { getItemDef } from './items';
+import { getItemDef, isArmorItem, type ItemId } from './items';
 import {
   canUnlockSkill,
   computePlayerSkillBonuses,
@@ -34,6 +34,7 @@ export class PlayerStats {
   skillPoints = 0;
   bonusAttackPower = 0;
   skillRanks: Partial<Record<SkillId, number>> = {};
+  equippedArmor: ItemId | null = null;
   invulnTimer = 0;
 
   private readonly listeners = new Set<PlayerStatsListener>();
@@ -84,6 +85,47 @@ export class PlayerStats {
     return out;
   }
 
+  getArmorStats(): { bonusMaxHp: number; defense: number } {
+    if (!this.equippedArmor || !isArmorItem(this.equippedArmor)) {
+      return { bonusMaxHp: 0, defense: 0 };
+    }
+    const def = getItemDef(this.equippedArmor);
+    return {
+      bonusMaxHp: def.bonusMaxHp ?? 0,
+      defense: Math.max(0, Math.min(75, def.defense ?? 0)),
+    };
+  }
+
+  getTotalDefensePct(): number {
+    return Math.min(75, this.getArmorStats().defense + this.getSkillBonuses().damageReductionPct);
+  }
+
+  getComputedMaxHp(): number {
+    return (
+      DEFAULT_PLAYER_MAX_HP +
+      (this.level - 1) * 15 +
+      this.getSkillBonuses().bonusMaxHp +
+      this.getArmorStats().bonusMaxHp
+    );
+  }
+
+  equipArmor(itemId: ItemId | null): { ok: boolean; previousArmor: ItemId | null; reason?: string } {
+    if (itemId !== null && !isArmorItem(itemId)) {
+      return { ok: false, previousArmor: null, reason: 'That item is not armor.' };
+    }
+    const previousArmor = this.equippedArmor;
+    if (previousArmor === itemId) return { ok: true, previousArmor: null };
+
+    const oldMax = this.maxHp;
+    const ratio = oldMax > 0 ? Math.max(0, Math.min(1, this.hp / oldMax)) : 1;
+    this.equippedArmor = itemId;
+    const nextMax = this.getComputedMaxHp();
+    this.maxHp = nextMax;
+    this.hp = Math.max(1, Math.min(nextMax, Math.round(ratio * nextMax)));
+    this.emit();
+    return { ok: true, previousArmor };
+  }
+
   unlockSkill(id: SkillId): { ok: boolean; reason?: string; newRank?: number } {
     const check = canUnlockSkill(id, this.skillRanks, this.skillPoints);
     if (!check.ok) return { ok: false, reason: check.reason };
@@ -91,7 +133,7 @@ export class PlayerStats {
     const nextRank = this.getSkillRank(id) + 1;
     this.skillRanks[id] = nextRank;
     this.skillPoints -= 1;
-    this.maxHp = DEFAULT_PLAYER_MAX_HP + (this.level - 1) * 15 + this.getSkillBonuses().bonusMaxHp;
+    this.maxHp = this.getComputedMaxHp();
     const hpDelta = Math.max(0, this.maxHp - oldMax);
     this.hp = Math.min(this.maxHp, this.hp + hpDelta);
     this.emit();
@@ -103,7 +145,7 @@ export class PlayerStats {
     if (refunded <= 0) return 0;
     this.skillRanks = {};
     this.skillPoints += refunded;
-    this.maxHp = DEFAULT_PLAYER_MAX_HP + (this.level - 1) * 15;
+    this.maxHp = this.getComputedMaxHp();
     this.hp = Math.max(1, Math.min(this.maxHp, this.hp));
     this.emit();
     return refunded;
@@ -123,7 +165,7 @@ export class PlayerStats {
     while (this.xp >= this.xpToNextLevel) {
       this.xp -= this.xpToNextLevel;
       this.level++;
-      this.maxHp = DEFAULT_PLAYER_MAX_HP + (this.level - 1) * 15 + this.getSkillBonuses().bonusMaxHp;
+      this.maxHp = this.getComputedMaxHp();
       this.hp = this.maxHp;
       this.bonusAttackPower += 2;
       this.skillPoints += 1;
@@ -139,12 +181,12 @@ export class PlayerStats {
     }
   }
 
-  /** Applies damage (respecting post-hit i-frames & Iron Skin damage reduction). */
+  /** Applies damage (respecting post-hit i-frames, equipped Armor Defense & Iron Skin skill DR). */
   takeDamage(amount: number, bypassInvuln = false): { applied: number; died: boolean } {
     if (amount <= 0 || this.hp <= 0) return { applied: 0, died: false };
     if (!bypassInvuln && this.invulnTimer > 0) return { applied: 0, died: false };
 
-    const dr = this.getSkillBonuses().damageReductionPct;
+    const dr = this.getTotalDefensePct();
     const dmg = Math.max(1, Math.round(amount * (1 - dr / 100)));
     const prev = this.hp;
     this.hp = Math.max(0, this.hp - dmg);
@@ -184,6 +226,7 @@ export class PlayerStats {
     this.skillPoints = 0;
     this.bonusAttackPower = 0;
     this.skillRanks = {};
+    this.equippedArmor = null;
     this.invulnTimer = 0;
     this.emit();
   }
@@ -196,6 +239,7 @@ export class PlayerStats {
     skillPoints?: number,
     bonusAttackPower?: number,
     skillRanks?: Record<string, number>,
+    equippedArmor?: ItemId | null,
   ): void {
     const cleanLevel = typeof level === 'number' && Number.isFinite(level) ? Math.max(1, Math.floor(level)) : 1;
     const cleanRanks: Partial<Record<SkillId, number>> = {};
@@ -208,8 +252,9 @@ export class PlayerStats {
       }
     }
     this.skillRanks = cleanRanks;
-    const skillHpBonus = this.getSkillBonuses().bonusMaxHp;
-    const defaultMaxForLevel = DEFAULT_PLAYER_MAX_HP + (cleanLevel - 1) * 15 + skillHpBonus;
+    this.equippedArmor = equippedArmor && isArmorItem(equippedArmor) ? equippedArmor : null;
+    this.level = cleanLevel;
+    const defaultMaxForLevel = this.getComputedMaxHp();
     const cleanMax =
       typeof maxHp === 'number' && Number.isFinite(maxHp)
         ? Math.max(defaultMaxForLevel, Math.round(maxHp))

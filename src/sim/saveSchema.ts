@@ -189,6 +189,7 @@ export interface PlayerSaveState {
   skillPoints?: number;
   bonusAttackPower?: number;
   skillRanks?: Record<string, number>;
+  equippedArmor?: ItemId | null;
   inventory: InventorySaveState;
   ownedHouseId?: string;
 }
@@ -296,6 +297,7 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
             ),
           )
         : undefined,
+      equippedArmor: typeof pRaw.equippedArmor === 'string' ? (pRaw.equippedArmor as ItemId) : null,
       ownedHouseId: typeof pRaw.ownedHouseId === 'string' ? pRaw.ownedHouseId : undefined,
       inventory: {
         slots,

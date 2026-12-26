@@ -181,6 +181,7 @@ export function createSaveController(deps: SaveControllerDeps) {
           skillPoints: deps.playerStats.skillPoints,
           bonusAttackPower: deps.playerStats.bonusAttackPower,
           skillRanks: deps.playerStats.serializeSkillRanks(),
+          equippedArmor: deps.playerStats.equippedArmor,
           inventory: deps.inventory.serialize(),
         },
       },
@@ -345,6 +346,7 @@ export function createSaveController(deps: SaveControllerDeps) {
       pState.skillPoints,
       pState.bonusAttackPower,
       pState.skillRanks,
+      pState.equippedArmor,
     );
     deps.inventory.deserialize(pState.inventory);
     const grantedFarmGear = deps.inventory.ensureStarterFarmingGear();

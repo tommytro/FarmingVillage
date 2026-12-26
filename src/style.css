@@ -2630,3 +2630,79 @@ body {
   font-size: 9.5px;
   padding: 2px 8px;
 }
+
+/* Player Armor Slot & HUD Defense Badge */
+.hud-def-badge {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  margin-left: 4px;
+  background: #2a4c72;
+  border: 1px solid #92c8c8;
+  color: #f5f2e0;
+  white-space: nowrap;
+}
+
+.hud-def-badge.hidden {
+  display: none;
+}
+
+.inv-equip-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 9px;
+  margin-bottom: 6px;
+  background: rgba(24, 28, 32, 0.92);
+  border: 1px solid var(--slate-mid);
+  font-size: 10.5px;
+}
+
+.inv-armor-slot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.inv-equip-lbl {
+  color: var(--amber);
+  font-weight: 700;
+  font-size: 9.5px;
+  letter-spacing: 0.05em;
+}
+
+.inv-armor-slot img {
+  width: 18px;
+  height: 18px;
+  image-rendering: pixelated;
+}
+
+.inv-armor-slot small {
+  color: #92c8c8;
+  font-size: 9.5px;
+}
+
+.inv-equip-empty {
+  color: var(--slate-light);
+  font-size: 9.5px;
+}
+
+.inv-unequip-btn {
+  font-size: 9px;
+  padding: 1px 6px;
+}
+
+.inv-equip-stats {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 10px;
+  color: var(--parchment-dim);
+}
+
+.inv-equip-stats strong {
+  color: var(--ivory);
+}

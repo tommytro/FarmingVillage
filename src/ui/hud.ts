@@ -33,6 +33,7 @@ export class PrototypeHud {
   private readonly hpBarPanelEl: HTMLElement;
   private readonly hpFillEl: HTMLElement;
   private readonly hpTextEl: HTMLElement;
+  private readonly defBadgeEl: HTMLElement;
   private readonly xpLevelEl: HTMLElement;
   private readonly xpPanelEl: HTMLElement;
   private readonly xpFillEl: HTMLElement;
@@ -135,9 +136,11 @@ export class PrototypeHud {
         <div class="hud-hp-fill" style="width:100%"></div>
       </div>
       <span class="hud-hp-text">100 / 100</span>
+      <span class="hud-def-badge hidden">0% DEF</span>
     `;
     this.hpFillEl = this.hpBarPanelEl.querySelector('.hud-hp-fill') as HTMLElement;
     this.hpTextEl = this.hpBarPanelEl.querySelector('.hud-hp-text') as HTMLElement;
+    this.defBadgeEl = this.hpBarPanelEl.querySelector('.hud-def-badge') as HTMLElement;
 
     // Compact F3-only HP test buttons (hidden during normal play; visible only when F3 Debug Overlay is ON!)
     this.debugHpStripEl = document.createElement('div');
@@ -411,13 +414,19 @@ export class PrototypeHud {
     this.debugHpStripEl.classList.toggle('hidden', !visible);
   }
 
-  updateHealth(hp: number, maxHp: number): void {
+  updateHealth(hp: number, maxHp: number, defensePct = 0): void {
     const clampedMax = Math.max(1, maxHp);
     const clampedHp = Math.max(0, Math.min(clampedMax, hp));
     const pct = Math.round((clampedHp / clampedMax) * 100);
     this.hpFillEl.style.width = `${pct}%`;
     this.hpTextEl.textContent = `${clampedHp} / ${clampedMax}`;
     this.hpBarPanelEl.classList.toggle('low-hp', pct <= 25 && clampedHp > 0);
+    if (defensePct > 0) {
+      this.defBadgeEl.textContent = `${defensePct}% DEF`;
+      this.defBadgeEl.classList.remove('hidden');
+    } else {
+      this.defBadgeEl.classList.add('hidden');
+    }
   }
 
   updateProgression(level: number, xp: number, xpToNext: number, skillPoints: number): void {

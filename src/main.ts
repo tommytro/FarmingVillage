@@ -371,10 +371,10 @@ async function bootstrap(): Promise<void> {
   hud.setActiveTime('day');
   hud.setActiveWeather('clear');
   hud.setActiveZoom('closeup', camera.viewportWidth, camera.viewportHeight);
-  hud.updateHealth(playerStats.hp, playerStats.maxHp);
+  hud.updateHealth(playerStats.hp, playerStats.maxHp, playerStats.getTotalDefensePct());
   hud.updateProgression(playerStats.level, playerStats.xp, playerStats.xpToNextLevel, playerStats.skillPoints);
   playerStats.subscribe(() => {
-    hud?.updateHealth(playerStats.hp, playerStats.maxHp);
+    hud?.updateHealth(playerStats.hp, playerStats.maxHp, playerStats.getTotalDefensePct());
     hud?.updateProgression(playerStats.level, playerStats.xp, playerStats.xpToNextLevel, playerStats.skillPoints);
   });
 
@@ -460,6 +460,52 @@ async function bootstrap(): Promise<void> {
     },
   );
   farm.subscribe(() => inventoryUi.render());
+  const equipArmorFromSlot = (slotIdx: number): boolean => {
+    if (!inventory.isSlotUnlocked(slotIdx)) return false;
+    const stack = inventory.slots[slotIdx];
+    if (!stack) return false;
+    const def = getItemDef(stack.itemId);
+    if (def.category !== 'armor') return false;
+    const res = playerStats.equipArmor(stack.itemId);
+    if (!res.ok) {
+      if (res.reason) inventoryUi.showToast(res.reason);
+      return false;
+    }
+    inventory.removeFromSlot(slotIdx, 1);
+    if (res.previousArmor) {
+      const left = inventory.addItem(res.previousArmor, 1);
+      const chestLeft = left > 0 ? storage.addItemToTownChests(res.previousArmor, left) : 0;
+      if (chestLeft > 0) pickups.spawnDrop(res.previousArmor, chestLeft, player.tx, player.ty);
+    }
+    saveWorldToSlot('autosave');
+    inventoryUi.showToast(`Equipped ${def.name} (+${def.bonusMaxHp ?? 0} Max HP, ${def.defense ?? 0}% DEF)!`);
+    return true;
+  };
+  const unequipPlayerArmor = (): void => {
+    if (!playerStats.equippedArmor) return;
+    const prevDef = getItemDef(playerStats.equippedArmor);
+    const left = inventory.addItem(playerStats.equippedArmor, 1);
+    if (left > 0) {
+      inventoryUi.showToast('Pack is full — clear 1 slot before unequipping armor.');
+      return;
+    }
+    playerStats.equipArmor(null);
+    saveWorldToSlot('autosave');
+    inventoryUi.showToast(`Unequipped ${prevDef.name} into your Pack.`);
+  };
+  inventoryUi.setArmorHandlers({
+    getArmorSummary: () => ({
+      armorId: playerStats.equippedArmor,
+      totalDefensePct: playerStats.getTotalDefensePct(),
+      maxHp: playerStats.maxHp,
+      bonusAttack: playerStats.bonusAttackPower + playerStats.getSkillBonuses().bonusMeleeAttack,
+    }),
+    onEquipArmorFromSlot: equipArmorFromSlot,
+    onUnequipArmor: unequipPlayerArmor,
+  });
+  playerStats.subscribe(() => {
+    if (inventoryUi.isOpen) inventoryUi.render();
+  });
 
   buildMenuUi = new BuildMenuUi(hudEl, {
     onToggleMenuOpen: (open) => {
@@ -1149,6 +1195,7 @@ async function bootstrap(): Promise<void> {
     villageUi,
     diplomacyUi,
     eatItemFromSlot,
+    equipArmorFromSlot,
     recoverDroppedPack,
     setSeason,
     saveAutosave: () => saveWorldToSlot('autosave'),

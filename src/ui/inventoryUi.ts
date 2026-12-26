@@ -4,7 +4,7 @@ import {
   QUICKBAR_SIZE,
   type PlayerInventory,
 } from '../sim/inventory';
-import { getItemDef, type ItemDef } from '../sim/items';
+import { getItemDef, type ItemDef, type ItemId } from '../sim/items';
 
 /**
  * Charming Highland Pixel-Art Quickbar (Minecraft-style bottom hotbar) + Expandable Backpack Modal.
@@ -35,8 +35,18 @@ export class InventoryUi {
 
   private readonly modalBackdrop: HTMLElement;
   private readonly capacityBadgeEl: HTMLElement;
+  private readonly equipBarEl: HTMLElement;
   private readonly modalSlotEls: HTMLButtonElement[] = [];
   private readonly tooltipEl: HTMLElement;
+
+  private getArmorSummary?: () => {
+    armorId: ItemId | null;
+    totalDefensePct: number;
+    maxHp: number;
+    bonusAttack: number;
+  };
+  private onEquipArmorFromSlot?: (slotIdx: number) => void;
+  private onUnequipArmor?: () => void;
 
   private grabbedSlotIdx: number | null = null;
   private toastTimer = 0;
@@ -185,7 +195,12 @@ export class InventoryUi {
       btn.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        this.onEatSlot?.(i);
+        const st = this.inventory.slots[i];
+        if (st && getItemDef(st.itemId).category === 'armor') {
+          this.onEquipArmorFromSlot?.(i);
+        } else {
+          this.onEatSlot?.(i);
+        }
       });
       this.modalSlotEls[i] = btn;
       packGrid.appendChild(btn);
@@ -200,17 +215,25 @@ export class InventoryUi {
       btn.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        this.onEatSlot?.(i);
+        const st = this.inventory.slots[i];
+        if (st && getItemDef(st.itemId).category === 'armor') {
+          this.onEquipArmorFromSlot?.(i);
+        } else {
+          this.onEatSlot?.(i);
+        }
       });
       this.modalSlotEls[i] = btn;
       quickGrid.appendChild(btn);
     }
 
+    this.equipBarEl = document.createElement('div');
+    this.equipBarEl.className = 'inv-equip-bar';
+
     this.tooltipEl = document.createElement('div');
     this.tooltipEl.className = 'inv-tooltip';
     this.tooltipEl.innerHTML = `<span class="inv-tooltip-muted">Hover an item to inspect its details.</span>`;
 
-    modalCard.append(header, packSectionLabel, packGrid, quickSectionLabel, quickGrid, this.tooltipEl);
+    modalCard.append(header, this.equipBarEl, packSectionLabel, packGrid, quickSectionLabel, quickGrid, this.tooltipEl);
     this.modalBackdrop.appendChild(modalCard);
     root.appendChild(this.modalBackdrop);
 
@@ -304,7 +327,7 @@ export class InventoryUi {
     if (def.buildPower) statBits.push(`Build Speed +${def.buildPower}/hit`);
     if (def.attackPower) statBits.push(`Damage ${def.attackPower}`);
     if (def.bonusMaxHp) statBits.push(`Max HP +${def.bonusMaxHp}`);
-    if (def.defense) statBits.push(`Defense ${def.defense}%`);
+    if (def.defense) statBits.push(`Defense ${def.defense}% · Right-Click to Equip`);
     if (def.healAmount) statBits.push(`Heals +${def.healAmount} HP · Right-Click to Eat`);
     const statLine = statBits.length > 0 ? `<div class="inv-tooltip-stats">${statBits.join(' · ')}</div>` : '';
 
@@ -320,6 +343,22 @@ export class InventoryUi {
 
   private resetTooltip(): void {
     this.tooltipEl.innerHTML = `<span class="inv-tooltip-muted">Hover an item to inspect · Click two slots to swap or stack · Shift+Click to transfer.</span>`;
+  }
+
+  setArmorHandlers(handlers: {
+    getArmorSummary: () => {
+      armorId: ItemId | null;
+      totalDefensePct: number;
+      maxHp: number;
+      bonusAttack: number;
+    };
+    onEquipArmorFromSlot: (slotIdx: number) => void;
+    onUnequipArmor: () => void;
+  }): void {
+    this.getArmorSummary = handlers.getArmorSummary;
+    this.onEquipArmorFromSlot = handlers.onEquipArmorFromSlot;
+    this.onUnequipArmor = handlers.onUnequipArmor;
+    this.render();
   }
 
   toggle(): void {
@@ -440,5 +479,35 @@ export class InventoryUi {
     const unlockedPack = this.inventory.unlockedBackpackRows * BACKPACK_COLS;
     const totalPack = MAX_BACKPACK_ROWS * BACKPACK_COLS;
     this.capacityBadgeEl.textContent = `${unlockedPack} / ${totalPack} Backpack Slots Unlocked (Upgradeable)`;
+
+    if (this.getArmorSummary) {
+      const s = this.getArmorSummary();
+      const armorDef = s.armorId ? getItemDef(s.armorId) : null;
+      this.equipBarEl.style.display = 'flex';
+      this.equipBarEl.innerHTML = `
+        <div class="inv-armor-slot">
+          <span class="inv-equip-lbl">ARMOR:</span>
+          ${
+            armorDef
+              ? `<img src="${armorDef.iconPath}" alt="" /><strong>${armorDef.name}</strong><small>+${armorDef.bonusMaxHp ?? 0} HP · ${armorDef.defense ?? 0}% DEF</small><button type="button" class="pixel-btn inv-unequip-btn" id="inv-unequip-armor">Unequip</button>`
+              : `<span class="inv-equip-empty">None Equipped (Right-click armor in pack)</span>`
+          }
+        </div>
+        <div class="inv-equip-stats">
+          <span>Max HP: <strong>${s.maxHp}</strong></span>
+          <span>DEF: <strong>${s.totalDefensePct}%</strong></span>
+          <span>Bonus ATK: <strong>+${s.bonusAttack}</strong></span>
+        </div>
+      `;
+      const uneqBtn = this.equipBarEl.querySelector('#inv-unequip-armor') as HTMLButtonElement | null;
+      if (uneqBtn) {
+        uneqBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.onUnequipArmor?.();
+        });
+      }
+    } else {
+      this.equipBarEl.style.display = 'none';
+    }
   }
 }

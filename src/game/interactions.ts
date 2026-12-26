@@ -54,6 +54,7 @@ export interface InteractionControllerDeps {
   villageUi: VillageUi;
   diplomacyUi: DiplomacyUi;
   eatItemFromSlot: (slotIdx: number) => boolean;
+  equipArmorFromSlot?: (slotIdx: number) => boolean;
   recoverDroppedPack: (pack: DroppedPackRecord) => void;
   setSeason: (season: Season) => void;
   saveAutosave: () => void;
@@ -542,6 +543,7 @@ export function createInteractionController(deps: InteractionControllerDeps) {
     if (activeScene === 'cave') {
       if (sel?.def.toolKind === 'pickaxe') deps.player.triggerAction('tool', deps.input);
       else if (sel?.def.toolKind === 'sword') deps.player.triggerAction('attack', deps.input);
+      else if (sel?.def.category === 'armor') deps.equipArmorFromSlot?.(deps.inventory.selectedQuickbarIndex);
       else if (sel?.def.healAmount && sel.def.healAmount > 0) deps.eatItemFromSlot(deps.inventory.selectedQuickbarIndex);
       return;
     }
@@ -588,6 +590,10 @@ export function createInteractionController(deps: InteractionControllerDeps) {
       } else {
         deps.inventoryUi.showToast(`Cannot plant here: ${check.reason}`);
       }
+      return;
+    }
+    if (sel?.def.category === 'armor') {
+      deps.equipArmorFromSlot?.(deps.inventory.selectedQuickbarIndex);
       return;
     }
     if (sel?.def.healAmount && sel.def.healAmount > 0) {

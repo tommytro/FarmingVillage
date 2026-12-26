@@ -13,7 +13,8 @@
 
 ## 2. Player Vitality, Defeat Recovery & Leveling (`src/sim/playerStats.ts`)
 - **No Hunger / No Mandatory Sleep**: Players explore, gather, build, and adventure freely without chore meters.
-- **HP & Healing**: Pixel-art HP bar (`100/100+`) + floating `+HP/-HP` popups + hit i-frames. Eat food via Quickbar `LMB`/`Space` or Backpack Right-Click (blocked at full HP). Bed/Sleeping Bag rest restores full HP.
+- **HP & Healing**: Pixel-art HP bar (`100/100+`) + **`DEF %` badge** (when `> 0%`) + floating `+HP/-HP` popups + hit i-frames. Eat food via Quickbar `LMB`/`Space` or Backpack Right-Click (blocked at full HP). Bed/Sleeping Bag rest restores full HP.
+- **Player Armor Slot (`Adventurer's Pack [I]`)**: Equip any of the 3 crafted armor tiers (**Guard Leather Jerkin** `+20 HP / 15% DEF`, **Soldier Iron Mail** `+45 HP / 30% DEF`, **Highland Plate Armor** `+70 HP / 42% DEF`) via Right-Click in Pack or `LMB`/`Space` on the Quickbar. Armor Defense stacks with *Iron Skin* skill DR (capped at `75%`), survives level-ups/respecs, is kept on fainting, and persists in `players[id].equippedArmor`.
 - **Defeat Recovery**: Reaching `0 HP` wakes the hero at Camp/Home keeping **all tools, weapons, and upgrades**; gathered resources/consumables drop in a persistent **`E`-recoverable Dropped Travel Pack** (drops at cave entrance return tile if defeated underground).
 - **XP & Leveling**: Defeating enemies grants XP (`Lv. 1+` bar under HP). Each level grants **`+15 Max HP`**, **`+2 Attack`**, full heal, and **`+1 Skill Point`** for the Hero Skill Tree.
 - **Player Skill Tree v1 (`T` / `Skills [T]` / Clickable XP Bar — `src/sim/skills.ts`, `src/ui/skillTreeUi.ts`)**:

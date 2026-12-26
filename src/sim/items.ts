@@ -452,3 +452,7 @@ export function isVillagerWeapon(id: ItemId): boolean {
 export function isVillagerArmor(id: ItemId): boolean {
   return id in ITEM_DEFS && ITEM_DEFS[id].category === 'armor';
 }
+
+export function isArmorItem(id: ItemId): boolean {
+  return isVillagerArmor(id);
+}
