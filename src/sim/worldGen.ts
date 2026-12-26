@@ -918,12 +918,23 @@ export function generateWorldBlueprint(
       maxTy: maxTy + 4.5,
     });
 
+    const sampleSpan = (start: number, end: number, maxStep: number): number[] => {
+      if (end < start) return [];
+      const segments = Math.max(1, Math.ceil((end - start) / maxStep));
+      const pts: number[] = [];
+      for (let i = 0; i <= segments; i++) {
+        pts.push(Math.round((start + ((end - start) * i) / segments) * 10) / 10);
+      }
+      return pts;
+    };
+    const cornerMargin = isStone ? 1.4 : 1.0;
+
     // NW Top Wall (along minTy)
-    for (let x = minTx + (isStone ? 2.0 : 1.5); x <= maxTx - (isStone ? 1.5 : 1.0); x += wallStep) {
+    for (const x of sampleSpan(minTx + cornerMargin, maxTx - cornerMargin, wallStep)) {
       structureProps.push({
         id: `${fortId}-nw-${Math.round(x * 10)}`,
         kind: wallKind,
-        tx: Math.round(x * 10) / 10,
+        tx: x,
         ty: minTy,
         anchorX: 0.5,
         anchorY: wallAnchorY,
@@ -931,12 +942,12 @@ export function generateWorldBlueprint(
       });
     }
     // SW Left Wall (along minTx)
-    for (let y = minTy + (isStone ? 2.0 : 1.5); y <= maxTy - (isStone ? 1.5 : 1.0); y += wallStep) {
+    for (const y of sampleSpan(minTy + cornerMargin, maxTy - cornerMargin, wallStep)) {
       structureProps.push({
         id: `${fortId}-sw-${Math.round(y * 10)}`,
         kind: wallKind,
         tx: minTx,
-        ty: Math.round(y * 10) / 10,
+        ty: y,
         anchorX: 0.5,
         anchorY: wallAnchorY,
         flipX: true,
@@ -944,12 +955,12 @@ export function generateWorldBlueprint(
       });
     }
     // NE Right Wall (along maxTx)
-    for (let y = minTy + (isStone ? 2.0 : 1.5); y <= maxTy - (isStone ? 1.5 : 1.0); y += wallStep) {
+    for (const y of sampleSpan(minTy + cornerMargin, maxTy - cornerMargin, wallStep)) {
       structureProps.push({
         id: `${fortId}-ne-${Math.round(y * 10)}`,
         kind: wallKind,
         tx: maxTx,
-        ty: Math.round(y * 10) / 10,
+        ty: y,
         anchorX: 0.5,
         anchorY: wallAnchorY,
         flipX: true,
@@ -957,23 +968,23 @@ export function generateWorldBlueprint(
       });
     }
     // SE Front Wall (along maxTy, leaving central archway for the 1:1 Gatehouse!)
-    const gateClear = isStone ? 3.6 : 2.6;
-    for (let x = minTx + (isStone ? 2.0 : 1.5); x <= gateTx - gateClear; x += wallStep) {
+    const gateClear = isStone ? 3.5 : 2.5;
+    for (const x of sampleSpan(minTx + cornerMargin, gateTx - gateClear, wallStep)) {
       structureProps.push({
         id: `${fortId}-sel-${Math.round(x * 10)}`,
         kind: wallKind,
-        tx: Math.round(x * 10) / 10,
+        tx: x,
         ty: maxTy,
         anchorX: 0.5,
         anchorY: wallAnchorY,
         depthBias: 10,
       });
     }
-    for (let x = gateTx + gateClear; x <= maxTx - (isStone ? 1.5 : 1.0); x += wallStep) {
+    for (const x of sampleSpan(gateTx + gateClear, maxTx - cornerMargin, wallStep)) {
       structureProps.push({
         id: `${fortId}-ser-${Math.round(x * 10)}`,
         kind: wallKind,
-        tx: Math.round(x * 10) / 10,
+        tx: x,
         ty: maxTy,
         anchorX: 0.5,
         anchorY: wallAnchorY,
@@ -1054,7 +1065,7 @@ export function generateWorldBlueprint(
         id: `${fortId}-bench-e`,
         kind: 'campBench',
         tx: maxTx - 2.6,
-        ty: maxTy - (isStone ? 4.2 : 2.8),
+        ty: minTy + 5.2,
         anchorX: 0.5,
         anchorY: 0.92,
       },
@@ -1063,8 +1074,8 @@ export function generateWorldBlueprint(
       structureProps.push({
         id: `${fortId}-bench-w`,
         kind: 'campBench',
-        tx: minTx + 2.8,
-        ty: maxTy - 4.2,
+        tx: minTx + 2.6,
+        ty: minTy + 5.2,
         anchorX: 0.5,
         anchorY: 0.92,
       });
@@ -1178,33 +1189,33 @@ export function generateWorldBlueprint(
   clearingPads.push({ cx: captiveCamp.tx, cy: captiveCamp.ty, rx: 4.1, ry: 3.7, stoneCore: false });
   treeExclusionCircles.push({ cx: captiveCamp.tx, cy: captiveCamp.ty, rx: 5.4, ry: 5.4 });
   structureProps.push(
-    { id: 'bandit-outpost-fire', kind: 'campfire', tx: captiveCamp.tx + 0.3, ty: captiveCamp.ty - 0.2, anchorX: 0.5, anchorY: 0.92, depthBias: 20 },
-    { id: 'bandit-outpost-supplies', kind: 'campSupplies', tx: captiveCamp.tx - 0.5, ty: captiveCamp.ty - 1.0, anchorX: 0.5, anchorY: 0.92 },
+    { id: 'bandit-outpost-fire', kind: 'campfire', tx: captiveCamp.tx + 0.4, ty: captiveCamp.ty + 0.0, anchorX: 0.5, anchorY: 0.92, depthBias: 20 },
+    { id: 'bandit-outpost-supplies', kind: 'campSupplies', tx: captiveCamp.tx - 1.8, ty: captiveCamp.ty - 1.8, anchorX: 0.5, anchorY: 0.92 },
     { id: 'bandit-captive-post', kind: 'captivePost', tx: captiveTx + 0.45, ty: captiveTy - 0.15, anchorX: 0.5, anchorY: 0.92, depthBias: 12 },
   );
   // 50% chance the Captive Outpost also has a light back-wall palisade screen!
   if (rng.next() < 0.5) {
-    for (const ox of [-1.5, 0.5]) {
+    for (const ox of [-1.4, 1.2]) {
       structureProps.push({
         id: `captive-screen-${ox}`,
         kind: 'palisadeWall',
         tx: captiveCamp.tx + ox,
-        ty: captiveCamp.ty - 2.8,
+        ty: captiveCamp.ty - 3.4,
         anchorX: 0.5,
         anchorY: 0.8,
         depthBias: 8,
       });
     }
     wallRects.push({
-      minTx: captiveCamp.tx - 2.6,
-      maxTx: captiveCamp.tx + 1.7,
-      minTy: captiveCamp.ty - 3.06,
-      maxTy: captiveCamp.ty - 2.54,
+      minTx: captiveCamp.tx - 2.8,
+      maxTx: captiveCamp.tx + 2.6,
+      minTy: captiveCamp.ty - 3.75,
+      maxTy: captiveCamp.ty - 3.05,
     });
   }
   enemySpawns.push(
-    { id: 'bandit-outpost-1', kind: 'bandit_scout', tx: captiveCamp.tx + 0.8, ty: captiveCamp.ty + 0.8 },
-    { id: 'bandit-outpost-2', kind: 'bandit_scout', tx: captiveCamp.tx + 2.0, ty: captiveCamp.ty - 0.6 },
+    { id: 'bandit-outpost-1', kind: 'bandit_scout', tx: captiveCamp.tx + 0.8, ty: captiveCamp.ty + 1.2 },
+    { id: 'bandit-outpost-2', kind: 'bandit_scout', tx: captiveCamp.tx + 2.0, ty: captiveCamp.ty - 0.4 },
   );
   const outpostDir = compassLabelFromScreen(captiveCamp.dxScr, captiveCamp.dyScr);
   pois.push({
@@ -1458,9 +1469,26 @@ export function generateWorldBlueprint(
 
   const tryAddDecor = (kind: WorldPropKind, tx: number, ty: number, minGap = 2.1): boolean => {
     if (tx < 12 || ty < 12 || tx > width - 12 || ty > height - 12) return false;
-    // Never place land rocks/bushes inside or touching any procedural pond or lake shoreline!
-    const wSample = sampleProceduralWaterAt(waterBodies, tx, ty, seedHash);
-    if (wSample.inWater || wSample.inShore || wSample.field > 0.16) return false;
+    // Never place land rocks/logs/bushes inside or clipping any procedural pond or lake shoreline!
+    const r = kind === 'fallenLog' || kind === 'boulderCluster' || kind === 'ironOreNode' ? 2.15 : 1.55;
+    const d = r * 0.72;
+    const shoreOffsets: readonly [number, number][] = [
+      [0, 0],
+      [r, 0],
+      [-r, 0],
+      [0, r],
+      [0, -r],
+      [d, -d],
+      [-d, d],
+      [d, d],
+      [-d, -d],
+      [d * 0.55, -d * 0.55],
+      [-d * 0.55, d * 0.55],
+    ];
+    for (const [ox, oy] of shoreOffsets) {
+      const wSample = sampleProceduralWaterAt(waterBodies, tx + ox, ty + oy, seedHash);
+      if (wSample.inWater || wSample.inShore || wSample.field > 0.14) return false;
+    }
     for (const o of occupiedDecor) {
       if (Math.hypot(tx - o.tx, ty - o.ty) < minGap) return false;
     }
@@ -1582,6 +1610,59 @@ export function generateWorldBlueprint(
     }
   }
 
+  // =========================================================================
+  // 6. FINAL SPAWN SAFETY SANITIZER (GUARANTEES ZERO WALL / WATER / PROP OVERLAPS!)
+  // =========================================================================
+  const nonSolidPropKinds = new Set<WorldPropKind>([
+    'fernFlowers',
+    'mushrooms',
+    'pondLilyPads',
+    'pondCattails',
+    'berryBush',
+    'berryBushEmpty',
+  ]);
+  const isBlueprintSpawnClear = (tx: number, ty: number, wallPad = 0.65): boolean => {
+    if (tx < 12 || ty < 12 || tx > width - 12 || ty > height - 12 || !isInsidePlayableScreen(tx, ty)) {
+      return false;
+    }
+    for (const w of wallRects) {
+      if (tx >= w.minTx - wallPad && tx <= w.maxTx + wallPad && ty >= w.minTy - wallPad && ty <= w.maxTy + wallPad) {
+        return false;
+      }
+    }
+    const ws = sampleProceduralWaterAt(waterBodies, tx, ty, seedHash);
+    if (ws.inWater || ws.inShore) return false;
+    for (const p of structureProps) {
+      if (nonSolidPropKinds.has(p.kind)) continue;
+      if (Math.hypot(tx - p.tx, ty - p.ty) < 1.2) return false;
+    }
+    for (const p of decorProps) {
+      if (nonSolidPropKinds.has(p.kind)) continue;
+      if (Math.hypot(tx - p.tx, ty - p.ty) < 1.2) return false;
+    }
+    return true;
+  };
+  const findSafeBlueprintSpawn = (tx: number, ty: number): { tx: number; ty: number } => {
+    if (isBlueprintSpawnClear(tx, ty)) return { tx, ty };
+    for (let r = 0.6; r <= 9.0; r += 0.6) {
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        const candTx = Math.round((tx + Math.cos(a) * r) * 10) / 10;
+        const candTy = Math.round((ty + Math.sin(a) * r) * 10) / 10;
+        if (isBlueprintSpawnClear(candTx, candTy)) {
+          return { tx: candTx, ty: candTy };
+        }
+      }
+    }
+    return { tx, ty };
+  };
+
+  const sanitizedEnemySpawns = enemySpawns.map((sp) => {
+    const safe = findSafeBlueprintSpawn(sp.tx, sp.ty);
+    return { ...sp, tx: safe.tx, ty: safe.ty };
+  });
+  const safeCaptive = findSafeBlueprintSpawn(captiveTx, captiveTy);
+
   return {
     seed,
     seedHash,
@@ -1606,9 +1687,9 @@ export function generateWorldBlueprint(
     treeExclusionBoxes,
     structureProps,
     decorProps,
-    enemySpawns,
+    enemySpawns: sanitizedEnemySpawns,
     lootChests,
-    captiveSpawn: { id: 'villager-elara', name: 'Elara', tx: captiveTx, ty: captiveTy },
+    captiveSpawn: { id: 'villager-elara', name: 'Elara', tx: safeCaptive.tx, ty: safeCaptive.ty },
     pois,
   };
 }

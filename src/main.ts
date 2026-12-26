@@ -138,6 +138,8 @@ async function bootstrap(): Promise<void> {
   registerStarterBuildings();
   storage.seedBanditLootChests(currentBlueprint.lootChests);
   world.syncStorageVisuals(storage);
+  enemies.sanitizePositions((tx, ty) => world.findSafeSpawnPosition(tx, ty));
+  villagers.sanitizePositions((tx, ty) => world.findSafeSpawnPosition(tx, ty));
   const pickups = new PickupSystem(atlas);
 
   // Separate scene roots inside worldContainer so Overworld <-> Interior swaps cleanly!
@@ -699,6 +701,12 @@ async function bootstrap(): Promise<void> {
       }
     }
 
+    const campTentInst = data.buildings.instances.find((b) => b.id === 'camp-tent');
+    if (campTentInst && Math.hypot(campTentInst.tx - 86.8, campTentInst.ty - 86.8) > 0.05) {
+      campTentInst.tx = 86.8;
+      campTentInst.ty = 86.8;
+    }
+
     buildings.deserialize(data.buildings);
     farm.deserialize(data.world.farming);
     storage.deserialize(data.world.storage);
@@ -727,6 +735,8 @@ async function bootstrap(): Promise<void> {
     );
     enemyRenderer.reattachToLayer(world.objectLayer);
     villagerRenderer.reattachToLayer(world.objectLayer);
+    enemies.sanitizePositions((tx, ty) => world.findSafeSpawnPosition(tx, ty));
+    villagers.sanitizePositions((tx, ty) => world.findSafeSpawnPosition(tx, ty));
     pickups.restore(isLegacySmallMap || isPreProceduralSave ? [] : data.pickups);
 
     const pState = data.players['local-player'] ?? Object.values(data.players)[0];
@@ -855,6 +865,8 @@ async function bootstrap(): Promise<void> {
     world.resetAndRestoreWorld(null, 'summer', buildings, farm, storage, droppedPacks, currentBlueprint);
     enemyRenderer.reattachToLayer(world.objectLayer);
     villagerRenderer.reattachToLayer(world.objectLayer);
+    enemies.sanitizePositions((tx, ty) => world.findSafeSpawnPosition(tx, ty));
+    villagers.sanitizePositions((tx, ty) => world.findSafeSpawnPosition(tx, ty));
 
     activeScene = 'overworld';
     activeDoorway = null;
@@ -1332,6 +1344,7 @@ async function bootstrap(): Promise<void> {
             }
           }
           if (outcome.completed) {
+            villagers.sanitizePositions((tx, ty) => world.findSafeSpawnPosition(tx, ty));
             if (inst?.defId === 'small_house') {
               villagers.notifyHousingBuilt();
               inventoryUi.showToast(
@@ -1834,8 +1847,13 @@ async function bootstrap(): Promise<void> {
       // Advance Wild Animals, Bandit Scouts & Autonomous Villagers (paused while System Menu, World Map, Village UI, or Storage Chest is open)
       const combatPaused = isTransitioning || saveMenuUi.isOpen || mapUi.isOpen || villageUi.isOpen || storageUi.isOpen;
       if (!combatPaused) {
-        const strikes = enemies.update(dt, player.tx, player.ty, !playerStats.isDead, (tx, ty) =>
-          world.resolveMovement(tx, ty),
+        const strikes = enemies.update(
+          dt,
+          player.tx,
+          player.ty,
+          !playerStats.isDead,
+          (tx, ty, fromTx, fromTy) => world.resolveMovement(tx, ty, fromTx, fromTy),
+          (tx, ty) => world.findSafeSpawnPosition(tx, ty),
         );
         for (const strike of strikes) {
           if (player.isParrying()) {
@@ -1854,10 +1872,18 @@ async function bootstrap(): Promise<void> {
           }
         }
 
-        const villagerEvents = villagers.update(dt, buildings, farm, storage, enemies, (tx, ty) => {
-          const moved = world.resolveMovement(tx, ty);
-          return { x: moved.tx, y: moved.ty };
-        });
+        const villagerEvents = villagers.update(
+          dt,
+          buildings,
+          farm,
+          storage,
+          enemies,
+          (tx, ty, fromTx, fromTy) => {
+            const moved = world.resolveMovement(tx, ty, fromTx, fromTy);
+            return { x: moved.tx, y: moved.ty };
+          },
+          (tx, ty) => world.findSafeSpawnPosition(tx, ty),
+        );
         for (const ev of villagerEvents) {
           const evPos = tileToScreen(ev.tx, ev.ty, 0);
           if (ev.type === 'visitor_arrived' && ev.message) {
@@ -1872,6 +1898,9 @@ async function bootstrap(): Promise<void> {
               if (inst) {
                 const rebake = world.syncBuildingVisual(inst, buildings);
                 if (rebake) setSeason(currentSeason);
+                if (ev.type === 'build_complete') {
+                  villagers.sanitizePositions((tx, ty) => world.findSafeSpawnPosition(tx, ty));
+                }
                 if (ev.type === 'build_complete' && inst.defId === 'small_house') {
                   villagers.notifyHousingBuilt();
                 }

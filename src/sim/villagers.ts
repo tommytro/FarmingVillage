@@ -284,11 +284,11 @@ const GATHER_SPOTS: readonly { tx: number; ty: number; itemId: ItemId }[] = [
 ];
 
 const CAMP_IDLE_SPOTS: readonly { tx: number; ty: number }[] = [
-  { tx: 89.6, ty: 89.2 },
-  { tx: 88.2, ty: 90.4 },
-  { tx: 90.8, ty: 88.8 },
-  { tx: 91.4, ty: 90.2 },
-  { tx: 88.0, ty: 88.4 },
+  { tx: 89.6, ty: 89.4 },
+  { tx: 88.8, ty: 91.0 },
+  { tx: 90.8, ty: 89.0 },
+  { tx: 91.4, ty: 90.6 },
+  { tx: 90.0, ty: 91.4 },
 ];
 
 export class VillagerManager {
@@ -597,13 +597,31 @@ export class VillagerManager {
     return traitMult * (1 + (rank - 1) * 0.2);
   }
 
+  /** Shifts any villager (captive, visitor, or resident) out of walls, buildings, props, or water. */
+  sanitizePositions(findSafeSpawn: (tx: number, ty: number) => { tx: number; ty: number }): void {
+    for (const v of this.villagers) {
+      const oldTx = v.tx;
+      const oldTy = v.ty;
+      const safe = findSafeSpawn(oldTx, oldTy);
+      v.tx = safe.tx;
+      v.ty = safe.ty;
+      if (
+        (v.activity === 'captive' || v.activity === 'idle') &&
+        Math.hypot(v.targetTx - oldTx, v.targetTy - oldTy) < 0.25
+      ) {
+        v.targetTx = safe.tx;
+        v.targetTy = safe.ty;
+      }
+    }
+  }
+
   private moveToward(
     v: VillagerRecord,
     tx: number,
     ty: number,
     speed: number,
     dt: number,
-    resolveMove: (x: number, y: number) => { x: number; y: number },
+    resolveMove: (x: number, y: number, fromX?: number, fromY?: number) => { x: number; y: number },
   ): boolean {
     const dx = tx - v.tx;
     const dy = ty - v.ty;
@@ -614,7 +632,7 @@ export class VillagerManager {
     const step = Math.min(dist, speed * dt);
     const nx = v.tx + (dx / dist) * step;
     const ny = v.ty + (dy / dist) * step;
-    const resolved = resolveMove(nx, ny);
+    const resolved = resolveMove(nx, ny, v.tx, v.ty);
     v.tx = resolved.x;
     v.ty = resolved.y;
     v.walkPhase += dt * 9.5;
@@ -633,7 +651,8 @@ export class VillagerManager {
     farm: FarmManager,
     storage: StorageManager,
     enemies: EnemyManager,
-    resolveMove: (tx: number, ty: number) => { x: number; y: number },
+    resolveMove: (tx: number, ty: number, fromTx?: number, fromTy?: number) => { x: number; y: number },
+    findSafeSpawn?: (tx: number, ty: number) => { tx: number; ty: number },
   ): VillagerWorldEvent[] {
     const events: VillagerWorldEvent[] = [];
 
@@ -662,6 +681,8 @@ export class VillagerManager {
         const tpl = RECRUIT_POOL[this.nextRecruitIndex++];
         const traitDef = VILLAGER_TRAITS[tpl.trait];
         const maxHp = 80 + traitDef.bonusMaxHp;
+        const safeSpawn = findSafeSpawn ? findSafeSpawn(88.8, 93.8) : { tx: 88.8, ty: 93.8 };
+        const safeTarget = findSafeSpawn ? findSafeSpawn(90.0, 89.6) : { tx: 90.0, ty: 89.6 };
         const visitor = this.createRecord({
           id: tpl.id,
           name: tpl.name,
@@ -670,8 +691,8 @@ export class VillagerManager {
           trait: tpl.trait,
           status: 'visiting',
           homeBuildingId: null,
-          tx: 88.8,
-          ty: 93.8,
+          tx: safeSpawn.tx,
+          ty: safeSpawn.ty,
           facing: 'NE',
           hp: maxHp,
           maxHp,
@@ -687,8 +708,8 @@ export class VillagerManager {
             healer: tpl.trait === 'gentle_hands' ? 20 : 0,
           },
         });
-        visitor.targetTx = 90.0;
-        visitor.targetTy = 89.6;
+        visitor.targetTx = safeTarget.tx;
+        visitor.targetTy = safeTarget.ty;
         this.villagers.push(visitor);
         this.visitorArrivalTimer = 24;
         events.push({

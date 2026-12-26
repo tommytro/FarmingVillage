@@ -9,7 +9,7 @@ import { PixelBuffer } from '../engine/pixelCanvas';
 /** Shared minimal movement/collision contract implemented by both WorldMap and InteriorScene */
 export interface WalkableWorld {
   getElevationAt(tx: number, ty: number): number;
-  resolveMovement(targetTx: number, targetTy: number): { tx: number; ty: number };
+  resolveMovement(targetTx: number, targetTy: number, fromTx?: number, fromTy?: number): { tx: number; ty: number };
 }
 
 export interface InteriorObstacleRect {

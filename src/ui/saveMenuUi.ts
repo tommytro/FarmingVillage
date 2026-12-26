@@ -221,17 +221,28 @@ export class SaveMenuUi {
 
       const titleRow = document.createElement('div');
       titleRow.className = 'save-slot-title-row';
-      titleRow.innerHTML = `
-        <strong>${SLOT_TITLES[slotId]}</strong>
-        <span class="save-slot-ago">${meta ? formatSavedAgo(meta.savedAtIso) : 'Empty'}</span>
-      `;
+
+      const titleEl = document.createElement('strong');
+      titleEl.textContent = SLOT_TITLES[slotId];
+      titleRow.appendChild(titleEl);
+
+      if (meta?.worldSeed) {
+        const seedBadge = document.createElement('span');
+        seedBadge.className = 'save-slot-seed-tag';
+        seedBadge.textContent = `Seed: ${meta.worldSeed}`;
+        titleRow.appendChild(seedBadge);
+      }
+
+      const agoEl = document.createElement('span');
+      agoEl.className = 'save-slot-ago';
+      agoEl.textContent = meta ? formatSavedAgo(meta.savedAtIso) : 'Empty';
+      titleRow.appendChild(agoEl);
 
       const detail = document.createElement('div');
       detail.className = 'save-slot-detail';
       if (meta) {
         const bldWord = meta.buildingCount === 1 ? 'Building' : 'Buildings';
-        const seedTag = meta.worldSeed ? ` · Seed ${meta.worldSeed}` : '';
-        detail.textContent = `${formatSeason(meta.season)} · ${meta.timeLabel} · ${meta.locationLabel} · ${meta.buildingCount} ${bldWord} · Playtime ${formatPlayTime(meta.playTimeSec)}${seedTag}`;
+        detail.textContent = `${formatSeason(meta.season)} · ${meta.timeLabel} · ${meta.locationLabel} · ${meta.buildingCount} ${bldWord} · Playtime ${formatPlayTime(meta.playTimeSec)}`;
       } else {
         detail.textContent =
           slotId === 'autosave'

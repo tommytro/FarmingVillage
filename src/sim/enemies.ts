@@ -58,6 +58,7 @@ export interface EnemyProjectile {
   vy: number;
   damage: number;
   lifeSec: number;
+  readonly isBolt?: boolean;
 }
 
 export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
@@ -240,8 +241,8 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
 export interface EnemyInstance {
   readonly id: string;
   readonly kind: EnemyKind;
-  readonly homeTx: number;
-  readonly homeTy: number;
+  homeTx: number;
+  homeTy: number;
   tx: number;
   ty: number;
   facing: FacingDir;
@@ -383,6 +384,22 @@ export class EnemyManager {
     }
   }
 
+  /** Shifts any enemy home/live position out of walls, buildings, props, or water. */
+  sanitizePositions(findSafeSpawn: (tx: number, ty: number) => { tx: number; ty: number }): void {
+    for (const e of this.enemies) {
+      const safeHome = findSafeSpawn(e.homeTx, e.homeTy);
+      e.homeTx = safeHome.tx;
+      e.homeTy = safeHome.ty;
+      if (e.state !== 'dead') {
+        const safePos = findSafeSpawn(e.tx, e.ty);
+        e.tx = safePos.tx;
+        e.ty = safePos.ty;
+        e.patrolTargetTx = safePos.tx;
+        e.patrolTargetTy = safePos.ty;
+      }
+    }
+  }
+
   /**
    * Advances all enemy AI, telegraphed windups, knockback, stagger, and respawn timers.
    * Returns any enemy strikes connecting with the player on this frame so `main.ts` can resolve Parry / Dodge / Damage!
@@ -392,7 +409,8 @@ export class EnemyManager {
     playerTx: number,
     playerTy: number,
     playerAlive: boolean,
-    resolveMove: (tx: number, ty: number) => { tx: number; ty: number },
+    resolveMove: (tx: number, ty: number, fromTx?: number, fromTy?: number) => { tx: number; ty: number },
+    findSafeSpawn?: (tx: number, ty: number) => { tx: number; ty: number },
   ): EnemyStrikeEvent[] {
     const strikes: EnemyStrikeEvent[] = [];
     const playerInCampSanctuary =
@@ -407,8 +425,13 @@ export class EnemyManager {
         e.respawnTimer -= dt;
         const distHomePlayer = Math.hypot(playerTx - e.homeTx, playerTy - e.homeTy);
         if (e.respawnTimer <= 0 && distHomePlayer > 9.5) {
-          e.tx = e.homeTx;
-          e.ty = e.homeTy;
+          const safe = findSafeSpawn
+            ? findSafeSpawn(e.homeTx, e.homeTy)
+            : resolveMove(e.homeTx, e.homeTy, e.homeTx, e.homeTy);
+          e.tx = safe.tx;
+          e.ty = safe.ty;
+          e.patrolTargetTx = safe.tx;
+          e.patrolTargetTy = safe.ty;
           e.hp = def.maxHp;
           e.maxHp = def.maxHp;
           e.state = 'patrol';
@@ -421,7 +444,7 @@ export class EnemyManager {
 
       // Smooth knockback physics
       if (Math.abs(e.knockVx) > 0.05 || Math.abs(e.knockVy) > 0.05) {
-        const res = resolveMove(e.tx + e.knockVx * dt, e.ty + e.knockVy * dt);
+        const res = resolveMove(e.tx + e.knockVx * dt, e.ty + e.knockVy * dt, e.tx, e.ty);
         e.tx = res.tx;
         e.ty = res.ty;
         const drag = Math.exp(-10 * dt);
@@ -449,8 +472,9 @@ export class EnemyManager {
         if (e.stateTimer <= 0) {
           const len = Math.max(0.01, distPlayer);
           if (def.isRanged) {
-            // Bandit Archer fires a real physical flying arrow!
-            const arrowSpeed = 8.6;
+            // Bandit Archers fire wooden arrows; elite Crossbowmen fire faster heavy steel bolts!
+            const isBolt = e.kind === 'bandit_crossbowman';
+            const arrowSpeed = isBolt ? 11.2 : 8.6;
             this.projectiles.push({
               id: this.nextProjectileId++,
               ownerId: e.id,
@@ -460,6 +484,7 @@ export class EnemyManager {
               vy: (dpy / len) * arrowSpeed,
               damage: def.damage,
               lifeSec: 1.55,
+              isBolt,
             });
             e.attackCooldown = def.attackCooldownSec;
             e.state = 'chase';
@@ -477,7 +502,7 @@ export class EnemyManager {
       if (e.state === 'lunge') {
         e.stateTimer -= dt;
         const stepSpeed = def.chaseSpeed * 2.15;
-        const moved = resolveMove(e.tx + e.lungeDirX * stepSpeed * dt, e.ty + e.lungeDirY * stepSpeed * dt);
+        const moved = resolveMove(e.tx + e.lungeDirX * stepSpeed * dt, e.ty + e.lungeDirY * stepSpeed * dt, e.tx, e.ty);
         e.tx = moved.tx;
         e.ty = moved.ty;
         e.walkPhase += dt * 12;
@@ -508,6 +533,8 @@ export class EnemyManager {
           const moved = resolveMove(
             e.tx + (hx / hDist) * def.chaseSpeed * 0.9 * dt,
             e.ty + (hy / hDist) * def.chaseSpeed * 0.9 * dt,
+            e.tx,
+            e.ty,
           );
           e.tx = moved.tx;
           e.ty = moved.ty;
@@ -533,14 +560,19 @@ export class EnemyManager {
           if (distPlayer < 3.4) {
             const nx = -dpx / Math.max(0.01, distPlayer);
             const ny = -dpy / Math.max(0.01, distPlayer);
-            const moved = resolveMove(e.tx + nx * def.chaseSpeed * 0.72 * dt, e.ty + ny * def.chaseSpeed * 0.72 * dt);
+            const moved = resolveMove(
+              e.tx + nx * def.chaseSpeed * 0.72 * dt,
+              e.ty + ny * def.chaseSpeed * 0.72 * dt,
+              e.tx,
+              e.ty,
+            );
             e.tx = moved.tx;
             e.ty = moved.ty;
             e.walkPhase += dt * 7;
           } else if (distPlayer > def.attackRange * 0.88) {
             const nx = dpx / Math.max(0.01, distPlayer);
             const ny = dpy / Math.max(0.01, distPlayer);
-            const moved = resolveMove(e.tx + nx * def.chaseSpeed * dt, e.ty + ny * def.chaseSpeed * dt);
+            const moved = resolveMove(e.tx + nx * def.chaseSpeed * dt, e.ty + ny * def.chaseSpeed * dt, e.tx, e.ty);
             e.tx = moved.tx;
             e.ty = moved.ty;
             e.walkPhase += dt * 8;
@@ -554,7 +586,7 @@ export class EnemyManager {
           const candTx = e.tx + nx * def.chaseSpeed * dt;
           const candTy = e.ty + ny * def.chaseSpeed * dt;
           if (Math.hypot(candTx - CAMP_SAFE_CENTER_TX, candTy - CAMP_SAFE_CENTER_TY) >= CAMP_SAFE_RADIUS_TILES) {
-            const moved = resolveMove(candTx, candTy);
+            const moved = resolveMove(candTx, candTy, e.tx, e.ty);
             e.tx = moved.tx;
             e.ty = moved.ty;
             e.walkPhase += dt * 9;
@@ -578,6 +610,8 @@ export class EnemyManager {
         const moved = resolveMove(
           e.tx + (px / pDist) * def.patrolSpeed * dt,
           e.ty + (py / pDist) * def.patrolSpeed * dt,
+          e.tx,
+          e.ty,
         );
         e.tx = moved.tx;
         e.ty = moved.ty;

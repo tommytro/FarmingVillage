@@ -190,9 +190,15 @@ export class Player {
   }
 
   private moveWithSlide(stepX: number, stepY: number, world: WalkableWorld): void {
-    const resolved = world.resolveMovement(this.tx + stepX, this.ty + stepY);
-    this.tx = resolved.tx;
-    this.ty = resolved.ty;
+    const dist = Math.hypot(stepX, stepY);
+    const steps = dist > 0.16 ? Math.ceil(dist / 0.14) : 1;
+    const dx = stepX / steps;
+    const dy = stepY / steps;
+    for (let i = 0; i < steps; i++) {
+      const resolved = world.resolveMovement(this.tx + dx, this.ty + dy, this.tx, this.ty);
+      this.tx = resolved.tx;
+      this.ty = resolved.ty;
+    }
     this.z = world.getElevationAt(this.tx, this.ty);
   }
 

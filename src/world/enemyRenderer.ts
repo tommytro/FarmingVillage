@@ -231,21 +231,25 @@ export class EnemyRenderer {
       }
     }
 
-    // 5. Render Physical Flying Bandit Archer Arrows!
+    // 5. Render Physical Flying Bandit Archer Arrows & Crossbowman Heavy Bolts!
     for (const p of projectiles) {
+      const trailScale = p.isBolt ? 0.045 : 0.065;
       const head = tileToScreen(p.tx, p.ty, 0);
-      const tail = tileToScreen(p.tx - p.vx * 0.065, p.ty - p.vy * 0.065, 0);
+      const tail = tileToScreen(p.tx - p.vx * trailScale, p.ty - p.vy * trailScale, 0);
       const hx = Math.round(head.x);
       const hy = Math.round(head.y - 18);
       const tx = Math.round(tail.x);
       const ty = Math.round(tail.y - 18);
-      // Ground shadow dot directly beneath arrow
+      // Ground shadow dot directly beneath projectile
       this.overlayGfx.ellipse(hx, Math.round(head.y), 3, 1.5).fill({ color: PALETTE.ink, alpha: 0.35 });
-      // Dark outline + warm wooden arrow shaft + bright steel tip + crimson/ivory fletching
-      this.overlayGfx.moveTo(tx, ty).lineTo(hx, hy).stroke({ color: PALETTE.ink, width: 3.5 });
-      this.overlayGfx.moveTo(tx, ty).lineTo(hx, hy).stroke({ color: 0xc09266, width: 1.5 });
+      // Dark outline + steel bolt or wooden arrow shaft + bright ivory tip + brass/crimson tail fin
+      this.overlayGfx.moveTo(tx, ty).lineTo(hx, hy).stroke({ color: PALETTE.ink, width: p.isBolt ? 4 : 3.5 });
+      this.overlayGfx
+        .moveTo(tx, ty)
+        .lineTo(hx, hy)
+        .stroke({ color: p.isBolt ? 0x8ea0b2 : 0xc09266, width: p.isBolt ? 2 : 1.5 });
       this.overlayGfx.rect(hx - 1, hy - 1, 3, 3).fill({ color: PALETTE.ivory });
-      this.overlayGfx.rect(tx - 1, ty - 1, 2, 2).fill({ color: 0xc24a44 });
+      this.overlayGfx.rect(tx - 1, ty - 1, 2, 2).fill({ color: p.isBolt ? PALETTE.amberBase : 0xc24a44 });
     }
   }
 }

@@ -1838,8 +1838,9 @@ export class WorldMap implements WalkableWorld {
     ) {
       return fail('Out of farmable bounds');
     }
-    if (this.isPointOverPond(centerPos.x, centerPos.y)) {
-      return fail('Cannot till the pond');
+    const ws = sampleProceduralWaterAt(this.blueprint.waterBodies, centerTx, centerTy, this.blueprint.seedHash);
+    if (ws.inWater || ws.inShore) {
+      return fail('Cannot till water or shoreline');
     }
     const gKind = this.sampleGroundKind(centerPos.x, centerPos.y);
     if (gKind !== 'grass' && gKind !== 'moss') {
@@ -2085,8 +2086,9 @@ export class WorldMap implements WalkableWorld {
       return fail('Out of placeable bounds');
     }
 
-    if (this.isPointOverPond(centerPos.x, centerPos.y)) {
-      return fail('Cannot place in the pond');
+    const ws = sampleProceduralWaterAt(this.blueprint.waterBodies, centerTx, centerTy, this.blueprint.seedHash);
+    if (ws.inWater || ws.inShore) {
+      return fail('Cannot place in water or shoreline');
     }
 
     if (farm.hasPlot(tileTx, tileTy)) {
@@ -2724,7 +2726,14 @@ export class WorldMap implements WalkableWorld {
         flipX: wantFlipX,
         depthBias: desiredKind === 'smallHouse' ? 140 : 110,
         occluder: desiredKind !== 'constructionScaffolding',
-        occludeBox: desiredKind === 'smallHouse' ? { dx: -96, dy: -158, w: 192, h: 122 } : undefined,
+        occludeBox:
+          desiredKind === 'smallHouse'
+            ? { dx: -136, dy: -224, w: 272, h: 175 }
+            : desiredKind === 'largeTent'
+              ? { dx: -102, dy: -160, w: 204, h: 126 }
+              : desiredKind === 'campTent'
+                ? { dx: -80, dy: -118, w: 160, h: 96 }
+                : undefined,
       });
     }
 
@@ -2743,11 +2752,11 @@ export class WorldMap implements WalkableWorld {
       sp.def.occluder = desiredKind !== 'constructionScaffolding';
       sp.def.occludeBox =
         desiredKind === 'smallHouse'
-          ? { dx: -96, dy: -158, w: 192, h: 122 }
+          ? { dx: -136, dy: -224, w: 272, h: 175 }
           : desiredKind === 'largeTent'
-            ? { dx: -70, dy: -108, w: 140, h: 86 }
+            ? { dx: -102, dy: -160, w: 204, h: 126 }
             : desiredKind === 'campTent'
-              ? { dx: -56, dy: -82, w: 112, h: 66 }
+              ? { dx: -80, dy: -118, w: 160, h: 96 }
               : undefined;
 
       sp.sprite.texture = this.envTextures[desiredKind];
@@ -2887,7 +2896,7 @@ export class WorldMap implements WalkableWorld {
    * Smooth sub-tile elliptical collision & tangential slide resolution in 2:1 screen-pixel space.
    * Matches every tree trunk, prop base, and curved pond shoreline to the pixel—zero invisible tile forcefields!
    */
-  resolveMovement(targetTx: number, targetTy: number): { tx: number; ty: number } {
+  resolveMovement(targetTx: number, targetTy: number, fromTx?: number, fromTy?: number): { tx: number; ty: number } {
     const pos = tileToScreen(targetTx, targetTy, 0);
     let px = Math.max(this.cameraBounds.minX + 20, Math.min(this.cameraBounds.maxX - 20, pos.x));
     let py = Math.max(this.cameraBounds.minY + 20, Math.min(this.cameraBounds.maxY - 20, pos.y));
@@ -2968,14 +2977,101 @@ export class WorldMap implements WalkableWorld {
       }
     };
 
-    for (const w of this.blueprint.wallRects) {
-      if (w.gateId && this.openGateIds.has(w.gateId)) continue;
-      if (rtx > w.minTx && rtx < w.maxTx && rty > w.minTy && rty < w.maxTy) {
-        pushOutTileRect(w.minTx, w.maxTx, w.minTy, w.maxTy);
+    const wallPad = 0.22; // Keeps character foot collider ellipses strictly outside wall wireframes!
+    if (fromTx !== undefined && fromTy !== undefined) {
+      // Axis-separated swept wall resolution (X then Y) — mathematically prevents seam/corner/gate tunneling!
+      for (const w of this.blueprint.wallRects) {
+        if (w.gateId && this.openGateIds.has(w.gateId)) continue;
+        const wMinTx = w.minTx - wallPad;
+        const wMaxTx = w.maxTx + wallPad;
+        const wMinTy = w.minTy - wallPad;
+        const wMaxTy = w.maxTy + wallPad;
+        if (fromTy > wMinTy && fromTy < wMaxTy && rtx > wMinTx && rtx < wMaxTx) {
+          if (fromTx <= wMinTx) rtx = wMinTx;
+          else if (fromTx >= wMaxTx) rtx = wMaxTx;
+        }
+      }
+      for (const w of this.blueprint.wallRects) {
+        if (w.gateId && this.openGateIds.has(w.gateId)) continue;
+        const wMinTx = w.minTx - wallPad;
+        const wMaxTx = w.maxTx + wallPad;
+        const wMinTy = w.minTy - wallPad;
+        const wMaxTy = w.maxTy + wallPad;
+        if (rtx > wMinTx && rtx < wMaxTx && rty > wMinTy && rty < wMaxTy) {
+          if (fromTy <= wMinTy) rty = wMinTy;
+          else if (fromTy >= wMaxTy) rty = wMaxTy;
+        }
+      }
+    }
+
+    // Fallback overlap ejection (for stateless callers or pre-existing overlaps)
+    for (let pass = 0; pass < 2; pass++) {
+      for (const w of this.blueprint.wallRects) {
+        if (w.gateId && this.openGateIds.has(w.gateId)) continue;
+        const wMinTx = w.minTx - wallPad;
+        const wMaxTx = w.maxTx + wallPad;
+        const wMinTy = w.minTy - wallPad;
+        const wMaxTy = w.maxTy + wallPad;
+        if (rtx > wMinTx && rtx < wMaxTx && rty > wMinTy && rty < wMaxTy) {
+          pushOutTileRect(wMinTx, wMaxTx, wMinTy, wMaxTy);
+        }
       }
     }
 
     return { tx: rtx, ty: rty };
+  }
+
+  /**
+   * Returns true if `(tx, ty)` overlaps any fortress wall/gate, procedural water, solid prop/building,
+   * or falls outside walkable map bounds — used to keep all NPC & enemy spawns/respawns unobstructed.
+   */
+  isPositionBlockedForSpawn(tx: number, ty: number, wallPad = 0.45): boolean {
+    if (tx < 10 || ty < 10 || tx > this.width - 10 || ty > this.height - 10) {
+      return true;
+    }
+    const pos = tileToScreen(tx, ty, 0);
+    if (
+      pos.x < this.cameraBounds.minX + 28 ||
+      pos.x > this.cameraBounds.maxX - 28 ||
+      pos.y < this.cameraBounds.minY + 28 ||
+      pos.y > this.cameraBounds.maxY - 28
+    ) {
+      return true;
+    }
+    for (const w of this.blueprint.wallRects) {
+      if (tx >= w.minTx - wallPad && tx <= w.maxTx + wallPad && ty >= w.minTy - wallPad && ty <= w.maxTy + wallPad) {
+        return true;
+      }
+    }
+    const ws = sampleProceduralWaterAt(this.blueprint.waterBodies, tx, ty, this.blueprint.seedHash);
+    if (ws.inWater) return true;
+    for (const sp of this.spawnedProps) {
+      if (sp.removed || sp.colRx <= 0) continue;
+      const rx = sp.colRx + this.playerCollider.rx + 4;
+      const ry = sp.colRy + this.playerCollider.ry + 2;
+      if (Math.hypot((pos.x - sp.colX) / rx, (pos.y - sp.colY) / ry) < 1.0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Spirals outward from `(tx, ty)` to find the nearest guaranteed unobstructed spawn tile. */
+  findSafeSpawnPosition(tx: number, ty: number, maxRadius = 8.5): { tx: number; ty: number } {
+    if (!this.isPositionBlockedForSpawn(tx, ty)) {
+      return { tx, ty };
+    }
+    for (let r = 0.5; r <= maxRadius; r += 0.5) {
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        const candTx = tx + Math.cos(a) * r;
+        const candTy = ty + Math.sin(a) * r;
+        if (!this.isPositionBlockedForSpawn(candTx, candTy)) {
+          return { tx: candTx, ty: candTy };
+        }
+      }
+    }
+    return this.resolveMovement(tx, ty);
   }
 
   updateOcclusion(playerScreenX: number, playerScreenY: number, playerZIndex: number, dt: number): void {
