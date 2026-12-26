@@ -3,10 +3,12 @@ import type { PixelCamera } from '../engine/camera';
 import type { Season } from '../engine/palette';
 import type { SaveStorage } from '../engine/saveStorage';
 import type { BuildingManager } from '../sim/buildings';
+import type { DiplomacyManager } from '../sim/diplomacy';
 import type { EnemyManager } from '../sim/enemies';
 import type { FarmManager } from '../sim/farming';
 import type { PlayerInventory } from '../sim/inventory';
 import type { DroppedPackRecord, PlayerStats } from '../sim/playerStats';
+import type { RaidManager } from '../sim/raids';
 import { SAVE_SCHEMA_VERSION, type SaveGameData, type SaveSlotId } from '../sim/saveSchema';
 import type { StorageManager } from '../sim/storage';
 import type { VillagerManager } from '../sim/villagers';
@@ -20,12 +22,14 @@ import type { WorldMapState } from '../sim/worldMapState';
 import type { BuildingUi } from '../ui/buildingUi';
 import type { BuildMenuUi } from '../ui/buildMenuUi';
 import type { CraftingUi } from '../ui/craftingUi';
+import type { DiplomacyUi } from '../ui/diplomacyUi';
 import type { PrototypeHud } from '../ui/hud';
 import type { InventoryUi } from '../ui/inventoryUi';
 import type { MapUi } from '../ui/mapUi';
 import type { SaveMenuUi } from '../ui/saveMenuUi';
 import type { StorageUi } from '../ui/storageUi';
 import type { VillageUi } from '../ui/villageUi';
+import type { DiplomacyRenderer } from '../world/diplomacyRenderer';
 import type { EnemyRenderer } from '../world/enemyRenderer';
 import type { EnvironmentSystem } from '../world/environment';
 import type { InteriorScene } from '../world/interiorScene';
@@ -52,6 +56,9 @@ export interface SaveControllerDeps {
   enemyRenderer: EnemyRenderer;
   villagers: VillagerManager;
   villagerRenderer: VillagerRenderer;
+  diplomacy: DiplomacyManager;
+  diplomacyRenderer: DiplomacyRenderer;
+  raids: RaidManager;
   buildings: BuildingManager;
   farm: FarmManager;
   storage: StorageManager;
@@ -67,6 +74,7 @@ export interface SaveControllerDeps {
   craftingUi: CraftingUi;
   mapUi: MapUi;
   villageUi: VillageUi;
+  diplomacyUi: DiplomacyUi;
   getSaveMenuUi: () => SaveMenuUi;
   registerStarterBuildings: () => void;
   exitPlacementMode: () => void;
@@ -148,6 +156,8 @@ export function createSaveController(deps: SaveControllerDeps) {
           deps.mapState,
           deps.villagers,
         ),
+        raids: deps.raids.serialize(),
+        diplomacy: deps.diplomacy.serialize(),
         caves: deps.scenes.serializeAllCaves(),
       },
       buildings: deps.buildings.serialize(),
@@ -195,6 +205,7 @@ export function createSaveController(deps: SaveControllerDeps) {
     if (deps.craftingUi.isOpen) deps.craftingUi.close();
     if (deps.mapUi.isOpen) deps.mapUi.setOpen(false);
     if (deps.villageUi.isOpen) deps.villageUi.close();
+    if (deps.diplomacyUi.isOpen) deps.diplomacyUi.close();
     deps.clearPreviewCaches();
 
     deps.setCurrentSeason(data.environment.season);
@@ -271,6 +282,15 @@ export function createSaveController(deps: SaveControllerDeps) {
       deps.enemies.deserialize(data.world.enemies);
     }
     deps.villagers.deserialize(data.world.villagers);
+    deps.diplomacy.setCities(bp.neighborCities);
+    if (isLegacySmallMap || isPreProceduralSave) {
+      deps.diplomacy.reset(bp.neighborCities);
+      deps.raids.reset();
+    } else {
+      deps.diplomacy.deserialize(data.world.diplomacy);
+      deps.raids.deserialize(data.world.raids);
+    }
+    deps.hud()?.updateRaidBanner(deps.raids.getHudSnapshot(deps.enemies));
     const nextPacks = (data.world.droppedPacks ?? []).map((dp) => ({
       id: dp.id,
       tx: dp.tx + shift,
@@ -291,6 +311,7 @@ export function createSaveController(deps: SaveControllerDeps) {
     );
     deps.enemyRenderer.reattachToLayer(deps.world.objectLayer);
     deps.villagerRenderer.reattachToLayer(deps.world.objectLayer);
+    deps.diplomacyRenderer.reattachToLayer(deps.world.objectLayer);
     deps.enemies.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));
     deps.villagers.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));
     deps.pickups.restore(isLegacySmallMap || isPreProceduralSave ? [] : data.pickups);
@@ -407,6 +428,7 @@ export function createSaveController(deps: SaveControllerDeps) {
     if (deps.craftingUi.isOpen) deps.craftingUi.close();
     if (deps.mapUi.isOpen) deps.mapUi.setOpen(false);
     if (deps.villageUi.isOpen) deps.villageUi.close();
+    if (deps.diplomacyUi.isOpen) deps.diplomacyUi.close();
     deps.clearPreviewCaches();
     deps.saveStorage.clearMostRecentPointer();
     deps.setTotalPlayTimeSec(0);
@@ -424,6 +446,9 @@ export function createSaveController(deps: SaveControllerDeps) {
     deps.playerStats.reset();
     deps.enemies.resetToInitialSpawns(bp.enemySpawns);
     deps.villagers.reset(bp.captiveSpawn);
+    deps.diplomacy.reset(bp.neighborCities);
+    deps.raids.reset();
+    deps.hud()?.updateRaidBanner(deps.raids.getHudSnapshot(deps.enemies));
     deps.setDroppedPacks([]);
     deps.setNextDroppedPackId(1);
     deps.buildings.clearAll();
@@ -436,6 +461,7 @@ export function createSaveController(deps: SaveControllerDeps) {
     deps.world.resetAndRestoreWorld(null, 'summer', deps.buildings, deps.farm, deps.storage, [], bp);
     deps.enemyRenderer.reattachToLayer(deps.world.objectLayer);
     deps.villagerRenderer.reattachToLayer(deps.world.objectLayer);
+    deps.diplomacyRenderer.reattachToLayer(deps.world.objectLayer);
     deps.enemies.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));
     deps.villagers.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));
 

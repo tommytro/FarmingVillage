@@ -3,7 +3,9 @@ import type { Season } from '../engine/palette';
 import type { BuildingInstance } from './buildings';
 import type { ItemStack } from './inventory';
 import type { ItemId } from './items';
+import type { DiplomacySaveState } from './diplomacy';
 import type { VillagersSaveState } from './villagers';
+import type { RaidSaveState } from './raids';
 
 /**
  * Pure TypeScript Versioned Save-File Schema & Migration Pipeline (`src/sim/`).
@@ -102,6 +104,8 @@ export interface EnemySaveState {
   hp: number;
   dead: boolean;
   respawnTimer: number;
+  isRaider?: boolean;
+  stolenLoot?: ItemStack[];
 }
 
 export interface MapDiscoverySaveState {
@@ -140,6 +144,10 @@ export interface WorldSaveState {
   mapDiscovery?: MapDiscoverySaveState;
   /** Recruited/visiting/captive villagers & Town Task Board priority settings */
   villagers?: VillagersSaveState;
+  /** Village Defense raid alarm/wave state & fallen villager memorial */
+  raids?: RaidSaveState;
+  /** Neighboring cities diplomatic standing, cooldowns & active trade caravans */
+  diplomacy?: DiplomacySaveState;
   /** Whether the primary Bandit Fortress gate is swung open (legacy boolean) */
   banditGateOpen?: boolean;
   /** IDs of all swung-open Fortress Gates (supports multiple Timber & Stone Fortresses) */
@@ -453,6 +461,15 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
           hp: typeof e.hp === 'number' ? Math.max(0, Math.round(e.hp)) : 20,
           dead: Boolean(e.dead),
           respawnTimer: typeof e.respawnTimer === 'number' ? Math.max(0, e.respawnTimer) : 0,
+          isRaider: e.isRaider ? true : undefined,
+          stolenLoot: Array.isArray(e.stolenLoot)
+            ? e.stolenLoot
+                .filter(
+                  (s): s is Record<string, unknown> =>
+                    isRecord(s) && typeof s.itemId === 'string' && typeof s.count === 'number' && s.count > 0,
+                )
+                .map((s) => ({ itemId: s.itemId as ItemId, count: Math.floor(s.count as number) }))
+            : undefined,
         }))
     : [];
 
@@ -516,6 +533,8 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
       enemies,
       mapDiscovery,
       villagers: isRecord(raw.world.villagers) ? (raw.world.villagers as unknown as VillagersSaveState) : undefined,
+      raids: isRecord(raw.world.raids) ? (raw.world.raids as unknown as RaidSaveState) : undefined,
+      diplomacy: isRecord(raw.world.diplomacy) ? (raw.world.diplomacy as unknown as DiplomacySaveState) : undefined,
       banditGateOpen: Boolean(raw.world.banditGateOpen),
       openGateIds: Array.isArray(raw.world.openGateIds)
         ? raw.world.openGateIds.filter((id): id is string => typeof id === 'string')

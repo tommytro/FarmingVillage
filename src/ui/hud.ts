@@ -1,5 +1,6 @@
 import type { ZoomTier } from '../engine/camera';
 import type { Season } from '../engine/palette';
+import type { RaidHudSnapshot } from '../sim/raids';
 import type { TimePreset, WeatherKind } from '../world/environment';
 
 export interface HudCallbacks {
@@ -11,7 +12,12 @@ export interface HudCallbacks {
   onOpenSystemMenu: () => void;
   onOpenMap?: () => void;
   onOpenTownBoard?: () => void;
+  onOpenDiplomacy?: () => void;
+  onStartRaidNow?: () => void;
   onDebugDamage?: (amount: number) => void;
+  onDebugTriggerRaid?: () => void;
+  onDebugEndRaid?: () => void;
+  onDebugSpawnCaravan?: () => void;
 }
 
 export class PrototypeHud {
@@ -29,6 +35,12 @@ export class PrototypeHud {
   private readonly xpFillEl: HTMLElement;
   private readonly xpTextEl: HTMLElement;
   private readonly debugHpStripEl: HTMLElement;
+  private readonly raidBannerEl: HTMLElement;
+  private readonly raidBannerTitleEl: HTMLElement;
+  private readonly raidBannerSubEl: HTMLElement;
+  private readonly raidBannerFillEl: HTMLElement;
+  private readonly raidBannerTrackEl: HTMLElement;
+  private readonly raidStartNowBtn: HTMLButtonElement;
   private readonly clockEl: HTMLElement;
   private readonly posEl: HTMLElement;
   private locationLabel = 'Forest Camp';
@@ -74,6 +86,15 @@ export class PrototypeHud {
       townBtn.blur();
       callbacks.onOpenTownBoard?.();
     });
+    const diploBtn = document.createElement('button');
+    diploBtn.type = 'button';
+    diploBtn.className = 'pixel-btn hud-diplo-btn';
+    diploBtn.textContent = 'Diplo [K]';
+    diploBtn.title = 'Open Highland Diplomacy & Trade Hall (K)';
+    diploBtn.addEventListener('click', () => {
+      diploBtn.blur();
+      callbacks.onOpenDiplomacy?.();
+    });
     const menuBtn = document.createElement('button');
     menuBtn.type = 'button';
     menuBtn.className = 'pixel-btn hud-menu-btn';
@@ -83,7 +104,7 @@ export class PrototypeHud {
       menuBtn.blur();
       callbacks.onOpenSystemMenu();
     });
-    titlePanel.append(townBtn, mapBtn, menuBtn);
+    titlePanel.append(townBtn, diploBtn, mapBtn, menuBtn);
 
     // Hero Vitality (HP) Bar right below Title Badge
     this.hpBarPanelEl = document.createElement('div');
@@ -126,7 +147,34 @@ export class PrototypeHud {
       faintBtn.blur();
       callbacks.onDebugDamage?.(999);
     });
-    this.debugHpStripEl.append(dmg25, faintBtn);
+    const raidTestBtn = document.createElement('button');
+    raidTestBtn.type = 'button';
+    raidTestBtn.className = 'pixel-btn hud-dbg-btn';
+    raidTestBtn.textContent = 'Test Raid (5s)';
+    raidTestBtn.title = 'F3 Debug: Trigger a 5-second advance raid alarm';
+    raidTestBtn.addEventListener('click', () => {
+      raidTestBtn.blur();
+      callbacks.onDebugTriggerRaid?.();
+    });
+    const raidEndBtn = document.createElement('button');
+    raidEndBtn.type = 'button';
+    raidEndBtn.className = 'pixel-btn hud-dbg-btn';
+    raidEndBtn.textContent = 'End Raid';
+    raidEndBtn.title = 'F3 Debug: Clear active raid wave';
+    raidEndBtn.addEventListener('click', () => {
+      raidEndBtn.blur();
+      callbacks.onDebugEndRaid?.();
+    });
+    const caravanBtn = document.createElement('button');
+    caravanBtn.type = 'button';
+    caravanBtn.className = 'pixel-btn hud-dbg-btn';
+    caravanBtn.textContent = 'Spawn Caravan';
+    caravanBtn.title = 'F3 Debug: Dispatch a neighboring city Trade Caravan immediately';
+    caravanBtn.addEventListener('click', () => {
+      caravanBtn.blur();
+      callbacks.onDebugSpawnCaravan?.();
+    });
+    this.debugHpStripEl.append(dmg25, faintBtn, raidTestBtn, raidEndBtn, caravanBtn);
     this.hpBarPanelEl.appendChild(this.debugHpStripEl);
 
     // Compact RPG Level & XP Bar right beneath HP Bar
@@ -228,7 +276,33 @@ export class PrototypeHud {
       ),
     );
 
-    topRow.append(topLeftStack, envPanel);
+    // Top-Center Advance-Alarm & Active Raid Banner (hidden during normal peace!)
+    this.raidBannerEl = document.createElement('div');
+    this.raidBannerEl.className = 'pixel-panel raid-banner hidden';
+    const raidTextWrap = document.createElement('div');
+    raidTextWrap.className = 'raid-banner-text';
+    this.raidBannerTitleEl = document.createElement('div');
+    this.raidBannerTitleEl.className = 'raid-banner-title';
+    this.raidBannerSubEl = document.createElement('div');
+    this.raidBannerSubEl.className = 'raid-banner-sub';
+    this.raidBannerTrackEl = document.createElement('div');
+    this.raidBannerTrackEl.className = 'raid-banner-track hidden';
+    this.raidBannerFillEl = document.createElement('div');
+    this.raidBannerFillEl.className = 'raid-banner-fill';
+    this.raidBannerTrackEl.appendChild(this.raidBannerFillEl);
+    raidTextWrap.append(this.raidBannerTitleEl, this.raidBannerSubEl, this.raidBannerTrackEl);
+
+    this.raidStartNowBtn = document.createElement('button');
+    this.raidStartNowBtn.type = 'button';
+    this.raidStartNowBtn.className = 'pixel-btn bld-btn-danger raid-start-btn hidden';
+    this.raidStartNowBtn.textContent = 'Start Now';
+    this.raidStartNowBtn.addEventListener('click', () => {
+      this.raidStartNowBtn.blur();
+      callbacks.onStartRaidNow?.();
+    });
+    this.raidBannerEl.append(raidTextWrap, this.raidStartNowBtn);
+
+    topRow.append(topLeftStack, this.raidBannerEl, envPanel);
 
     // Bottom Row: Controls & Live Readout
     const bottomRow = document.createElement('div');
@@ -246,6 +320,7 @@ export class PrototypeHud {
       <span><span class="keycap">I</span> Pack</span>
       <span><span class="keycap">B</span> Build</span>
       <span><span class="keycap">V</span> Town</span>
+      <span><span class="keycap">K</span> Diplo</span>
       <span><span class="keycap">M</span> Map</span>
       <span><span class="keycap">F5</span> Save</span>
       <span><span class="keycap">Esc</span> Menu</span>
@@ -312,6 +387,48 @@ export class PrototypeHud {
     this.xpFillEl.style.width = `${pct}%`;
     this.xpTextEl.textContent =
       skillPoints > 0 ? `${xp}/${xpToNext} XP · ${skillPoints} SP` : `${xp} / ${xpToNext} XP`;
+  }
+
+  updateRaidBanner(snap: RaidHudSnapshot): void {
+    if (snap.phase === 'warning') {
+      const secs = Math.ceil(snap.warningTimerSec);
+      const mins = Math.floor(secs / 60);
+      const rem = secs % 60;
+      const clock = `${mins}:${String(rem).padStart(2, '0')}`;
+      this.raidBannerEl.className = 'pixel-panel raid-banner warning';
+      this.raidBannerTitleEl.textContent = `⚠ RAID ALARM · ${snap.factionLabel} (${snap.approachLabel})`;
+      this.raidBannerSubEl.textContent = `Wave ${snap.waveNumber} arriving in ${clock} · Prepare walls, gates & guards!`;
+      this.raidBannerTrackEl.classList.add('hidden');
+      this.raidStartNowBtn.classList.remove('hidden');
+      return;
+    }
+    if (snap.phase === 'active') {
+      const pct = Math.round((snap.remainingRaiders / Math.max(1, snap.totalWaveRaiders)) * 100);
+      this.raidBannerEl.className = 'pixel-panel raid-banner active';
+      this.raidBannerTitleEl.textContent = `⚔ RAID IN PROGRESS · Wave ${snap.waveNumber} (${snap.factionLabel})`;
+      this.raidBannerSubEl.textContent = `${snap.remainingRaiders} / ${snap.totalWaveRaiders} Raiders Left · Defend Town & Chests!`;
+      this.raidBannerTrackEl.classList.remove('hidden');
+      this.raidBannerFillEl.style.width = `${pct}%`;
+      this.raidStartNowBtn.classList.add('hidden');
+      return;
+    }
+    if (snap.resultFlash === 'victory') {
+      this.raidBannerEl.className = 'pixel-panel raid-banner victory';
+      this.raidBannerTitleEl.textContent = snap.resultLabel;
+      this.raidBannerSubEl.textContent = `Total Raids Repelled: ${snap.raidsDefended}`;
+      this.raidBannerTrackEl.classList.add('hidden');
+      this.raidStartNowBtn.classList.add('hidden');
+      return;
+    }
+    if (snap.resultFlash === 'ended') {
+      this.raidBannerEl.className = 'pixel-panel raid-banner warning';
+      this.raidBannerTitleEl.textContent = snap.resultLabel;
+      this.raidBannerSubEl.textContent = 'Check your walls, gates & buildings with your Hammer.';
+      this.raidBannerTrackEl.classList.add('hidden');
+      this.raidStartNowBtn.classList.add('hidden');
+      return;
+    }
+    this.raidBannerEl.className = 'pixel-panel raid-banner hidden';
   }
 
   updateStatus(

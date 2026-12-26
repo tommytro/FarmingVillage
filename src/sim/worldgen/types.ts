@@ -4,7 +4,7 @@ import type { ItemId } from '../items';
 import type { WorldPoiDef } from '../worldMapState';
 import type { SeededRng } from './math';
 
-export const WORLD_GEN_VERSION = 3;
+export const WORLD_GEN_VERSION = 4;
 export const DEFAULT_WORLD_WIDTH = 180;
 export const DEFAULT_WORLD_HEIGHT = 180;
 export const DEFAULT_WORLD_CENTER_TX = 90;
@@ -200,6 +200,27 @@ export interface WaterSampleResult {
   readonly body: WaterBodySpec | null;
 }
 
+export type CityId = 'oakhaven' | 'ironhold' | 'thornwatch';
+export type CityArchetype = 'trade_guild' | 'industrial' | 'frontier_keep';
+
+export interface NeighborCitySpec {
+  readonly id: CityId;
+  readonly name: string;
+  readonly title: string;
+  readonly archetype: CityArchetype;
+  readonly description: string;
+  readonly envoyName: string;
+  readonly envoyGender: 'male' | 'female';
+  readonly bannerTintHex: number;
+  readonly compassLabel: string;
+  readonly centerTx: number;
+  readonly centerTy: number;
+  readonly envoyTx: number;
+  readonly envoyTy: number;
+  /** Waypoints from city plaza along the dirt highway to our village edge */
+  readonly caravanRoute: readonly TilePoint[];
+}
+
 export interface GeneratedWorldBlueprint {
   readonly seed: string;
   readonly seedHash: number;
@@ -228,6 +249,7 @@ export interface GeneratedWorldBlueprint {
   readonly lootChests: readonly LootChestSpec[];
   readonly captiveSpawn: CaptiveSpawnSpec;
   readonly caveEntrances: readonly CaveEntranceSpec[];
+  readonly neighborCities: readonly NeighborCitySpec[];
   readonly pois: readonly WorldPoiDef[];
 }
 
@@ -264,6 +286,7 @@ export interface WorldGenContext {
   readonly enemySpawns: EnemySpawnSpec[];
   readonly lootChests: LootChestSpec[];
   readonly caveEntrances: CaveEntranceSpec[];
+  readonly neighborCities: NeighborCitySpec[];
   readonly isInsidePlayableScreen: (tx: number, ty: number, marginX?: number, marginY?: number) => boolean;
   readonly placeInSector: (
     angleCenter: number,

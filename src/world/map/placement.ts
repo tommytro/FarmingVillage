@@ -5,6 +5,8 @@ import { screenToTile, tileToScreen } from '../../engine/iso';
 import { PALETTE } from '../../engine/palette';
 import {
   BUILDING_DEFS,
+  getOrientedFootprint,
+  isDefenseBuilding,
   type BuildingDefId,
   type BuildingFacing,
   type BuildingManager,
@@ -39,16 +41,17 @@ export function validatePlanPlacementOnMap(
   playerTy: number,
   buildings: BuildingManager,
   farm?: FarmManager,
+  facing: BuildingFacing = 'SE',
 ): PlacementValidation {
   const def = BUILDING_DEFS[defId];
   const tTarget = def.tiers[1] ?? def.tiers[0];
-  const w = tTarget.footprintTiles.w;
-  const h = tTarget.footprintTiles.h;
+  const { w, h } = getOrientedFootprint(defId, tTarget, facing);
   const centerTx = gridTx + w / 2;
   const centerTy = gridTy + h / 2;
   const fail = (reason: string): PlacementValidation => ({ valid: false, reason, gridTx, gridTy, centerTx, centerTy });
 
-  if (Math.hypot(centerTx - playerTx, centerTy - playerTy) > 6.2) return fail('Too far — move closer');
+  const reach = isDefenseBuilding(defId) ? 7.5 : 6.2;
+  if (Math.hypot(centerTx - playerTx, centerTy - playerTy) > reach) return fail('Too far — move closer');
 
   const centerScr = tileToScreen(centerTx, centerTy, 0);
   if (
@@ -71,14 +74,16 @@ export function validatePlanPlacementOnMap(
     }
   }
 
+  const candidateIsDef = isDefenseBuilding(defId);
   for (const inst of buildings.getAll()) {
     const bDef = BUILDING_DEFS[inst.defId];
     const bTier = bDef.tiers[Math.min(inst.tier, bDef.tiers.length - 1)];
-    const bw = bTier.footprintTiles.w;
-    const bh = bTier.footprintTiles.h;
+    const { w: bw, h: bh } = getOrientedFootprint(inst.defId, bTier, inst.facing);
     const bx0 = bDef.placeableOnGrid ? inst.tx : inst.tx - bw / 2;
     const by0 = bDef.placeableOnGrid ? inst.ty : inst.ty - bh / 2;
-    if (gridTx < bx0 + bw + 0.3 && gridTx + w + 0.3 > bx0 && gridTy < by0 + bh + 0.3 && gridTy + h + 0.3 > by0) {
+    // Allow player-built walls & gates to snap flush tile-to-tile with zero gap!
+    const margin = candidateIsDef && isDefenseBuilding(inst.defId) ? -0.02 : 0.3;
+    if (gridTx < bx0 + bw + margin && gridTx + w + margin > bx0 && gridTy < by0 + bh + margin && gridTy + h + margin > by0) {
       return fail('Blocked by Building');
     }
   }
@@ -142,17 +147,17 @@ export function updatePlacementPreviewOnMap(
 
   const def = BUILDING_DEFS[defId];
   const tTarget = def.tiers[1] ?? def.tiers[0];
-  const w = tTarget.footprintTiles.w;
-  const h = tTarget.footprintTiles.h;
+  const { w, h } = getOrientedFootprint(defId, tTarget, facing);
+  const reach = isDefenseBuilding(defId) ? 7.5 : 6.2;
 
   const rawTile = screenToTile(mouseWorldX, mouseWorldY, 0);
   const gridTx = Math.floor(rawTile.x - w / 2 + 0.5);
   const gridTy = Math.floor(rawTile.y - h / 2 + 0.5);
-  const check = validatePlanPlacementOnMap(ctx, defId, gridTx, gridTy, playerTx, playerTy, buildings, farm);
+  const check = validatePlanPlacementOnMap(ctx, defId, gridTx, gridTy, playerTx, playerTy, buildings, farm, facing);
 
   const pScr = tileToScreen(playerTx, playerTy, 0);
   ctx.placementGridGfx
-    .ellipse(pScr.x, pScr.y, 6.2 * 34, 6.2 * 17)
+    .ellipse(pScr.x, pScr.y, reach * 34, reach * 17)
     .stroke({ color: 0xf5f2e0, width: 1, alpha: 0.24 });
 
   for (let gy = gridTy - 2; gy <= gridTy + h + 1; gy++) {
@@ -208,8 +213,20 @@ export function updatePlacementPreviewOnMap(
 
   const ghostTex = ctx.envTextures[tTarget.exteriorPropKind];
   const centerPos = tileToScreen(check.centerTx, check.centerTy, 0);
+  const gAnchorY =
+    tTarget.exteriorPropKind === 'smallHouse'
+      ? 0.86
+      : tTarget.exteriorPropKind === 'palisadeWall'
+        ? 0.804
+        : tTarget.exteriorPropKind === 'banditGateClosed'
+          ? 0.809
+          : tTarget.exteriorPropKind === 'stoneFortWall'
+            ? 0.795
+            : tTarget.exteriorPropKind === 'stoneGateClosed'
+              ? 0.828
+              : 0.92;
   ctx.placementGhostSprite.texture = ghostTex;
-  ctx.placementGhostSprite.anchor.set(0.5, tTarget.exteriorPropKind === 'smallHouse' ? 0.86 : 0.92);
+  ctx.placementGhostSprite.anchor.set(0.5, gAnchorY);
   ctx.placementGhostSprite.scale.set(facing === 'SW' ? -1 : 1, 1);
   ctx.placementGhostSprite.x = Math.round(centerPos.x);
   ctx.placementGhostSprite.y = Math.round(centerPos.y);

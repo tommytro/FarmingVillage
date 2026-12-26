@@ -220,6 +220,8 @@ export interface VillagerRecord {
   walkPhase: number;
   hitFlashTimer: number;
   attackCooldown: number;
+  /** Temporary Allied Vanguard reinforcements (excluded from housing beds & saves) */
+  temporaryAllyTimer?: number;
 }
 
 export interface VillagerSaveRecord {
@@ -256,11 +258,14 @@ export interface VillagerWorldEvent {
     | 'hauled_material'
     | 'hammer_hit'
     | 'build_complete'
+    | 'building_repaired'
     | 'farm_watered'
     | 'farm_harvested'
     | 'gathered_resource'
     | 'guard_hit'
     | 'guard_kill'
+    | 'villager_damaged'
+    | 'villager_killed'
     | 'villager_downed';
   villagerId: string;
   villagerName: string;
@@ -272,6 +277,12 @@ export interface VillagerWorldEvent {
   count?: number;
   damage?: number;
   drops?: readonly { itemId: ItemId; count: number }[];
+}
+
+export interface VillagerRaidAlert {
+  phase: 'peace' | 'warning' | 'active';
+  rallyTx?: number;
+  rallyTy?: number;
 }
 
 interface RecruitTemplate {
@@ -456,7 +467,7 @@ export class VillagerManager {
   }
 
   getResidents(): VillagerRecord[] {
-    return this.villagers.filter((v) => v.status === 'resident');
+    return this.villagers.filter((v) => v.status === 'resident' && v.temporaryAllyTimer === undefined);
   }
 
   getVisitors(): VillagerRecord[] {
@@ -699,7 +710,79 @@ export class VillagerManager {
     return dist <= 0.28;
   }
 
-  /** Main authoritative per-tick update for villager spawning, hauling, building, farming, gathering & guarding */
+  /** Applies lethal raid damage to a resident villager (permanent death at 0 HP). */
+  applyDamageToVillager(
+    villagerId: string,
+    amount: number,
+  ): { applied: number; killed: boolean; villager?: VillagerRecord } {
+    const idx = this.villagers.findIndex((v) => v.id === villagerId);
+    if (idx < 0 || amount <= 0) return { applied: 0, killed: false };
+    const v = this.villagers[idx];
+    if (v.status === 'captive') return { applied: 0, killed: false };
+    const dmg = Math.max(1, Math.round(amount));
+    const prev = v.hp;
+    v.hp = Math.max(0, v.hp - dmg);
+    v.hitFlashTimer = 0.22;
+    const applied = prev - v.hp;
+    if (v.hp <= 0) {
+      this.villagers.splice(idx, 1);
+      this.emit();
+      return { applied, killed: true, villager: v };
+    }
+    this.emit();
+    return { applied, killed: false, villager: v };
+  }
+
+  /** Spawns 2 temporary Allied Vanguard Guards from an allied neighboring city to defend against raids. */
+  spawnAlliedReinforcements(
+    cityName: string,
+    bannerTintHex: number,
+    findSafeSpawn: (tx: number, ty: number) => { tx: number; ty: number },
+  ): VillagerRecord[] {
+    const created: VillagerRecord[] = [];
+    for (let i = 0; i < 2; i++) {
+      const safe = findSafeSpawn(TOWN_CENTER_TX + (i === 0 ? -2.2 : 2.2), TOWN_CENTER_TY + 3.2);
+      const guard = this.createRecord({
+        id: `ally-${cityName.toLowerCase()}-${Date.now()}-${i}`,
+        name: `${cityName} Guard`,
+        gender: i === 0 ? 'male' : 'female',
+        lifeStage: 'adult',
+        trait: 'stalwart_heart',
+        status: 'resident',
+        homeBuildingId: null,
+        tx: safe.tx,
+        ty: safe.ty,
+        facing: 'SE',
+        hp: 130,
+        maxHp: 130,
+        friendship: 60,
+        giftsReceived: 0,
+        rescuedFromWild: false,
+        tintHex: bannerTintHex,
+        roleSkills: { build: 0, farm: 0, gather: 0, mine: 0, guard: 120, healer: 0 },
+      });
+      guard.temporaryAllyTimer = 95;
+      guard.taskLabel = `Allied Vanguard (${cityName})`;
+      this.villagers.push(guard);
+      created.push(guard);
+    }
+    this.emit();
+    return created;
+  }
+
+  /** Awards guard XP and morale/friendship to all surviving residents after repelling a raid! */
+  awardRaidDefenseVictory(): void {
+    let changed = false;
+    for (const v of this.villagers) {
+      if (v.status !== 'resident') continue;
+      v.roleSkills.guard += 15;
+      v.friendship = Math.min(100, v.friendship + 6);
+      changed = true;
+    }
+    if (changed) this.emit();
+  }
+
+  /** Main authoritative per-tick update for villager spawning, hauling, building, repairing, farming, gathering & guarding */
   update(
     dt: number,
     buildings: BuildingManager,
@@ -708,6 +791,7 @@ export class VillagerManager {
     enemies: EnemyManager,
     resolveMove: (tx: number, ty: number, fromTx?: number, fromTy?: number) => { x: number; y: number },
     findSafeSpawn?: (tx: number, ty: number) => { tx: number; ty: number },
+    raidAlert?: VillagerRaidAlert,
   ): VillagerWorldEvent[] {
     const events: VillagerWorldEvent[] = [];
 
@@ -781,7 +865,17 @@ export class VillagerManager {
     }
 
     // 3. Update every villager's state machine
-    for (const v of this.villagers) {
+    for (let vi = this.villagers.length - 1; vi >= 0; vi--) {
+      const v = this.villagers[vi];
+      if (v.temporaryAllyTimer !== undefined) {
+        const drain = raidAlert?.phase === 'active' ? dt : dt * 4;
+        v.temporaryAllyTimer -= drain;
+        if (v.temporaryAllyTimer <= 0) {
+          this.villagers.splice(vi, 1);
+          this.emit();
+          continue;
+        }
+      }
       if (v.hitFlashTimer > 0) v.hitFlashTimer = Math.max(0, v.hitFlashTimer - dt);
       if (v.attackCooldown > 0) v.attackCooldown = Math.max(0, v.attackCooldown - dt);
 
@@ -805,19 +899,27 @@ export class VillagerManager {
       }
 
       // Check immediate Guard interrupt if enabled and an enemy is threatening camp!
+      const raidActive = raidAlert?.phase === 'active';
       if (this.taskPriorities.guard !== 'off' && v.activity !== 'guard_fight') {
-        const threat = this.findTownThreat(v, enemies);
+        const threat = this.findTownThreat(v, enemies, raidActive);
         if (threat) {
           v.activity = 'guard_fight';
           v.targetEnemyId = threat.id;
-          v.taskLabel = 'Defending Camp!';
+          v.taskLabel = threat.isRaider ? 'Repelling Raider!' : 'Defending Camp!';
         }
+      } else if (raidActive && this.taskPriorities.guard === 'off' && v.activity !== 'idle') {
+        // Non-combatant residents pull back to camp center during active raids
+        v.activity = 'idle';
+        v.targetTx = TOWN_CENTER_TX + (Math.random() - 0.5) * 2.5;
+        v.targetTy = TOWN_CENTER_TY + (Math.random() - 0.5) * 2.5;
+        v.taskLabel = 'Taking Shelter';
       }
 
       switch (v.activity) {
         case 'guard_fight': {
           const enemy = enemies.enemies.find((e) => e.id === v.targetEnemyId && e.state !== 'dead');
-          if (!enemy || Math.hypot(enemy.tx - TOWN_CENTER_TX, enemy.ty - TOWN_CENTER_TY) > 16) {
+          const maxPursuit = raidActive ? 26 : 16;
+          if (!enemy || Math.hypot(enemy.tx - TOWN_CENTER_TX, enemy.ty - TOWN_CENTER_TY) > maxPursuit) {
             v.activity = 'idle';
             v.targetEnemyId = null;
             v.taskLabel = 'Camp Clear';
@@ -852,7 +954,8 @@ export class VillagerManager {
 
         case 'build_hammer': {
           const inst = v.targetBuildingId ? buildings.get(v.targetBuildingId) : undefined;
-          if (!inst || inst.state !== 'building') {
+          const isRepairing = inst?.state === 'damaged';
+          if (!inst || (inst.state !== 'building' && !isRepairing)) {
             v.activity = 'idle';
             v.targetBuildingId = null;
             v.idleTimer = 0.6;
@@ -865,26 +968,50 @@ export class VillagerManager {
             v.workTimer -= dt;
             if (v.workTimer <= 0) {
               v.workTimer = 1.65 / this.getWorkSpeed(v, 'build');
-              const outcome = buildings.applyHammerHit(inst.id, 1);
-              if (outcome.applied) {
-                v.roleSkills.build += outcome.completed ? 18 : 7;
-                events.push({
-                  type: outcome.completed ? 'build_complete' : 'hammer_hit',
-                  villagerId: v.id,
-                  villagerName: v.name,
-                  tx: approach.tx,
-                  ty: approach.ty,
-                  buildingId: inst.id,
-                  message: outcome.completed
-                    ? `${v.name} finished building ${outcome.newTierName}!`
-                    : undefined,
-                });
-                if (outcome.completed) {
-                  v.activity = 'idle';
-                  v.targetBuildingId = null;
-                  v.taskLabel = 'Construction Complete!';
-                  v.idleTimer = 1.2;
-                  this.emit();
+              if (isRepairing) {
+                const rep = buildings.applyRepairHit(inst.id, 1);
+                if (rep.applied) {
+                  v.roleSkills.build += rep.fullyRepaired ? 12 : 5;
+                  const bName = buildings.getCurrentTierDef(inst).name;
+                  events.push({
+                    type: rep.fullyRepaired ? 'building_repaired' : 'hammer_hit',
+                    villagerId: v.id,
+                    villagerName: v.name,
+                    tx: approach.tx,
+                    ty: approach.ty,
+                    buildingId: inst.id,
+                    message: rep.fullyRepaired ? `${v.name} fully repaired ${bName}!` : undefined,
+                  });
+                  if (rep.fullyRepaired) {
+                    v.activity = 'idle';
+                    v.targetBuildingId = null;
+                    v.taskLabel = 'Repairs Complete!';
+                    v.idleTimer = 1.0;
+                    this.emit();
+                  }
+                }
+              } else {
+                const outcome = buildings.applyHammerHit(inst.id, 1);
+                if (outcome.applied) {
+                  v.roleSkills.build += outcome.completed ? 18 : 7;
+                  events.push({
+                    type: outcome.completed ? 'build_complete' : 'hammer_hit',
+                    villagerId: v.id,
+                    villagerName: v.name,
+                    tx: approach.tx,
+                    ty: approach.ty,
+                    buildingId: inst.id,
+                    message: outcome.completed
+                      ? `${v.name} finished building ${outcome.newTierName}!`
+                      : undefined,
+                  });
+                  if (outcome.completed) {
+                    v.activity = 'idle';
+                    v.targetBuildingId = null;
+                    v.taskLabel = 'Construction Complete!';
+                    v.idleTimer = 1.2;
+                    this.emit();
+                  }
                 }
               }
             }
@@ -1178,7 +1305,22 @@ export class VillagerManager {
           }
           v.idleTimer -= dt;
           if (v.idleTimer <= 0) {
-            const assigned = this.pickNextTaskForVillager(v, buildings, farm, storage, enemies);
+            if (
+              raidAlert?.phase === 'warning' &&
+              this.taskPriorities.guard === 'high' &&
+              raidAlert.rallyTx !== undefined &&
+              raidAlert.rallyTy !== undefined
+            ) {
+              const rdx = raidAlert.rallyTx - TOWN_CENTER_TX;
+              const rdy = raidAlert.rallyTy - TOWN_CENTER_TY;
+              const rlen = Math.max(0.01, Math.hypot(rdx, rdy));
+              v.targetTx = TOWN_CENTER_TX + (rdx / rlen) * 7;
+              v.targetTy = TOWN_CENTER_TY + (rdy / rlen) * 7;
+              v.taskLabel = 'Rallying to Defend!';
+              v.idleTimer = 2.0;
+              break;
+            }
+            const assigned = this.pickNextTaskForVillager(v, buildings, farm, storage, enemies, raidActive);
             if (!assigned) {
               // Pick a cozy stroll spot around camp
               const spot = CAMP_IDLE_SPOTS[Math.floor(Math.random() * CAMP_IDLE_SPOTS.length)];
@@ -1202,17 +1344,18 @@ export class VillagerManager {
     farm: FarmManager,
     storage: StorageManager,
     enemies: EnemyManager,
+    raidActive = false,
   ): boolean {
     const tiers: TaskPriority[] = ['high', 'normal'];
     for (const tier of tiers) {
       for (const cat of ['guard', 'build', 'mine', 'farm', 'gather'] as TownTaskCategory[]) {
         if (this.taskPriorities[cat] !== tier) continue;
         if (cat === 'guard') {
-          const threat = this.findTownThreat(v, enemies);
+          const threat = this.findTownThreat(v, enemies, raidActive);
           if (threat) {
             v.activity = 'guard_fight';
             v.targetEnemyId = threat.id;
-            v.taskLabel = 'Defending Camp!';
+            v.taskLabel = threat.isRaider ? 'Repelling Raider!' : 'Defending Camp!';
             return true;
           }
         } else if (cat === 'build') {
@@ -1223,6 +1366,17 @@ export class VillagerManager {
             v.targetBuildingId = activeBuild.id;
             v.workTimer = 0.6;
             v.taskLabel = 'Building Structure';
+            return true;
+          }
+          // 1b. Damaged or breached village structures -> hammer repairs!
+          const damagedBld = buildings
+            .getAll()
+            .find((b) => b.state === 'damaged' && buildings.getBuildingHp(b) < buildings.getBuildingMaxHp(b));
+          if (damagedBld) {
+            v.activity = 'build_hammer';
+            v.targetBuildingId = damagedBld.id;
+            v.workTimer = 0.6;
+            v.taskLabel = 'Repairing Structure';
             return true;
           }
           // 2. Staked plan needing materials that exist in Town Storage Chests -> haul!
@@ -1283,16 +1437,19 @@ export class VillagerManager {
     return false;
   }
 
-  private findTownThreat(v: VillagerRecord, enemies: EnemyManager): EnemyInstance | null {
+  private findTownThreat(v: VillagerRecord, enemies: EnemyManager, raidActive = false): EnemyInstance | null {
     let best: EnemyInstance | null = null;
-    let bestDist = Infinity;
+    let bestScore = Infinity;
+    const townRadius = raidActive ? 24.0 : 12.5;
     for (const e of enemies.enemies) {
       if (e.state === 'dead') continue;
       const dTown = Math.hypot(e.tx - TOWN_CENTER_TX, e.ty - TOWN_CENTER_TY);
       const dSelf = Math.hypot(e.tx - v.tx, e.ty - v.ty);
-      if (dTown <= 12.5 || dSelf <= 6.0) {
-        if (dSelf < bestDist) {
-          bestDist = dSelf;
+      if (dTown <= townRadius || dSelf <= 6.0) {
+        // Prioritize active raid wave attackers over ambient wildlife
+        const score = e.isRaider ? dSelf * 0.65 : dSelf;
+        if (score < bestScore) {
+          bestScore = score;
           best = e;
         }
       }
@@ -1325,7 +1482,9 @@ export class VillagerManager {
 
   serialize(): VillagersSaveState {
     return {
-      villagers: this.villagers.map((v) => ({
+      villagers: this.villagers
+        .filter((v) => v.temporaryAllyTimer === undefined)
+        .map((v) => ({
         id: v.id,
         name: v.name,
         gender: v.gender,

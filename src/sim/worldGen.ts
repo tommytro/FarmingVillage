@@ -6,6 +6,7 @@ import {
   generateDecorAndSanitizeSpawns,
   generateResourceAndWildlifeZones,
 } from './worldgen/cavesAndDecor';
+import { generateNeighboringCities } from './worldgen/cities';
 import {
   compassLabelFromScreen,
   hashSeedString,
@@ -30,6 +31,7 @@ import {
   type GeneratedWorldBlueprint,
   type LootChestSpec,
   type MeadowGladeSpec,
+  type NeighborCitySpec,
   type RectPadSpec,
   type WallColliderRect,
   type WaterBodySpec,
@@ -209,6 +211,7 @@ export function generateWorldBlueprint(
   const enemySpawns: EnemySpawnSpec[] = [];
   const lootChests: LootChestSpec[] = [];
   const caveEntrances: CaveEntranceSpec[] = [];
+  const neighborCities: NeighborCitySpec[] = [];
 
   const ctx: WorldGenContext = {
     seed,
@@ -235,11 +238,13 @@ export function generateWorldBlueprint(
     enemySpawns,
     lootChests,
     caveEntrances,
+    neighborCities,
     isInsidePlayableScreen,
     placeInSector,
   };
 
   // Sections 3, 4, 4B, 5, 6 in exact deterministic RNG order!
+  generateNeighboringCities(ctx);
   const { captiveTx, captiveTy, ironRidge, timberGlade } = generateBanditCampsAndFortresses(
     ctx,
     primaryIsStoneFort,
@@ -286,6 +291,7 @@ export function generateWorldBlueprint(
     lootChests,
     captiveSpawn: { id: 'villager-elara', name: 'Elara', tx: safeCaptive.tx, ty: safeCaptive.ty },
     caveEntrances,
+    neighborCities,
     pois,
   };
 }

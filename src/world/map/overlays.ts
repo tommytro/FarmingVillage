@@ -8,6 +8,7 @@ import {
   type GeneratedWorldBlueprint,
   type WaterBodySpec,
 } from '../../sim/worldGen';
+import type { PlayerWallColliderRect } from './collision';
 import { isMinablePropKind, type BuildingDoorway, type GroundKind, type SpawnedProp } from './types';
 
 /** Renders diegetic 2–3 stage pixel-art cracks carved onto damaged trees, stumps, logs, bushes, boulders & iron ore */
@@ -100,6 +101,7 @@ export function drawWorldDebugHitboxes(
   openGateIds: ReadonlySet<string>,
   playerScreenX: number,
   playerScreenY: number,
+  playerWallRects: readonly PlayerWallColliderRect[] = [],
 ): void {
   for (const wb of blueprint.waterBodies) {
     const wScr = tileToScreen(wb.centerTx, wb.centerTy, 0);
@@ -139,6 +141,10 @@ export function drawWorldDebugHitboxes(
   };
   for (const w of blueprint.wallRects) {
     const col = w.gateId ? (openGateIds.has(w.gateId) ? 0x62f28a : 0xff5a5a) : 0xeab444;
+    drawTileRectWire(w.minTx, w.maxTx, w.minTy, w.maxTy, col);
+  }
+  for (const w of playerWallRects) {
+    const col = w.isPlayerGate ? (w.isOpen ? 0x62f28a : 0xff5a5a) : 0xeab444;
     drawTileRectWire(w.minTx, w.maxTx, w.minTy, w.maxTy, col);
   }
 }

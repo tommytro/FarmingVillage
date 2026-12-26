@@ -1920,3 +1920,320 @@ body {
   border-color: #f6d878 !important;
   color: #f5f2e0 !important;
 }
+
+/* Top-Center Raid Alarm & Active Raid Banner */
+.raid-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 440px;
+  padding: 7px 12px;
+  pointer-events: auto;
+  background: rgba(30, 26, 26, 0.94);
+}
+
+.raid-banner.hidden,
+.raid-banner-track.hidden,
+.raid-start-btn.hidden {
+  display: none !important;
+}
+
+.raid-banner.warning {
+  border-color: #eab444;
+  box-shadow:
+    inset 0 0 0 2px #bd7e26,
+    0 4px 0 rgba(0, 0, 0, 0.5);
+  animation: raidPulseAmber 1.2s ease-in-out infinite;
+}
+
+.raid-banner.active {
+  border-color: #f08878;
+  box-shadow:
+    inset 0 0 0 2px #c24a44,
+    0 4px 0 rgba(0, 0, 0, 0.55);
+  animation: raidPulseRed 0.9s ease-in-out infinite;
+}
+
+.raid-banner.victory {
+  border-color: #b0d676;
+  box-shadow:
+    inset 0 0 0 2px #4e7b3c,
+    0 4px 0 rgba(0, 0, 0, 0.5);
+}
+
+@keyframes raidPulseAmber {
+  0%, 100% { background: rgba(38, 30, 22, 0.95); }
+  50% { background: rgba(66, 46, 20, 0.96); }
+}
+
+@keyframes raidPulseRed {
+  0%, 100% { background: rgba(42, 22, 22, 0.95); }
+  50% { background: rgba(78, 28, 26, 0.96); }
+}
+
+.raid-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 220px;
+}
+
+.raid-banner-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #f5f2e0;
+  text-transform: uppercase;
+}
+
+.raid-banner-sub {
+  font-size: 10px;
+  color: #cfcbb6;
+}
+
+.raid-banner-track {
+  margin-top: 3px;
+  width: 100%;
+  height: 6px;
+  background: #1e2024;
+  border: 1px solid #585856;
+}
+
+.raid-banner-fill {
+  height: 100%;
+  background: #c24a44;
+  transition: width 0.2s ease;
+}
+
+.raid-start-btn {
+  white-space: nowrap;
+}
+
+/* Structural Damage & Repair Box in Building UI */
+.bld-damaged-box {
+  background: rgba(68, 32, 28, 0.72);
+  border: 2px solid #c24a44;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bld-damaged-fill {
+  background: #c24a44 !important;
+}
+
+.bld-cat-defense {
+  background: #542826 !important;
+  border-color: #c24a44 !important;
+  color: #f5f2e0 !important;
+}
+
+.village-memorial-note {
+  margin-top: 6px;
+  padding: 7px 9px;
+  background: rgba(44, 30, 30, 0.7);
+  border: 1px solid #842c2c;
+  font-size: 10.5px;
+  color: #d6886e;
+}
+
+/* Highland Diplomacy & Trade Hall Modal */
+.diplo-modal-card {
+  width: min(880px, 94vw);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+}
+
+.diplo-body-grid {
+  display: grid;
+  grid-template-columns: 245px 1fr;
+  gap: 14px;
+  overflow-y: auto;
+  max-height: 68vh;
+}
+
+.diplo-city-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.diplo-city-card {
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  background: rgba(24, 26, 30, 0.92);
+  border: 2px solid var(--ink);
+  box-shadow: inset 0 0 0 1px var(--slate-mid);
+  padding: 9px 10px;
+  color: var(--parchment);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.diplo-city-card:hover {
+  background: rgba(40, 44, 52, 0.95);
+}
+
+.diplo-city-card.selected {
+  border-color: var(--amber);
+  box-shadow: inset 0 0 0 1px var(--amber-deep);
+}
+
+.diplo-city-top,
+.diplo-city-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.diplo-city-sub {
+  font-size: 10px;
+  color: var(--parchment-dim);
+}
+
+.diplo-standing-track {
+  height: 5px;
+  background: #1a1c20;
+  border: 1px solid #4a4d50;
+  margin-top: 2px;
+}
+
+.diplo-standing-fill {
+  height: 100%;
+}
+
+.diplo-standing-fill.stance-allied { background: #62f28a; }
+.diplo-standing-fill.stance-friendly { background: #72a44c; }
+.diplo-standing-fill.stance-neutral { background: #4678a8; }
+.diplo-standing-fill.stance-hostile { background: #c24a44; }
+
+.stance-pill {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border: 1px solid var(--ink);
+  letter-spacing: 0.04em;
+}
+
+.stance-pill.stance-allied { background: #2c5c3a; color: #b6f8c6; border-color: #62f28a; }
+.stance-pill.stance-friendly { background: #3f622c; color: #d6f0b0; border-color: #98c462; }
+.stance-pill.stance-neutral { background: #2a4c72; color: #dce8f8; border-color: #6ca0d6; }
+.stance-pill.stance-hostile { background: #6e2626; color: #f6c0bc; border-color: #c24a44; }
+
+.diplo-detail-col {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.diplo-envoy-box {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  background: rgba(20, 22, 26, 0.92);
+  border: 2px solid var(--slate-mid);
+  padding: 8px 10px;
+}
+
+.diplo-envoy-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.diplo-dialogue {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ivory);
+  font-style: italic;
+}
+
+.diplo-caravan-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: rgba(68, 52, 24, 0.85);
+  border: 2px solid var(--amber);
+  padding: 8px 10px;
+  font-size: 11px;
+}
+
+.diplo-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.diplo-mini-icon {
+  width: 14px;
+  height: 14px;
+  vertical-align: middle;
+  image-rendering: pixelated;
+  margin-right: 3px;
+}
+
+.diplo-trade-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.diplo-trade-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: rgba(24, 26, 30, 0.92);
+  border: 1px solid var(--slate-mid);
+  padding: 7px 10px;
+}
+
+.diplo-trade-row.locked {
+  opacity: 0.62;
+}
+
+.diplo-trade-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.diplo-trade-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.diplo-gain-pill {
+  font-size: 9px;
+  padding: 1px 5px;
+  background: #2e4e38;
+  color: #b0d676;
+  border: 1px solid #4e7b3c;
+}
+
+.diplo-trade-io {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+}
+
+.diplo-trade-io .have-ok { color: #d6f0b0; }
+.diplo-trade-io .have-short { color: #f08878; }
+.diplo-trade-io .receive-col { color: #f6d878; font-weight: 700; }
+
+.map-dot.dot-city {
+  background: #4678a8;
+  border-color: #dce8f8;
+}

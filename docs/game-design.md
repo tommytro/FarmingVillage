@@ -21,7 +21,7 @@ Rebuild a run-down Highland village starting from a couple of homes/tents into a
 - **Aging & Specialist Stations**: Days/seasons per life stage, Village Infirmary/Healer station, marriage/childbirth pacing.
 - **Hybrid Grid + Plot Rules**: Anchor plot vs. free-grid district boundaries, road auto-blending, raid repair vs. rebuild.
 - **RPG Progression**: Skill tree branches, magic/weapon archetypes, equipment slots.
-- **Diplomacy, Economy & Milestones**: Currency vs. barter, city tiers (`Hamlet → City`), alliance benefits.
+- **Diplomacy, Economy & Milestones**: City tiers (`Hamlet → City`), currency option beyond barter, deeper quest/treaty chains.
 - **Multiplayer Details**: Sleep voting, chest/house privacy, combat scaling.
 - **Packaging & Title**: Tauri vs. Electron; final game title.
 
@@ -31,3 +31,5 @@ Rebuild a run-down Highland village starting from a couple of homes/tents into a
 - `2026-12-21`: No hunger/sleep; Quickbar/Inventory, Axe/Pickaxe/Hammer/Hoe/Watering Can, foraging & sapling planting, Farming (winter dormancy), Storage Chests & Town-Boundary Crafting, Player HP & Dropped Packs, Real-Time Combat/Parry/XP, `M` World Map & Fog of War, Villagers v1 & `V` Task Board, Building Supply/Upgrades & Grid Placement, Save/Load delta JSON schema.
 - `2026-12-22`: Deployed on Cloudflare Workers Static Assets (`farmingvillage.trovinger.us`).
 - `2026-12-25`: Expanded `180×180` seeded procedural world-gen (`worldGen.ts`, `v3`), lakes/ponds, random-count/shape bandit camps & stone citadels, 1:1 human-scale structures, 3-layer spawn/wall safety, and organic mountain-backed enterable caves w/ rising back walls, scenery, critters, and claimable Permanent Ore Seams feeding villager `Cave Mining`.
+- `2026-12-26`: Implemented **Village Defense & Raids v1** (`src/sim/raids.ts`, Core Loop 3): placeable oriented Timber/Stone Walls & Gates (`B` Build Menu, `[E]` toggle, villager pass-through), `40s` advance-alarm raids (`Wild Pack Stampede` / `Bandit Raiders` / `Ironclad Warband`), building HP/damage/breach & Hammer/villager/Quick Repair, Town Chest looting & drop recovery, permanent villager casualties, `M` map raid markers, `F3` raid debug tools, and Save/Load persistence.
+- `2026-12-26`: Implemented **Neighboring Cities, Trade Caravans & Diplomacy v1** (`src/sim/diplomacy.ts`, `src/sim/worldgen/cities.ts`, `WORLD_GEN_VERSION = 4`): 3 seeded cities (**Oakhaven**, **Ironhold**, **Thornwatch**) with Envoys & curved Caravan Highways, barter trade with Friendly/Allied discounts, gifts & Peace Reparations, physical highway caravans (welcome or ambush for cargo + `-45` Hostile penalty), Allied Vanguard raid reinforcements & supply tributes, Hostile Rival City Warband raids, `K` Diplomacy UI, stance-colored `M` map shields/caravans, and Save/Load persistence.

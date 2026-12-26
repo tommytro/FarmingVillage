@@ -18,15 +18,15 @@
 - **`src/engine/`**: `palette.ts`, `iso.ts`, `pixelCanvas.ts`, `input.ts`, `camera.ts`, `saveStorage.ts`.
 - **`src/art/`**: `rgbaGrid.ts`, `grounding.ts`, `playerSprites.ts`, `spriteLoader.ts`, `envSprites.ts`.
 - **`src/sim/`** *(pure TS — zero PixiJS/DOM, multiplayer/headless ready)*:
-  - `worldGen.ts` + `worldgen/{types,math,banditCamps,cavesAndDecor}.ts` — seeded `180×180` blueprint generator.
+  - `worldGen.ts` + `worldgen/{types,math,banditCamps,cavesAndDecor,cities}.ts` — seeded `180×180` blueprint generator.
   - `caveGen.ts` — continuous organic scalar-field cave generator (`sampleCaveFloorAt`, 4 size tiers, permanent seams, scenery).
-  - `buildings.ts`, `crafting.ts`, `enemies.ts`, `farming.ts`, `inventory.ts`, `items.ts`, `playerStats.ts`, `saveSchema.ts`, `storage.ts`, `villagers.ts`, `worldMapState.ts`.
+  - `buildings.ts`, `crafting.ts`, `diplomacy.ts`, `enemies.ts`, `farming.ts`, `inventory.ts`, `items.ts`, `playerStats.ts`, `raids.ts`, `saveSchema.ts`, `storage.ts`, `villagers.ts`, `worldMapState.ts`.
 - **`src/world/`**:
   - `worldMap.ts` + `map/{types,collision,placement,overlays}.ts` — overworld rendering, interactions, props, occlusion & streaming.
   - `caveScene.ts` — organic cutaway cave renderer, rising stratified back walls, puddles/pebbles/scenery, live critters, curved wall-sliding.
-  - `interiorScene.ts`, `terrainBaker.ts`, `player.ts`, `environment.ts`, `enemyRenderer.ts`, `villagerRenderer.ts`, `pickups.ts`.
+  - `interiorScene.ts`, `terrainBaker.ts`, `player.ts`, `environment.ts`, `enemyRenderer.ts`, `villagerRenderer.ts`, `diplomacyRenderer.ts`, `pickups.ts`.
 - **`src/game/`** — app controllers extracted from `main.ts`: `sceneController.ts`, `saveController.ts`, `combatAndDeath.ts`, `interactions.ts`.
-- **`src/ui/`** — `hud.ts`, `inventoryUi.ts`, `buildingUi.ts`, `buildMenuUi.ts`, `storageUi.ts`, `craftingUi.ts`, `mapUi.ts`, `villageUi.ts`, `saveMenuUi.ts`.
+- **`src/ui/`** — `hud.ts`, `inventoryUi.ts`, `buildingUi.ts`, `buildMenuUi.ts`, `storageUi.ts`, `craftingUi.ts`, `mapUi.ts`, `villageUi.ts`, `diplomacyUi.ts`, `saveMenuUi.ts`.
 - **`src/main.ts`** — bootstrapper wiring layers, managers, controllers, shortcuts, and `app.ticker`.
 - **`scripts/`** — offline PowerShell asset processors (`Clear-Sky Highland 40` quantization + QA sheets).
 

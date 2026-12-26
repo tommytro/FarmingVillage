@@ -1,4 +1,4 @@
-import { BUILDING_DEFS, type BuildingInstance, type BuildingManager } from '../sim/buildings';
+import { BUILDING_DEFS, isDefenseBuilding, type BuildingInstance, type BuildingManager } from '../sim/buildings';
 import { BACKPACK_COLS, QUICKBAR_SIZE, type PlayerInventory } from '../sim/inventory';
 import { getItemDef, type ItemId } from '../sim/items';
 import type { StorageManager } from '../sim/storage';
@@ -8,6 +8,8 @@ export interface BuildingUiCallbacks {
   onStartBuild: (buildingId: string) => void;
   onCancelRefund: (buildingId: string) => void;
   onRemovePlan: (buildingId: string) => void;
+  onQuickRepair?: (buildingId: string) => void;
+  onDemolishDefense?: (buildingId: string) => void;
   onToast: (message: string) => void;
   isInTown?: () => boolean;
 }
@@ -197,6 +199,48 @@ export class BuildingUi {
     `;
     this.leftBodyEl.appendChild(infoBox);
 
+    // 1.5 Structural Damage & Repair Card (shown when damaged or breached!)
+    const curHp = this.buildings.getBuildingHp(inst);
+    const maxHp = this.buildings.getBuildingMaxHp(inst);
+    const isDamaged = inst.state === 'damaged' || (inst.tier >= 1 && inst.state !== 'building' && curHp < maxHp);
+    if (isDamaged && maxHp > 0) {
+      const hpPct = Math.round((curHp / maxHp) * 100);
+      const isBreached = curHp <= 0;
+      const inTown = this.callbacks.isInTown?.() ?? false;
+      const repairMat: ItemId =
+        inst.defId === 'stone_wall' || inst.defId === 'stone_gate' ? 'rough_stone' : 'timber_log';
+      const repairDef = getItemDef(repairMat);
+      const ownedMat = this.storage
+        ? this.storage.getAvailableCount(repairMat, this.inventory, inTown)
+        : this.inventory.getTotalCount(repairMat);
+
+      const dmgBox = document.createElement('div');
+      dmgBox.className = 'bld-damaged-box';
+      dmgBox.innerHTML = `
+        <div class="bld-prog-head">
+          <span>${isBreached ? '⚠ BREACHED — Offline!' : '⚠ Structural Damage'}</span>
+          <strong>${curHp} / ${maxHp} HP (${hpPct}%)</strong>
+        </div>
+        <div class="bld-prog-track"><div class="bld-prog-fill bld-damaged-fill" style="width:${hpPct}%"></div></div>
+        <div class="bld-prog-hint">
+          Strike with your <strong>Builder's Hammer (Key 4)</strong> to repair for free, assign <strong>Haul &amp; Build</strong> villagers, or Quick Repair below.
+        </div>
+      `;
+      const repBtn = document.createElement('button');
+      repBtn.type = 'button';
+      repBtn.className = `pixel-btn bld-btn-primary${ownedMat > 0 ? ' ready' : ''}`;
+      repBtn.disabled = ownedMat <= 0;
+      repBtn.textContent =
+        ownedMat > 0
+          ? `Quick Repair (1 ${repairDef.name} → Full HP)`
+          : `Need 1 ${repairDef.name} for Quick Repair`;
+      repBtn.addEventListener('click', () => {
+        this.callbacks.onQuickRepair?.(inst.id);
+      });
+      dmgBox.appendChild(repBtn);
+      this.leftBodyEl.appendChild(dmgBox);
+    }
+
     // 2. Active Hammering Progress View OR Supply Requirements View OR Maxed View
     if (inst.state === 'building' && next) {
       const pct = Math.min(100, Math.round((inst.workDone / Math.max(1, inst.workRequired)) * 100));
@@ -380,8 +424,25 @@ export class BuildingUi {
     } else {
       const doneBox = document.createElement('div');
       doneBox.className = 'bld-max-box';
-      doneBox.textContent = `${cur.name} is fully upgraded! Step inside to explore your expanded interior.`;
+      doneBox.textContent = isDefenseBuilding(inst.defId)
+        ? `${cur.name} stands ready (${curHp}/${maxHp} HP).`
+        : `${cur.name} is fully upgraded! Step inside to explore your expanded interior.`;
       this.leftBodyEl.appendChild(doneBox);
+
+      if (isDefenseBuilding(inst.defId) && inst.tier >= 1) {
+        const demRow = document.createElement('div');
+        demRow.className = 'bld-action-row';
+        const demBtn = document.createElement('button');
+        demBtn.type = 'button';
+        demBtn.className = 'pixel-btn bld-btn-danger';
+        demBtn.textContent = 'Demolish (50% Refund)';
+        demBtn.addEventListener('click', () => {
+          this.callbacks.onDemolishDefense?.(inst.id);
+          this.close();
+        });
+        demRow.appendChild(demBtn);
+        this.leftBodyEl.appendChild(demRow);
+      }
     }
 
     // 3. Quick tip pointing to the Build Menu when viewing the starter Tent

@@ -1,7 +1,13 @@
 import type { CameraBounds } from '../../engine/camera';
 import { screenToTile, tileToScreen } from '../../engine/iso';
-import { sampleProceduralWaterAt, type GeneratedWorldBlueprint } from '../../sim/worldGen';
+import { sampleProceduralWaterAt, type GeneratedWorldBlueprint, type WallColliderRect } from '../../sim/worldGen';
 import type { SpawnedProp } from './types';
+
+export interface PlayerWallColliderRect extends WallColliderRect {
+  readonly buildingId: string;
+  readonly isPlayerGate?: boolean;
+  readonly isOpen?: boolean;
+}
 
 export interface WorldCollisionContext {
   readonly width: number;
@@ -11,6 +17,7 @@ export interface WorldCollisionContext {
   readonly blueprint: GeneratedWorldBlueprint;
   readonly spawnedProps: readonly SpawnedProp[];
   readonly openGateIds: ReadonlySet<string>;
+  readonly playerWallRects?: readonly PlayerWallColliderRect[];
 }
 
 /** Checks whether the hero is standing beside ANY procedural Pond or Lake shoreline */
@@ -46,6 +53,7 @@ export function resolveWorldMovement(
   targetTy: number,
   fromTx?: number,
   fromTy?: number,
+  allowPlayerGates = false,
 ): { tx: number; ty: number } {
   const pos = tileToScreen(targetTx, targetTy, 0);
   let px = Math.max(ctx.cameraBounds.minX + 20, Math.min(ctx.cameraBounds.maxX - 20, pos.x));
@@ -124,10 +132,20 @@ export function resolveWorldMovement(
     }
   };
 
+  const isRectOpen = (w: WallColliderRect | PlayerWallColliderRect): boolean => {
+    if ('isPlayerGate' in w && w.isPlayerGate && (w.isOpen || allowPlayerGates)) return true;
+    if (w.gateId && ctx.openGateIds.has(w.gateId)) return true;
+    return false;
+  };
+  const allWalls: ReadonlyArray<WallColliderRect | PlayerWallColliderRect> =
+    ctx.playerWallRects && ctx.playerWallRects.length > 0
+      ? [...ctx.blueprint.wallRects, ...ctx.playerWallRects]
+      : ctx.blueprint.wallRects;
+
   const wallPad = 0.22;
   if (fromTx !== undefined && fromTy !== undefined) {
-    for (const w of ctx.blueprint.wallRects) {
-      if (w.gateId && ctx.openGateIds.has(w.gateId)) continue;
+    for (const w of allWalls) {
+      if (isRectOpen(w)) continue;
       const wMinTx = w.minTx - wallPad;
       const wMaxTx = w.maxTx + wallPad;
       const wMinTy = w.minTy - wallPad;
@@ -137,8 +155,8 @@ export function resolveWorldMovement(
         else if (fromTx >= wMaxTx) rtx = wMaxTx;
       }
     }
-    for (const w of ctx.blueprint.wallRects) {
-      if (w.gateId && ctx.openGateIds.has(w.gateId)) continue;
+    for (const w of allWalls) {
+      if (isRectOpen(w)) continue;
       const wMinTx = w.minTx - wallPad;
       const wMaxTx = w.maxTx + wallPad;
       const wMinTy = w.minTy - wallPad;
@@ -151,8 +169,8 @@ export function resolveWorldMovement(
   }
 
   for (let pass = 0; pass < 2; pass++) {
-    for (const w of ctx.blueprint.wallRects) {
-      if (w.gateId && ctx.openGateIds.has(w.gateId)) continue;
+    for (const w of allWalls) {
+      if (isRectOpen(w)) continue;
       const wMinTx = w.minTx - wallPad;
       const wMaxTx = w.maxTx + wallPad;
       const wMinTy = w.minTy - wallPad;
@@ -188,6 +206,14 @@ export function isWorldPositionBlockedForSpawn(
   for (const w of ctx.blueprint.wallRects) {
     if (tx >= w.minTx - wallPad && tx <= w.maxTx + wallPad && ty >= w.minTy - wallPad && ty <= w.maxTy + wallPad) {
       return true;
+    }
+  }
+  if (ctx.playerWallRects) {
+    for (const w of ctx.playerWallRects) {
+      if (w.isPlayerGate && w.isOpen) continue;
+      if (tx >= w.minTx - wallPad && tx <= w.maxTx + wallPad && ty >= w.minTy - wallPad && ty <= w.maxTy + wallPad) {
+        return true;
+      }
     }
   }
   const ws = sampleProceduralWaterAt(ctx.blueprint.waterBodies, tx, ty, ctx.blueprint.seedHash);

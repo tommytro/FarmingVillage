@@ -1,4 +1,4 @@
-import { BUILDING_DEFS, type BuildingDefId, type BuildingFacing } from '../sim/buildings';
+import { BUILDING_DEFS, isDefenseBuilding, type BuildingDefId, type BuildingFacing } from '../sim/buildings';
 import { getItemDef } from '../sim/items';
 
 export interface BuildMenuCallbacks {
@@ -11,6 +11,10 @@ export interface BuildMenuCallbacks {
 const BLUEPRINT_THUMBNAILS: Partial<Record<BuildingDefId, string>> = {
   small_house: '/assets/sprites/cottage_tier1.png',
   workbench: '/assets/sprites/workbench.png',
+  palisade_wall: '/assets/sprites/palisade_wall.png',
+  palisade_gate: '/assets/sprites/bandit_gate_closed.png',
+  stone_wall: '/assets/sprites/stone_fort_wall.png',
+  stone_gate: '/assets/sprites/stone_gate_closed.png',
 };
 
 /**
@@ -72,6 +76,9 @@ export class BuildMenuUi {
 
       const tileCard = document.createElement('div');
       tileCard.className = 'bld-catalog-item';
+      const isDef = isDefenseBuilding(def.id);
+      const hpTag = isDef && t1.maxHp ? ` · ${t1.maxHp} HP` : '';
+      const catTag = def.category.toUpperCase();
       tileCard.innerHTML = `
         <div class="bld-catalog-thumb">
           ${thumb ? `<img src="${thumb}" alt="${t1.name}" />` : ''}
@@ -79,7 +86,7 @@ export class BuildMenuUi {
         <div class="bld-catalog-body">
           <div class="bld-catalog-head">
             <strong>${t1.name}</strong>
-            <span class="inv-cat-tag">${t1.footprintTiles.w}×${t1.footprintTiles.h} Grid · ${t1.buildWorkRequired ?? 15} Hits</span>
+            <span class="inv-cat-tag${isDef ? ' bld-cat-defense' : ''}">${catTag} · ${t1.footprintTiles.w}×${t1.footprintTiles.h} · ${t1.buildWorkRequired ?? 15} Hits${hpTag}</span>
           </div>
           <div class="bld-desc">${t1.description}</div>
           <div class="bld-cost-row">${costsHtml}</div>
@@ -101,7 +108,7 @@ export class BuildMenuUi {
     const soonNote = document.createElement('div');
     soonNote.className = 'bld-soon-note';
     soonNote.textContent =
-      'Upcoming Village Blueprints: Blacksmith Forge · Carpenter Workshop · Healer’s Hut · Granary · Roads & Walls';
+      'Upcoming Village Blueprints: Blacksmith Forge · Healer’s Infirmary · Watchtower · Granary · Paved Roads';
 
     card.append(header, listEl, soonNote);
     this.backdropEl.appendChild(card);
@@ -159,12 +166,13 @@ export class BuildMenuUi {
     facing: BuildingFacing = 'SE',
     valid = false,
     statusText = '',
+    isDefense = false,
   ): void {
     this.isPlacing = active;
     this.bannerEl.classList.toggle('hidden', !active);
     if (!active) return;
     this.bannerTitleEl.textContent = `Placing: ${label}`;
-    this.bannerFacingEl.textContent = `Door: ${facing}`;
+    this.bannerFacingEl.textContent = isDefense ? `Facing: ${facing}` : `Door: ${facing}`;
     this.bannerStatusEl.textContent = statusText;
     this.bannerStatusEl.classList.toggle('valid', valid);
     this.bannerStatusEl.classList.toggle('invalid', !valid);

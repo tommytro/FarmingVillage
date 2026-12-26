@@ -2,9 +2,12 @@ import type { FacingDir } from '../art/playerSprites';
 import type { CameraBounds } from '../engine/camera';
 import { screenToTile, tileToScreen } from '../engine/iso';
 import type { Season } from '../engine/palette';
-import { BUILDING_DEFS, type BuildingManager } from '../sim/buildings';
+import { BUILDING_DEFS, isDefenseBuilding, type BuildingManager } from '../sim/buildings';
+import type { DiplomacyManager } from '../sim/diplomacy';
+import { ENEMY_DEFS, type EnemyManager } from '../sim/enemies';
 import { getCropStage, type FarmManager } from '../sim/farming';
 import type { DroppedPackRecord } from '../sim/playerStats';
+import type { RaidManager } from '../sim/raids';
 import {
   isBanditLootChestId,
   TOWN_BOUNDARY_RADIUS_TILES,
@@ -46,6 +49,9 @@ export interface MapSnapshot {
   storage: StorageManager;
   villagers: VillagerManager;
   droppedPacks: readonly DroppedPackRecord[];
+  raids?: RaidManager;
+  enemies?: EnemyManager;
+  diplomacy?: DiplomacyManager;
 }
 
 export interface MapUiCallbacks {
@@ -69,6 +75,7 @@ const POI_COLORS: Record<PoiCategory, string> = {
   resource: '#9E9C8E',
   wildlife: '#EAB444',
   cave: '#92C8C8',
+  city: '#4678A8',
 };
 
 const POI_BADGE_LABELS: Record<PoiCategory, string> = {
@@ -78,6 +85,7 @@ const POI_BADGE_LABELS: Record<PoiCategory, string> = {
   resource: 'Ore',
   wildlife: 'Wilds',
   cave: 'Cave',
+  city: 'City',
 };
 
 /**
@@ -202,6 +210,7 @@ export class MapUi {
         <span><i class="map-dot dot-pin"></i> Custom Pin</span>
         <span><i class="map-dot dot-danger"></i> Bandits</span>
         <span><i class="map-dot dot-cave"></i> Cave</span>
+        <span><i class="map-dot dot-city"></i> City</span>
       </div>
     `;
 
@@ -429,11 +438,21 @@ export class MapUi {
       const x = Math.round(pt.x);
       const y = Math.round(pt.y);
 
+      const hp = snap.buildings.getBuildingHp(inst);
+      const maxHp = snap.buildings.getBuildingMaxHp(inst);
+      const isDef = isDefenseBuilding(inst.defId);
+      const isDamaged = inst.state === 'damaged' || hp < maxHp;
       ctx.fillStyle = '#1E2024';
       ctx.fillRect(x - 5, y - 5, 10, 10);
-      ctx.fillStyle = inst.state === 'active' ? '#D6886E' : '#EAB444';
+      ctx.fillStyle = isDamaged
+        ? '#C24A44'
+        : isDef
+          ? '#9E9C8E'
+          : inst.state === 'active'
+            ? '#D6886E'
+            : '#EAB444';
       ctx.fillRect(x - 4, y - 4, 8, 8);
-      ctx.fillStyle = '#F5F2E0';
+      ctx.fillStyle = isDef ? '#5C3C32' : '#F5F2E0';
       ctx.fillRect(x - 2, y - 2, 4, 3);
 
       this.hitTargets.push({
@@ -441,7 +460,7 @@ export class MapUi {
         y,
         radius: 9,
         title: tier.name,
-        detail: `${inst.state === 'active' ? 'Active Building' : inst.state === 'building' ? 'Under Construction' : 'Staked Plan'} (Tile ${Math.floor(centerTx)}, ${Math.floor(centerTy)})`,
+        detail: `${inst.state === 'damaged' ? (hp <= 0 ? 'BREACHED' : `Damaged (${hp}/${maxHp} HP)`) : inst.state === 'active' ? `Active (${hp}/${maxHp} HP)` : inst.state === 'building' ? 'Under Construction' : 'Staked Plan'} (Tile ${Math.floor(centerTx)}, ${Math.floor(centerTy)})`,
       });
     }
 
@@ -510,7 +529,46 @@ export class MapUi {
       y2: pPtPreview.y + 10,
     });
     for (const poi of discoveredList) {
-      this.drawPoiMarker(ctx, poi);
+      this.drawPoiMarker(ctx, poi, snap.diplomacy);
+    }
+
+    // 7b. Live Trade Caravans traveling along highways
+    if (snap.diplomacy) {
+      for (const c of snap.diplomacy.caravans) {
+        const cScr = tileToScreen(c.tx, c.ty, 0);
+        const cPt = this.worldToCanvas(cScr.x, cScr.y);
+        const cx = Math.round(cPt.x);
+        const cy = Math.round(cPt.y);
+        ctx.fillStyle = '#1E2024';
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 5);
+        ctx.lineTo(cx + 5, cy);
+        ctx.lineTo(cx, cy + 5);
+        ctx.lineTo(cx - 5, cy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#F6D878';
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 3);
+        ctx.lineTo(cx + 3, cy);
+        ctx.lineTo(cx, cy + 3);
+        ctx.lineTo(cx - 3, cy);
+        ctx.closePath();
+        ctx.fill();
+
+        this.hitTargets.push({
+          x: cx,
+          y: cy,
+          radius: 9,
+          title: `${c.cityName} Trade Caravan`,
+          detail:
+            c.state === 'parked'
+              ? `Parked near village — press E to trade!`
+              : c.state === 'to_village'
+                ? `Traveling to village`
+                : `Returning to ${c.cityName}`,
+        });
+      }
     }
 
     // 8. Persistent Dropped Travel Packs (Corpse-Run Recovery Beacon!)
@@ -576,6 +634,77 @@ export class MapUi {
       });
     }
 
+    // 8c. Incoming Raid Warning Marker & Active Raiders
+    if (snap.raids && snap.enemies) {
+      const rSnap = snap.raids.getHudSnapshot(snap.enemies);
+      if (rSnap.phase === 'warning') {
+        const sScr = tileToScreen(rSnap.spawnTx, rSnap.spawnTy, 0);
+        const sPt = this.worldToCanvas(sScr.x, sScr.y);
+        const tScr = tileToScreen(TOWN_CENTER_TX, TOWN_CENTER_TY, 0);
+        const tPt = this.worldToCanvas(tScr.x, tScr.y);
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = 'rgba(234, 180, 68, 0.85)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(sPt.x, sPt.y);
+        ctx.lineTo(tPt.x, tPt.y);
+        ctx.stroke();
+        ctx.restore();
+
+        const rx = Math.round(sPt.x);
+        const ry = Math.round(sPt.y);
+        ctx.fillStyle = '#1E2024';
+        ctx.beginPath();
+        ctx.moveTo(rx, ry - 9);
+        ctx.lineTo(rx + 9, ry);
+        ctx.lineTo(rx, ry + 9);
+        ctx.lineTo(rx - 9, ry);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#C24A44';
+        ctx.beginPath();
+        ctx.moveTo(rx, ry - 6);
+        ctx.lineTo(rx + 6, ry);
+        ctx.lineTo(rx, ry + 6);
+        ctx.lineTo(rx - 6, ry);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#F6D878';
+        ctx.fillRect(rx - 1, ry - 3, 2, 4);
+        ctx.fillRect(rx - 1, ry + 2, 2, 2);
+
+        this.hitTargets.push({
+          x: rx,
+          y: ry,
+          radius: 11,
+          title: `Incoming Raid: ${rSnap.factionLabel}`,
+          detail: `Wave ${rSnap.waveNumber} from ${rSnap.approachLabel} (${Math.ceil(rSnap.warningTimerSec)}s)`,
+        });
+      } else if (rSnap.phase === 'active') {
+        for (const e of snap.enemies.getActiveRaiders()) {
+          const eScr = tileToScreen(e.tx, e.ty, 0);
+          const ePt = this.worldToCanvas(eScr.x, eScr.y);
+          const ex = Math.round(ePt.x);
+          const ey = Math.round(ePt.y);
+          ctx.fillStyle = '#1E2024';
+          ctx.fillRect(ex - 4, ey - 4, 8, 8);
+          ctx.fillStyle = '#C24A44';
+          ctx.fillRect(ex - 3, ey - 3, 6, 6);
+          ctx.fillStyle = '#F5F2E0';
+          ctx.fillRect(ex - 1, ey - 1, 2, 2);
+
+          this.hitTargets.push({
+            x: ex,
+            y: ey,
+            radius: 8,
+            title: `Raider: ${ENEMY_DEFS[e.kind].name}`,
+            detail: `HP ${e.hp}/${e.maxHp} · Tile ${Math.floor(e.tx)}, ${Math.floor(e.ty)}`,
+          });
+        }
+      }
+    }
+
     // 9. Custom Player Waypoint Pins
     for (const pin of this.mapState.getCustomPins()) {
       this.drawCustomPin(ctx, pin);
@@ -631,29 +760,50 @@ export class MapUi {
     this.renderPoiSidebar(discoveredList);
   }
 
-  private drawPoiMarker(ctx: CanvasRenderingContext2D, poi: WorldPoiDef): void {
+  private drawPoiMarker(ctx: CanvasRenderingContext2D, poi: WorldPoiDef, diplomacy?: DiplomacyManager): void {
     const scr = tileToScreen(poi.tx, poi.ty, 0);
     const pt = this.worldToCanvas(scr.x, scr.y);
     const x = Math.round(pt.x);
     const y = Math.round(pt.y);
-    const col = POI_COLORS[poi.category];
+    let col = POI_COLORS[poi.category];
+    let title = poi.name;
+    let detail = `${poi.description} (Tile ${Math.floor(poi.tx)}, ${Math.floor(poi.ty)})`;
 
-    // Crisp diamond POI emblem
+    if (poi.category === 'city' && diplomacy) {
+      const cid = poi.id.replace('poi-city-', '') as import('../sim/worldGen').CityId;
+      const spec = diplomacy.getCitySpec(cid);
+      if (spec) {
+        const st = diplomacy.getCityState(cid);
+        const stance = diplomacy.getStance(cid);
+        col =
+          stance === 'allied'
+            ? '#62F28A'
+            : stance === 'friendly'
+              ? '#72A44C'
+              : stance === 'hostile'
+                ? '#C24A44'
+                : '#4678A8';
+        title = `${spec.name} · ${stance.toUpperCase()} (${st.standing >= 0 ? `+${st.standing}` : st.standing})`;
+        detail = `${spec.title} — Envoy ${spec.envoyName} (Tile ${Math.floor(poi.tx)}, ${Math.floor(poi.ty)})`;
+      }
+    }
+
+    // Crisp shield/diamond POI emblem
     ctx.fillStyle = '#1E2024';
     ctx.beginPath();
-    ctx.moveTo(x, y - 6);
-    ctx.lineTo(x + 6, y);
-    ctx.lineTo(x, y + 6);
-    ctx.lineTo(x - 6, y);
+    ctx.moveTo(x, y - (poi.category === 'city' ? 8 : 6));
+    ctx.lineTo(x + (poi.category === 'city' ? 8 : 6), y);
+    ctx.lineTo(x, y + (poi.category === 'city' ? 8 : 6));
+    ctx.lineTo(x - (poi.category === 'city' ? 8 : 6), y);
     ctx.closePath();
     ctx.fill();
 
     ctx.fillStyle = col;
     ctx.beginPath();
-    ctx.moveTo(x, y - 4);
-    ctx.lineTo(x + 4, y);
-    ctx.lineTo(x, y + 4);
-    ctx.lineTo(x - 4, y);
+    ctx.moveTo(x, y - (poi.category === 'city' ? 5.5 : 4));
+    ctx.lineTo(x + (poi.category === 'city' ? 5.5 : 4), y);
+    ctx.lineTo(x, y + (poi.category === 'city' ? 5.5 : 4));
+    ctx.lineTo(x - (poi.category === 'city' ? 5.5 : 4), y);
     ctx.closePath();
     ctx.fill();
 
@@ -661,8 +811,8 @@ export class MapUi {
       x,
       y,
       radius: 11,
-      title: poi.name,
-      detail: `${poi.description} (Tile ${Math.floor(poi.tx)}, ${Math.floor(poi.ty)})`,
+      title,
+      detail,
     });
   }
 

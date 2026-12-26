@@ -1,7 +1,8 @@
 import type { Season } from '../engine/palette';
-import type { BuildingManager } from '../sim/buildings';
+import { isDefenseBuilding, type BuildingManager } from '../sim/buildings';
 import type { PlayerInventory } from '../sim/inventory';
 import { getItemDef } from '../sim/items';
+import type { RaidManager } from '../sim/raids';
 import {
   getFriendshipHearts,
   getRoleLevel,
@@ -31,6 +32,7 @@ export class VillageUi {
   private readonly villagers: VillagerManager;
   private readonly buildings: BuildingManager;
   private readonly inventory: PlayerInventory;
+  private readonly raids: RaidManager | undefined;
   private readonly callbacks: VillageUiCallbacks;
 
   private readonly boardModal: HTMLDivElement;
@@ -51,10 +53,12 @@ export class VillageUi {
     buildings: BuildingManager,
     inventory: PlayerInventory,
     callbacks: VillageUiCallbacks,
+    raids?: RaidManager,
   ) {
     this.villagers = villagers;
     this.buildings = buildings;
     this.inventory = inventory;
+    this.raids = raids;
     this.callbacks = callbacks;
 
     // 1. Town Task Board & Village Roster Modal
@@ -183,7 +187,9 @@ export class VillageUi {
     const captives = this.villagers.getCaptives();
     const beds = this.villagers.getHousingBeds(this.buildings);
 
-    this.boardMetaEl.textContent = `Residents: ${residents.length} · Housing Beds: ${beds} (${Math.floor(beds / 2)} Small House${beds === 2 ? '' : 's'})${visitors.length > 0 ? ` · ${visitors.length} Visitor Waiting!` : ''}`;
+    const wallCount = this.buildings.getAll().filter((b) => isDefenseBuilding(b.defId) && b.tier >= 1).length;
+    const raidsNote = this.raids ? ` · Walls: ${wallCount} · Raids Repelled: ${this.raids.raidsDefended}` : '';
+    this.boardMetaEl.textContent = `Residents: ${residents.length} · Housing Beds: ${beds} (${Math.floor(beds / 2)} Small House${beds === 2 ? '' : 's'})${raidsNote}${visitors.length > 0 ? ` · ${visitors.length} Visitor Waiting!` : ''}`;
 
     // Render Task Board Priority Rows
     this.taskListEl.innerHTML = '';
@@ -286,6 +292,13 @@ export class VillageUi {
         houseHint.className = 'village-captive-hint';
         houseHint.textContent = `Build another Small House (2 beds each) to attract more wandering Highland travelers.`;
         this.rosterListEl.appendChild(houseHint);
+      }
+      if (this.raids && this.raids.fallenVillagers.length > 0) {
+        const mem = document.createElement('div');
+        mem.className = 'village-memorial-note';
+        const names = this.raids.fallenVillagers.map((f) => `${f.name} (Wave ${f.waveNumber})`).join(', ');
+        mem.textContent = `Fallen Defenders: ${names}`;
+        this.rosterListEl.appendChild(mem);
       }
     }
   }

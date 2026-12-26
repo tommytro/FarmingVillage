@@ -479,6 +479,29 @@ export class StorageManager {
     return count - remaining;
   }
 
+  /** Steals up to `maxItems` from a non-tool stack inside a chest (used by raiders looting town storage). */
+  stealRandomItemFromChest(chestId: string, maxItems = 3): ItemStack | null {
+    const chest = this.chests.get(chestId);
+    if (!chest) return null;
+    const candidates: number[] = [];
+    for (let i = 0; i < chest.slots.length; i++) {
+      const s = chest.slots[i];
+      if (!s || s.count <= 0) continue;
+      const def = getItemDef(s.itemId);
+      if (def.category === 'tool' || def.category === 'weapon') continue;
+      candidates.push(i);
+    }
+    if (candidates.length === 0) return null;
+    const slotIdx = candidates[Math.floor(Math.random() * candidates.length)];
+    const stack = chest.slots[slotIdx]!;
+    const take = Math.max(1, Math.min(stack.count, maxItems));
+    const stolen: ItemStack = { itemId: stack.itemId, count: take };
+    stack.count -= take;
+    if (stack.count <= 0) chest.slots[slotIdx] = null;
+    this.emit();
+    return stolen;
+  }
+
   private notifyBoth(inventory: PlayerInventory): void {
     // Force inventory UI refresh without altering selection
     const cur = inventory.selectedQuickbarIndex;

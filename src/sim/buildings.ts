@@ -15,7 +15,14 @@ import type { StorageManager } from './storage';
  *                    Player Hammer `buildPower` (scales with hammer upgrades) & future Builder villagers advance `workDone`.
  */
 
-export type BuildingDefId = 'camp_tent' | 'small_house' | 'workbench';
+export type BuildingDefId =
+  | 'camp_tent'
+  | 'small_house'
+  | 'workbench'
+  | 'palisade_wall'
+  | 'palisade_gate'
+  | 'stone_wall'
+  | 'stone_gate';
 export type BuildingLifecycleState = 'active' | 'supplying' | 'building' | 'damaged';
 /** 2 front-facing isometric doorway orientations (always clearly visible in 2:1 isometric view!) */
 export type BuildingFacing = 'SE' | 'SW';
@@ -31,13 +38,23 @@ export interface BuildingTierDef {
   readonly description: string;
   /** Exterior isometric tile footprint (used by Grid Placement & expansion checks) */
   readonly footprintTiles: { readonly w: number; readonly h: number };
-  readonly exteriorPropKind: 'campTent' | 'largeTent' | 'smallHouse' | 'workbench';
+  readonly exteriorPropKind:
+    | 'campTent'
+    | 'largeTent'
+    | 'smallHouse'
+    | 'workbench'
+    | 'palisadeWall'
+    | 'banditGateClosed'
+    | 'stoneFortWall'
+    | 'stoneGateClosed';
   readonly interiorId?: 'camp-tent' | 'large-tent' | 'small-house';
   readonly perks: readonly string[];
   /** Materials needed to construct / upgrade INTO this tier */
   readonly upgradeCost?: readonly ResourceRequirement[];
   /** Total hammer work needed at starter Hammer buildPower = 1 (early game ~10-15 hits) */
   readonly buildWorkRequired?: number;
+  /** Structural durability (HP) during raids */
+  readonly maxHp?: number;
 }
 
 export interface BuildingDef {
@@ -61,6 +78,7 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
         footprintTiles: { w: 3, h: 3 },
         exteriorPropKind: 'campTent',
         interiorId: 'camp-tent',
+        maxHp: 120,
         perks: ['Cozy starter camp shelter', 'Hanging travel pack access'],
       },
       {
@@ -71,6 +89,7 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
         footprintTiles: { w: 4, h: 3 },
         exteriorPropKind: 'largeTent',
         interiorId: 'large-tent',
+        maxHp: 180,
         upgradeCost: [
           { itemId: 'timber_log', count: 8 },
           { itemId: 'rough_stone', count: 4 },
@@ -105,6 +124,7 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
         footprintTiles: { w: 4, h: 4 },
         exteriorPropKind: 'smallHouse',
         interiorId: 'small-house',
+        maxHp: 260,
         upgradeCost: [
           { itemId: 'timber_log', count: 16 },
           { itemId: 'rough_stone', count: 12 },
@@ -139,6 +159,7 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
           'Sturdy oak workstation for crafting Storage Chests, upgraded Iron Tools (2× speed), Iron Ingots, and Backpack Satchels.',
         footprintTiles: { w: 2, h: 1 },
         exteriorPropKind: 'workbench',
+        maxHp: 110,
         upgradeCost: [
           { itemId: 'timber_log', count: 8 },
           { itemId: 'rough_stone', count: 4 },
@@ -152,7 +173,162 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
       },
     ],
   },
+  palisade_wall: {
+    id: 'palisade_wall',
+    category: 'defense',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: 'Timber Palisade Plan',
+        description: 'Staked timber wall line awaiting logs and stone footings.',
+        footprintTiles: { w: 3, h: 1 },
+        exteriorPropKind: 'palisadeWall',
+        perks: ['Blocks raiders and wild beasts once raised'],
+      },
+      {
+        tier: 1,
+        name: 'Timber Palisade Wall',
+        description: 'Sharpened Highland pine stakes lashed tight into a tall defensive wall segment.',
+        footprintTiles: { w: 3, h: 1 },
+        exteriorPropKind: 'palisadeWall',
+        maxHp: 140,
+        upgradeCost: [
+          { itemId: 'timber_log', count: 6 },
+          { itemId: 'rough_stone', count: 2 },
+        ],
+        buildWorkRequired: 4,
+        perks: [
+          '140 HP defensive barrier against raiders & beasts',
+          'Snaps flush alongside neighboring walls & gates',
+          'Repairable with Hammer or Builder villagers',
+        ],
+      },
+    ],
+  },
+  palisade_gate: {
+    id: 'palisade_gate',
+    category: 'defense',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: 'Timber Gate Plan',
+        description: 'Staked gateway opening awaiting timber, stone, and iron hinges.',
+        footprintTiles: { w: 3, h: 1 },
+        exteriorPropKind: 'banditGateClosed',
+        perks: ['Interactive gate that villagers pass through freely'],
+      },
+      {
+        tier: 1,
+        name: 'Timber Palisade Gate',
+        description: 'Heavy iron-hinged timber war gate. Press E to swing open or bar shut during raids.',
+        footprintTiles: { w: 3, h: 1 },
+        exteriorPropKind: 'banditGateClosed',
+        maxHp: 180,
+        upgradeCost: [
+          { itemId: 'timber_log', count: 8 },
+          { itemId: 'rough_stone', count: 4 },
+          { itemId: 'iron_ore', count: 2 },
+        ],
+        buildWorkRequired: 6,
+        perks: [
+          '180 HP barred gate — stops raiders while closed',
+          'Press E to open/close; friendly villagers pass through',
+          'Repairable with Hammer or Builder villagers',
+        ],
+      },
+    ],
+  },
+  stone_wall: {
+    id: 'stone_wall',
+    category: 'defense',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: 'Stone Wall Plan',
+        description: 'Marked masonry foundation awaiting dressed Highland stone, timber & iron ties.',
+        footprintTiles: { w: 4, h: 1 },
+        exteriorPropKind: 'stoneFortWall',
+        perks: ['Heavy fortified curtain wall against warbands'],
+      },
+      {
+        tier: 1,
+        name: 'Highland Stone Wall',
+        description: 'Thick battlemented masonry wall built to shrug off crossbow bolts and heavy knights.',
+        footprintTiles: { w: 4, h: 1 },
+        exteriorPropKind: 'stoneFortWall',
+        maxHp: 300,
+        upgradeCost: [
+          { itemId: 'rough_stone', count: 10 },
+          { itemId: 'timber_log', count: 4 },
+          { itemId: 'iron_ore', count: 2 },
+        ],
+        buildWorkRequired: 8,
+        perks: [
+          '300 HP heavy masonry fortification',
+          'Snaps flush alongside neighboring walls & gates',
+          'Repairable with Hammer or Builder villagers',
+        ],
+      },
+    ],
+  },
+  stone_gate: {
+    id: 'stone_gate',
+    category: 'defense',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: 'Stone Gate Plan',
+        description: 'Marked twin-tower archway foundation awaiting masonry and forged ironwork.',
+        footprintTiles: { w: 4, h: 1 },
+        exteriorPropKind: 'stoneGateClosed',
+        perks: ['Monumental fortified village gateway'],
+      },
+      {
+        tier: 1,
+        name: 'Stone Fortress Gate',
+        description: 'Twin-towered stone gatehouse with iron-bound doors. Press E to raise or seal shut.',
+        footprintTiles: { w: 4, h: 1 },
+        exteriorPropKind: 'stoneGateClosed',
+        maxHp: 360,
+        upgradeCost: [
+          { itemId: 'rough_stone', count: 14 },
+          { itemId: 'timber_log', count: 4 },
+          { itemId: 'iron_ore', count: 4 },
+        ],
+        buildWorkRequired: 10,
+        perks: [
+          '360 HP heavy stone gatehouse',
+          'Press E to open/close; friendly villagers pass through',
+          'Repairable with Hammer or Builder villagers',
+        ],
+      },
+    ],
+  },
 };
+
+export function isDefenseBuilding(defId: BuildingDefId): boolean {
+  return BUILDING_DEFS[defId].category === 'defense';
+}
+
+export function isGateBuilding(defId: BuildingDefId): boolean {
+  return defId === 'palisade_gate' || defId === 'stone_gate';
+}
+
+/** Returns tile footprint rotated for defense walls/gates (`SE` runs along +X, `SW` runs along +Y) */
+export function getOrientedFootprint(
+  defId: BuildingDefId,
+  tierDef: BuildingTierDef,
+  facing: BuildingFacing,
+): { w: number; h: number } {
+  if (isDefenseBuilding(defId) && facing === 'SW') {
+    return { w: tierDef.footprintTiles.h, h: tierDef.footprintTiles.w };
+  }
+  return { w: tierDef.footprintTiles.w, h: tierDef.footprintTiles.h };
+}
 
 export interface BuildingInstance {
   readonly id: string;
@@ -168,6 +344,11 @@ export interface BuildingInstance {
   /** Hammer work accumulated once `Start Build` is pressed */
   workDone: number;
   workRequired: number;
+  /** Structural HP for raid damage & repair */
+  hp?: number;
+  maxHp?: number;
+  /** Open/closed state for player-built gates */
+  gateOpen?: boolean;
 }
 
 export interface HammerHitOutcome {
@@ -195,13 +376,23 @@ export class BuildingManager {
   }
 
   registerBuilding(inst: BuildingInstance): void {
-    this.instances.set(inst.id, inst);
+    const def = BUILDING_DEFS[inst.defId];
+    const curTier = def.tiers[Math.min(inst.tier, def.tiers.length - 1)];
+    const maxHp = inst.maxHp ?? curTier.maxHp ?? 120;
+    this.instances.set(inst.id, {
+      ...inst,
+      maxHp,
+      hp: inst.hp ?? maxHp,
+      gateOpen: isGateBuilding(inst.defId) ? Boolean(inst.gateOpen) : undefined,
+    });
     this.emit();
   }
 
   /** Places a new walkable building plan (`state: 'supplying'`, free to place & cancelable!) on the isometric grid */
   placePlan(defId: BuildingDefId, gridTx: number, gridTy: number, facing: BuildingFacing): BuildingInstance {
-    const id = `${defId.replace('_', '-')}-${this.nextPlanCounter++}`;
+    const id = `${defId.replace(/_/g, '-')}-${this.nextPlanCounter++}`;
+    const targetTier = BUILDING_DEFS[defId].tiers[1] ?? BUILDING_DEFS[defId].tiers[0];
+    const maxHp = targetTier.maxHp ?? 120;
     const inst: BuildingInstance = {
       id,
       defId,
@@ -213,10 +404,129 @@ export class BuildingManager {
       delivered: {},
       workDone: 0,
       workRequired: 0,
+      hp: maxHp,
+      maxHp,
+      gateOpen: isGateBuilding(defId) ? false : undefined,
     };
     this.instances.set(id, inst);
     this.emit();
     return inst;
+  }
+
+  getBuildingMaxHp(inst: BuildingInstance): number {
+    const cur = this.getCurrentTierDef(inst);
+    return inst.maxHp ?? cur.maxHp ?? 120;
+  }
+
+  getBuildingHp(inst: BuildingInstance): number {
+    const maxHp = this.getBuildingMaxHp(inst);
+    return Math.max(0, Math.min(maxHp, Math.round(inst.hp ?? maxHp)));
+  }
+
+  /** Toggles a player-built gate open or closed (only when completed & standing) */
+  togglePlayerGate(instId: string): boolean | null {
+    const inst = this.instances.get(instId);
+    if (!inst || !isGateBuilding(inst.defId) || inst.tier < 1 || inst.state === 'building') return null;
+    if (this.getBuildingHp(inst) <= 0) return null;
+    inst.gateOpen = !inst.gateOpen;
+    this.emit();
+    return Boolean(inst.gateOpen);
+  }
+
+  /** Applies raid damage to a standing building/wall/gate. Transitions to `damaged` below max HP. */
+  applyBuildingDamage(
+    instId: string,
+    amount: number,
+  ): { applied: number; hp: number; maxHp: number; breached: boolean; becameDamaged: boolean } {
+    const inst = this.instances.get(instId);
+    if (!inst || amount <= 0 || inst.state === 'building' || inst.state === 'supplying') {
+      return { applied: 0, hp: 0, maxHp: 0, breached: false, becameDamaged: false };
+    }
+    if (inst.tier < 1 && inst.defId !== 'camp_tent') {
+      return { applied: 0, hp: 0, maxHp: 0, breached: false, becameDamaged: false };
+    }
+    const maxHp = this.getBuildingMaxHp(inst);
+    const prevHp = this.getBuildingHp(inst);
+    if (prevHp <= 0) {
+      return { applied: 0, hp: 0, maxHp, breached: false, becameDamaged: false };
+    }
+    const dmg = Math.max(1, Math.round(amount));
+    const nextHp = Math.max(0, prevHp - dmg);
+    const wasDamaged = inst.state === 'damaged';
+    inst.maxHp = maxHp;
+    inst.hp = nextHp;
+    if (nextHp < maxHp) {
+      inst.state = 'damaged';
+    }
+    if (nextHp === 0 && isGateBuilding(inst.defId)) {
+      inst.gateOpen = true;
+    }
+    this.emit();
+    return {
+      applied: prevHp - nextHp,
+      hp: nextHp,
+      maxHp,
+      breached: nextHp === 0,
+      becameDamaged: !wasDamaged && inst.state === 'damaged',
+    };
+  }
+
+  /** Repairs a damaged/breached building via Hammer strike (player or Builder villager). */
+  applyRepairHit(
+    instId: string,
+    buildPower: number,
+  ): { applied: boolean; hp: number; maxHp: number; fullyRepaired: boolean } {
+    const inst = this.instances.get(instId);
+    if (!inst || inst.state === 'building' || inst.state === 'supplying') {
+      return { applied: false, hp: 0, maxHp: 0, fullyRepaired: false };
+    }
+    const maxHp = this.getBuildingMaxHp(inst);
+    const prevHp = this.getBuildingHp(inst);
+    if (inst.state !== 'damaged' && prevHp >= maxHp) {
+      return { applied: false, hp: prevHp, maxHp, fullyRepaired: false };
+    }
+    const restore = Math.max(15, Math.round(maxHp * 0.18 * Math.max(1, buildPower)));
+    const nextHp = Math.min(maxHp, prevHp + restore);
+    inst.maxHp = maxHp;
+    inst.hp = nextHp;
+    const fullyRepaired = nextHp >= maxHp;
+    if (fullyRepaired) {
+      inst.state = 'active';
+    }
+    this.emit();
+    return { applied: true, hp: nextHp, maxHp, fullyRepaired };
+  }
+
+  /** Instantly restores a damaged building to full HP (used by Quick Repair material action) */
+  repairToFull(instId: string): boolean {
+    const inst = this.instances.get(instId);
+    if (!inst || inst.state === 'building' || inst.state === 'supplying') return false;
+    const maxHp = this.getBuildingMaxHp(inst);
+    if (inst.state !== 'damaged' && this.getBuildingHp(inst) >= maxHp) return false;
+    inst.maxHp = maxHp;
+    inst.hp = maxHp;
+    inst.state = 'active';
+    this.emit();
+    return true;
+  }
+
+  /** Removes a player-built defense wall or gate, refunding 50% of built cost or 100% of unbuilt plan deliveries. */
+  demolishDefense(instId: string, inventory: PlayerInventory): boolean {
+    const inst = this.instances.get(instId);
+    if (!inst || !isDefenseBuilding(inst.defId)) return false;
+    if (inst.tier === 0) {
+      return this.removePlan(instId, inventory);
+    }
+    const t1 = BUILDING_DEFS[inst.defId].tiers[1];
+    if (t1?.upgradeCost) {
+      for (const req of t1.upgradeCost) {
+        const refund = Math.max(1, Math.floor(req.count * 0.5));
+        inventory.addItem(req.itemId, refund);
+      }
+    }
+    this.instances.delete(instId);
+    this.emit();
+    return true;
   }
 
   /** Removes an unbuilt placed building plan (`tier === 0`), refunding any deposited materials cleanly */
@@ -349,11 +659,17 @@ export class BuildingManager {
     }
     inst.workDone = Math.min(inst.workRequired, inst.workDone + Math.max(1, buildPower));
     if (inst.workDone >= inst.workRequired) {
+      const maxHp = next.maxHp ?? inst.maxHp ?? 120;
       inst.tier = next.tier;
       inst.state = 'active';
       inst.delivered = {};
       inst.workDone = 0;
       inst.workRequired = 0;
+      inst.maxHp = maxHp;
+      inst.hp = maxHp;
+      if (isGateBuilding(inst.defId) && inst.gateOpen === undefined) {
+        inst.gateOpen = false;
+      }
       this.emit();
       return {
         applied: true,
@@ -412,9 +728,16 @@ export class BuildingManager {
   deserialize(state: BuildingsSaveState): void {
     this.instances.clear();
     for (const inst of state.instances) {
+      const def = BUILDING_DEFS[inst.defId];
+      if (!def) continue;
+      const curTier = def.tiers[Math.min(inst.tier, def.tiers.length - 1)];
+      const maxHp = inst.maxHp ?? curTier.maxHp ?? 120;
       this.instances.set(inst.id, {
         ...inst,
         delivered: { ...inst.delivered },
+        maxHp,
+        hp: typeof inst.hp === 'number' ? Math.max(0, Math.min(maxHp, inst.hp)) : maxHp,
+        gateOpen: isGateBuilding(inst.defId) ? Boolean(inst.gateOpen) : undefined,
       });
     }
     this.nextPlanCounter = Math.max(1, state.nextPlanCounter);

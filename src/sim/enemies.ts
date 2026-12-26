@@ -1,4 +1,5 @@
 import type { FacingDir } from '../art/playerSprites';
+import type { ItemStack } from './inventory';
 import type { ItemId } from './items';
 import type { EnemySaveState } from './saveSchema';
 
@@ -325,12 +326,47 @@ export interface EnemyInstance {
   knockVx: number;
   knockVy: number;
   walkPhase: number;
+  /** True for raid-wave attackers that march into town, ignore safe sanctuary, and never respawn */
+  isRaider?: boolean;
+  /** Resources looted by this raider from Town Chests (dropped back onto the battlefield when killed!) */
+  stolenLoot?: ItemStack[];
+  lootedChestIds?: string[];
+}
+
+export interface RaidTargetBuilding {
+  id: string;
+  tx: number;
+  ty: number;
+  radius: number;
+  isDefense: boolean;
+}
+
+export interface RaidTargetVillager {
+  id: string;
+  tx: number;
+  ty: number;
+}
+
+export interface RaidTargetChest {
+  id: string;
+  tx: number;
+  ty: number;
+}
+
+export interface RaidCombatContext {
+  buildings: readonly RaidTargetBuilding[];
+  villagers: readonly RaidTargetVillager[];
+  chests: readonly RaidTargetChest[];
+  townCenterTx: number;
+  townCenterTy: number;
 }
 
 export interface EnemyStrikeEvent {
   enemy: EnemyInstance;
   damage: number;
   isProjectile?: boolean;
+  targetKind?: 'player' | 'villager' | 'building' | 'chest';
+  targetId?: string;
 }
 
 export interface EnemyDamageOutcome {
@@ -463,9 +499,75 @@ export class EnemyManager {
     }
   }
 
+  /** Spawns an active raid wave of non-respawning attackers targeting town. */
+  spawnRaidWave(specs: ReadonlyArray<{ id: string; kind: EnemyKind; tx: number; ty: number }>): EnemyInstance[] {
+    const spawned: EnemyInstance[] = [];
+    for (const sp of specs) {
+      const def = ENEMY_DEFS[sp.kind];
+      const inst: EnemyInstance = {
+        id: sp.id,
+        kind: sp.kind,
+        homeTx: sp.tx,
+        homeTy: sp.ty,
+        tx: sp.tx,
+        ty: sp.ty,
+        facing: 'SW',
+        hp: def.maxHp,
+        maxHp: def.maxHp,
+        state: 'chase',
+        stateTimer: 0.4,
+        windupDuration: def.windupSec,
+        attackCooldown: 0.35,
+        hitFlashTimer: 0,
+        respawnTimer: 0,
+        patrolTargetTx: sp.tx,
+        patrolTargetTy: sp.ty,
+        lungeDirX: 0,
+        lungeDirY: 1,
+        lungeDidHit: false,
+        knockVx: 0,
+        knockVy: 0,
+        walkPhase: 0,
+        isRaider: true,
+        stolenLoot: [],
+        lootedChestIds: [],
+      };
+      this.enemies.push(inst);
+      spawned.push(inst);
+    }
+    return spawned;
+  }
+
+  getActiveRaiders(): EnemyInstance[] {
+    return this.enemies.filter((e) => e.isRaider && e.state !== 'dead');
+  }
+
+  getActiveRaiderCount(): number {
+    let count = 0;
+    for (const e of this.enemies) {
+      if (e.isRaider && e.state !== 'dead') count++;
+    }
+    return count;
+  }
+
+  clearActiveRaiders(): void {
+    const raiderIds = new Set<string>();
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      if (this.enemies[i].isRaider) {
+        raiderIds.add(this.enemies[i].id);
+        this.enemies.splice(i, 1);
+      }
+    }
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      if (raiderIds.has(this.projectiles[i].ownerId)) {
+        this.projectiles.splice(i, 1);
+      }
+    }
+  }
+
   /**
    * Advances all enemy AI, telegraphed windups, knockback, stagger, and respawn timers.
-   * Returns any enemy strikes connecting with the player on this frame so `main.ts` can resolve Parry / Dodge / Damage!
+   * Returns any enemy strikes connecting with the player, villagers, buildings, or chests.
    */
   update(
     dt: number,
@@ -475,18 +577,24 @@ export class EnemyManager {
     resolveMove: (tx: number, ty: number, fromTx?: number, fromTy?: number) => { tx: number; ty: number },
     findSafeSpawn?: (tx: number, ty: number) => { tx: number; ty: number },
     enforceCampSanctuary = true,
+    raidContext?: RaidCombatContext,
   ): EnemyStrikeEvent[] {
     const strikes: EnemyStrikeEvent[] = [];
     const playerInCampSanctuary =
       enforceCampSanctuary &&
       Math.hypot(playerTx - CAMP_SAFE_CENTER_TX, playerTy - CAMP_SAFE_CENTER_TY) < CAMP_SAFE_RADIUS_TILES;
 
-    for (const e of this.enemies) {
+    for (let ei = this.enemies.length - 1; ei >= 0; ei--) {
+      const e = this.enemies[ei];
       const def = ENEMY_DEFS[e.kind];
       if (e.hitFlashTimer > 0) e.hitFlashTimer = Math.max(0, e.hitFlashTimer - dt);
       if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
 
       if (e.state === 'dead') {
+        if (e.isRaider) {
+          this.enemies.splice(ei, 1);
+          continue;
+        }
         e.respawnTimer -= dt;
         const distHomePlayer = Math.hypot(playerTx - e.homeTx, playerTy - e.homeTy);
         if (e.respawnTimer <= 0 && distHomePlayer > 9.5) {
@@ -522,6 +630,199 @@ export class EnemyManager {
         if (e.stateTimer <= 0) {
           e.state = 'chase';
           e.attackCooldown = 0.45;
+        }
+        continue;
+      }
+
+      // Dedicated Raider AI: ignores camp sanctuary & leash, attacks player/villagers/walls/chests/buildings!
+      if (e.isRaider && raidContext) {
+        let tgtKind: 'player' | 'villager' | 'building' | 'chest' | 'town' = 'town';
+        let tgtId: string | undefined;
+        let tgtTx = raidContext.townCenterTx;
+        let tgtTy = raidContext.townCenterTy;
+        let tgtRadius = 0.5;
+
+        const distPlayer = playerAlive ? Math.hypot(playerTx - e.tx, playerTy - e.ty) : Infinity;
+        let bestVillager: RaidTargetVillager | null = null;
+        let bestVillagerDist = 6.2;
+        for (const v of raidContext.villagers) {
+          const d = Math.hypot(v.tx - e.tx, v.ty - e.ty);
+          if (d < bestVillagerDist) {
+            bestVillagerDist = d;
+            bestVillager = v;
+          }
+        }
+        let bestDef: RaidTargetBuilding | null = null;
+        let bestDefDist = 2.6;
+        for (const b of raidContext.buildings) {
+          if (!b.isDefense) continue;
+          const d = Math.hypot(b.tx - e.tx, b.ty - e.ty) - b.radius * 0.5;
+          if (d < bestDefDist) {
+            bestDefDist = d;
+            bestDef = b;
+          }
+        }
+        let bestChest: RaidTargetChest | null = null;
+        let bestChestDist = 4.5;
+        if (!e.stolenLoot || e.stolenLoot.length === 0) {
+          for (const c of raidContext.chests) {
+            if (e.lootedChestIds?.includes(c.id)) continue;
+            const d = Math.hypot(c.tx - e.tx, c.ty - e.ty);
+            if (d < bestChestDist) {
+              bestChestDist = d;
+              bestChest = c;
+            }
+          }
+        }
+        let bestBld: RaidTargetBuilding | null = null;
+        let bestBldDist = Infinity;
+        for (const b of raidContext.buildings) {
+          if (b.isDefense) continue;
+          const d = Math.hypot(b.tx - e.tx, b.ty - e.ty);
+          if (d < bestBldDist) {
+            bestBldDist = d;
+            bestBld = b;
+          }
+        }
+
+        if (distPlayer <= 6.8 && distPlayer <= bestVillagerDist + 0.5) {
+          tgtKind = 'player';
+          tgtTx = playerTx;
+          tgtTy = playerTy;
+          tgtRadius = 0.4;
+        } else if (bestVillager) {
+          tgtKind = 'villager';
+          tgtId = bestVillager.id;
+          tgtTx = bestVillager.tx;
+          tgtTy = bestVillager.ty;
+          tgtRadius = 0.4;
+        } else if (bestDef) {
+          tgtKind = 'building';
+          tgtId = bestDef.id;
+          tgtTx = bestDef.tx;
+          tgtTy = bestDef.ty;
+          tgtRadius = bestDef.radius;
+        } else if (bestChest) {
+          tgtKind = 'chest';
+          tgtId = bestChest.id;
+          tgtTx = bestChest.tx;
+          tgtTy = bestChest.ty;
+          tgtRadius = 0.5;
+        } else if (bestBld) {
+          tgtKind = 'building';
+          tgtId = bestBld.id;
+          tgtTx = bestBld.tx;
+          tgtTy = bestBld.ty;
+          tgtRadius = bestBld.radius;
+        }
+
+        const dx = tgtTx - e.tx;
+        const dy = tgtTy - e.ty;
+        const dist = Math.hypot(dx, dy);
+        const effRange = def.isRanged && (tgtKind === 'player' || tgtKind === 'villager')
+          ? def.attackRange
+          : Math.max(1.65, def.attackRange + tgtRadius * 0.65);
+
+        if (e.state === 'windup') {
+          e.facing = facingFromDelta(dx, dy, e.facing);
+          e.stateTimer -= dt;
+          if (e.stateTimer <= 0) {
+            const len = Math.max(0.01, dist);
+            if (def.isRanged && (tgtKind === 'player' || tgtKind === 'villager')) {
+              const isBolt = e.kind === 'bandit_crossbowman';
+              const arrowSpeed = isBolt ? 11.2 : 8.6;
+              this.projectiles.push({
+                id: this.nextProjectileId++,
+                ownerId: e.id,
+                tx: e.tx,
+                ty: e.ty,
+                vx: (dx / len) * arrowSpeed,
+                vy: (dy / len) * arrowSpeed,
+                damage: def.damage,
+                lifeSec: 1.65,
+                isBolt,
+              });
+              e.attackCooldown = def.attackCooldownSec;
+              e.state = 'chase';
+            } else if (tgtKind === 'building' && tgtId) {
+              strikes.push({ enemy: e, damage: def.damage, targetKind: 'building', targetId: tgtId });
+              e.attackCooldown = def.attackCooldownSec;
+              e.state = 'chase';
+            } else if (tgtKind === 'chest' && tgtId) {
+              strikes.push({ enemy: e, damage: 0, targetKind: 'chest', targetId: tgtId });
+              e.lootedChestIds = [...(e.lootedChestIds ?? []), tgtId];
+              e.attackCooldown = def.attackCooldownSec + 0.6;
+              e.state = 'chase';
+            } else if (tgtKind === 'villager' && tgtId) {
+              strikes.push({ enemy: e, damage: def.damage, targetKind: 'villager', targetId: tgtId });
+              e.attackCooldown = def.attackCooldownSec;
+              e.state = 'chase';
+            } else {
+              e.lungeDirX = dx / len;
+              e.lungeDirY = dy / len;
+              e.lungeDidHit = false;
+              e.state = 'lunge';
+              e.stateTimer = def.isBoss ? 0.24 : 0.2;
+            }
+          }
+          continue;
+        }
+
+        if (e.state === 'lunge') {
+          e.stateTimer -= dt;
+          const stepSpeed = def.chaseSpeed * 2.05;
+          const moved = resolveMove(e.tx + e.lungeDirX * stepSpeed * dt, e.ty + e.lungeDirY * stepSpeed * dt, e.tx, e.ty);
+          e.tx = moved.tx;
+          e.ty = moved.ty;
+          e.walkPhase += dt * 12;
+          if (!e.lungeDidHit && playerAlive && Math.hypot(playerTx - e.tx, playerTy - e.ty) <= def.attackRange * 0.95) {
+            e.lungeDidHit = true;
+            strikes.push({ enemy: e, damage: def.damage, targetKind: 'player' });
+          }
+          if (e.stateTimer <= 0) {
+            e.attackCooldown = def.attackCooldownSec;
+            e.state = 'chase';
+          }
+          continue;
+        }
+
+        e.facing = facingFromDelta(dx, dy, e.facing);
+        if (tgtKind !== 'town' && dist <= effRange && e.attackCooldown <= 0) {
+          e.state = 'windup';
+          e.windupDuration = def.windupSec;
+          e.stateTimer = def.windupSec;
+          continue;
+        }
+
+        if (dist > Math.max(0.9, effRange * 0.72)) {
+          const nx = dx / Math.max(0.01, dist);
+          const ny = dy / Math.max(0.01, dist);
+          const candTx = e.tx + nx * def.chaseSpeed * dt;
+          const candTy = e.ty + ny * def.chaseSpeed * dt;
+          const moved = resolveMove(candTx, candTy, e.tx, e.ty);
+          const intendedStep = def.chaseSpeed * dt;
+          const actualStep = Math.hypot(moved.tx - e.tx, moved.ty - e.ty);
+          e.tx = moved.tx;
+          e.ty = moved.ty;
+          e.walkPhase += dt * 9;
+
+          // If blocked by a player-built wall or closed gate, bash straight through it!
+          if (intendedStep > 0.005 && actualStep < intendedStep * 0.45 && e.attackCooldown <= 0) {
+            let blocker: RaidTargetBuilding | null = null;
+            let blockerDist = 3.2;
+            for (const b of raidContext.buildings) {
+              if (!b.isDefense) continue;
+              const bd = Math.hypot(b.tx - e.tx, b.ty - e.ty);
+              if (bd < blockerDist) {
+                blockerDist = bd;
+                blocker = b;
+              }
+            }
+            if (blocker) {
+              strikes.push({ enemy: e, damage: def.damage, targetKind: 'building', targetId: blocker.id });
+              e.attackCooldown = def.attackCooldownSec;
+            }
+          }
         }
         continue;
       }
@@ -722,9 +1023,29 @@ export class EnemyManager {
       if (playerAlive && Math.hypot(playerTx - p.tx, playerTy - p.ty) <= 0.78) {
         const owner = this.enemies.find((en) => en.id === p.ownerId) ?? this.enemies[0];
         if (owner) {
-          strikes.push({ enemy: owner, damage: p.damage, isProjectile: true });
+          strikes.push({ enemy: owner, damage: p.damage, isProjectile: true, targetKind: 'player' });
         }
         this.projectiles.splice(i, 1);
+      } else if (raidContext) {
+        let hitSomething = false;
+        for (const v of raidContext.villagers) {
+          if (Math.hypot(v.tx - p.tx, v.ty - p.ty) <= 0.72) {
+            const owner = this.enemies.find((en) => en.id === p.ownerId) ?? this.enemies[0];
+            if (owner) {
+              strikes.push({
+                enemy: owner,
+                damage: p.damage,
+                isProjectile: true,
+                targetKind: 'villager',
+                targetId: v.id,
+              });
+            }
+            this.projectiles.splice(i, 1);
+            hitSomething = true;
+            break;
+          }
+        }
+        if (hitSomething) continue;
       }
     }
 
@@ -800,13 +1121,16 @@ export class EnemyManager {
         }
       }
 
+      const combinedDrops = killed
+        ? [...def.drops, ...(e.stolenLoot ?? [])]
+        : [];
       results.push({
         enemy: e,
         damageDealt: dmg,
         wasCrit: wasStaggered,
         killed,
         xpReward: killed ? def.xpReward : 0,
-        drops: killed ? def.drops : [],
+        drops: combinedDrops,
       });
     }
 
@@ -837,7 +1161,8 @@ export class EnemyManager {
       e.state = 'dead';
       e.respawnTimer = def.respawnSec;
     }
-    return { hit: true, killed, damageDealt: dmg, drops: killed ? def.drops : [] };
+    const combinedDrops = killed ? [...def.drops, ...(e.stolenLoot ?? [])] : [];
+    return { hit: true, killed, damageDealt: dmg, drops: combinedDrops };
   }
 
   serialize(): EnemySaveState[] {
@@ -849,6 +1174,8 @@ export class EnemyManager {
       hp: e.hp,
       dead: e.state === 'dead',
       respawnTimer: e.respawnTimer,
+      isRaider: e.isRaider || undefined,
+      stolenLoot: e.stolenLoot && e.stolenLoot.length > 0 ? e.stolenLoot.map((s) => ({ ...s })) : undefined,
     }));
   }
 
@@ -856,6 +1183,40 @@ export class EnemyManager {
     this.resetToInitialSpawns();
     if (!saved || saved.length === 0) return;
     for (const s of saved) {
+      if (s.isRaider) {
+        if (s.dead || s.hp <= 0) continue;
+        const kind = (s.kind in ENEMY_DEFS ? s.kind : 'bandit_scout') as EnemyKind;
+        const def = ENEMY_DEFS[kind];
+        this.enemies.push({
+          id: s.id,
+          kind,
+          homeTx: s.tx,
+          homeTy: s.ty,
+          tx: s.tx,
+          ty: s.ty,
+          facing: 'SW',
+          hp: Math.max(1, Math.min(def.maxHp, Math.round(s.hp))),
+          maxHp: def.maxHp,
+          state: 'chase',
+          stateTimer: 0.4,
+          windupDuration: def.windupSec,
+          attackCooldown: 0.4,
+          hitFlashTimer: 0,
+          respawnTimer: 0,
+          patrolTargetTx: s.tx,
+          patrolTargetTy: s.ty,
+          lungeDirX: 0,
+          lungeDirY: 1,
+          lungeDidHit: false,
+          knockVx: 0,
+          knockVy: 0,
+          walkPhase: 0,
+          isRaider: true,
+          stolenLoot: s.stolenLoot ? s.stolenLoot.map((it) => ({ ...it })) : [],
+          lootedChestIds: [],
+        });
+        continue;
+      }
       const target = this.enemies.find((e) => e.id === s.id);
       if (!target) continue;
       const def = ENEMY_DEFS[target.kind];

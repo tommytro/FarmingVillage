@@ -38,8 +38,28 @@
 - **Social Foundations**: Male & Female Adult villagers with **`E` Talk**, **Item Gifting**, **Friendship Hearts (`0–5 ♥`)**, Roster cards (gender, stage, trait, HP, role ranks, task), live World Map icons (`Mining Underground` when inside caves), and full Save/Load persistence.
 - **Planned Expansion**: Essential specialist roles (e.g., **Village Healer** — without one, sickness can kill), NPC & player **marriage/children**, aging across M/F **`Baby → Child → Teenager → Adult`** (immortal adults for now), and **physical escortable/ambushable trade caravans** between towns.
 
-## 4. Village Defense & Diplomacy (Loop 3 — Planned)
-- **External Threats**: Rival cities, bandits, and wild animals attack with **advance alarms** (never unfair blindside raids).
-- **High Stakes**: Villagers can be wounded or permanently killed; buildings can be damaged/destroyed; stockpiled resources can be looted.
-- **Fortifications & Combined Defense**: Player builds walls, gates, defenses, watchtowers, traps, and artillery and fights alongside villagers.
-- **Dynamic City Diplomacy**: Neighboring cities start **Neutral** and shift **Friendly/Allied** or **Hostile/Rival** based on player actions.
+## 4. Village Defense & Raids v1 (`src/sim/raids.ts`, `src/sim/buildings.ts`, `src/sim/enemies.ts`)
+- **Player-Built Fortifications** *(in `B` Build Menu, `category: 'defense'`, oriented `SE`/`SW` via `R` & flush tile-to-tile snapping)*:
+  - **Timber Palisade Wall** (`3×1`, `140 HP`, `6` Timber + `2` Stone, `4` Hammer hits) & **Timber Palisade Gate** (`3×1`, `180 HP`, `8` Timber + `4` Stone + `2` Iron Ore, `6` Hammer hits).
+  - **Highland Stone Wall** (`4×1`, `300 HP`, `10` Stone + `4` Timber + `2` Iron Ore, `8` Hammer hits) & **Stone Fortress Gate** (`4×1`, `360 HP`, `14` Stone + `4` Timber + `4` Iron Ore, `10` Hammer hits).
+  - Press **`E`** on completed player gates to swing open / bar shut against raiders; friendly villagers pass through village gates freely. Built defenses can be demolished for a `50%` material refund.
+- **Advance-Alarm Raids**:
+  - Early-game safety: raids only unlock once `Lv. 2+`, `≥ 1` resident villager, a completed building, or an upgraded tent.
+  - Every raid gives a **`40s` advance alarm** (top-center banner + pulsing `M` World Map warning diamond & approach line) naming the faction (**Wild Pack Stampede**, **Bandit Raiders**, **Ironclad Warband**), wave number, compass direction, and optional **`Start Now`** button.
+- **High Stakes & Repair**:
+  - Raiders ignore the camp sanctuary, attack the player, **permanently kill villagers** (recorded in Town Board Fallen Defenders memorial), **damage & breach** walls/gates/buildings (`damaged` state; `0 HP` breaches defenses & disables doorways), and **loot unprotected Town Chests** (stolen stacks drop back onto the field when the raider is slain).
+  - Damaged structures show diegetic cracks + overhead HP bar and can be repaired via **Builder's Hammer**, **`Haul & Build` villagers**, or **Quick Repair** (`1` Timber / Stone in Building UI).
+  - Victory awards player XP (`45 + wave × 20`) plus `+15` Guard XP & `+6` Friendship to surviving residents. Full raid/building HP/stolen-loot state persists in delta JSON Save/Load.
+- **Planned Defense Expansion**: Watchtowers, traps, and artillery.
+
+## 5. Neighboring Cities, Trade Caravans & Diplomacy v1 (`src/sim/diplomacy.ts`, `src/sim/worldgen/cities.ts`, `src/ui/diplomacyUi.ts`)
+- **3 Seeded Neighboring Cities** (`WORLD_GEN_VERSION = 4`), connected by curved dirt **Caravan Highways**:
+  - **Oakhaven** (*Timber & Grain Market Town*, Envoy **Alderman Corwin**): seeds & cooked provisions.
+  - **Ironhold** (*Highland Quarry & Smithy Town*, Envoy **Warden Astrid**): iron/silver/gold ingots & ore.
+  - **Thornwatch** (*Border Keep & Ranger Town*, Envoy **Captain Torin**): hides, game meat, crystals & **`Silver-Edged Highland Sword`** (Allied).
+- **Dynamic Diplomatic Stances** (`-100..+100`, opened via **`K` / `Diplo [K]`** or **`[E]`** at Envoys / Caravans):
+  - **Allied (`60+`)**: `-25%` barter cost, periodic supply tributes to Town Storage, and **`Call Allied Aid`** (dispatches **2 temporary Allied Vanguard Guards** during active raids, or an immediate supply cache in peace; `180s` cooldown).
+  - **Friendly (`20..59`)**: `-15%` barter cost, unlocks higher-tier specialty trades.
+  - **Neutral (`-24..19`)**: standard barter rates; welcome passing caravans for `+4` standing; repelling bandit raids grants `+5` (`+8` Thornwatch).
+  - **Hostile (`≤ -25`)**: trade locked; launches **`Rival City Warband`** raids from the city's compass direction via `RaidManager`; restore peace with **Gold/Iron/Timber Peace Reparations**.
+- **Physical Trade Caravans**: Travel along curved highways from non-hostile cities to the village edge (`~115s` interval), park for `45s` to trade (`[E]`), or can be **Ambushed** for their cargo loot at a `-45` standing penalty (instantly turns the city Hostile). Full standing/caravan/cooldown state persists in delta JSON Save/Load.

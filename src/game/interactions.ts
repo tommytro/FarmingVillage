@@ -2,7 +2,8 @@ import type { PixelCamera } from '../engine/camera';
 import type { InputManager } from '../engine/input';
 import { tileToScreen } from '../engine/iso';
 import type { Season } from '../engine/palette';
-import type { BuildingManager } from '../sim/buildings';
+import { BUILDING_DEFS, type BuildingManager } from '../sim/buildings';
+import type { DiplomacyManager } from '../sim/diplomacy';
 import { isCropSeedItem, WATERING_CAN_MAX_CHARGES, type FarmManager } from '../sim/farming';
 import type { PlayerInventory } from '../sim/inventory';
 import type { DroppedPackRecord, PlayerStats } from '../sim/playerStats';
@@ -10,6 +11,7 @@ import type { StorageManager } from '../sim/storage';
 import type { VillagerManager } from '../sim/villagers';
 import type { BuildingUi } from '../ui/buildingUi';
 import type { CraftingUi } from '../ui/craftingUi';
+import type { DiplomacyUi } from '../ui/diplomacyUi';
 import type { InventoryUi } from '../ui/inventoryUi';
 import type { MapUi } from '../ui/mapUi';
 import type { SaveMenuUi } from '../ui/saveMenuUi';
@@ -35,6 +37,7 @@ export interface InteractionControllerDeps {
   farm: FarmManager;
   storage: StorageManager;
   villagers: VillagerManager;
+  diplomacy: DiplomacyManager;
   pickups: PickupSystem;
   scenes: SceneController;
   inventoryUi: InventoryUi;
@@ -44,6 +47,7 @@ export interface InteractionControllerDeps {
   mapUi: MapUi;
   saveMenuUi: () => SaveMenuUi;
   villageUi: VillageUi;
+  diplomacyUi: DiplomacyUi;
   eatItemFromSlot: (slotIdx: number) => boolean;
   recoverDroppedPack: (pack: DroppedPackRecord) => void;
   setSeason: (season: Season) => void;
@@ -96,7 +100,8 @@ export function createInteractionController(deps: InteractionControllerDeps) {
       deps.craftingUi.isOpen ||
       deps.mapUi.isOpen ||
       deps.saveMenuUi().isOpen ||
-      deps.villageUi.isOpen
+      deps.villageUi.isOpen ||
+      deps.diplomacyUi.isOpen
     ) {
       return;
     }
@@ -107,6 +112,16 @@ export function createInteractionController(deps: InteractionControllerDeps) {
       const nearPack = deps.world.findNearbyDroppedPack(deps.player.tx, deps.player.ty, deps.getDroppedPacks());
       if (nearPack) {
         deps.recoverDroppedPack(nearPack);
+        return;
+      }
+      const nearCaravan = deps.diplomacy.findNearbyCaravan(deps.player.tx, deps.player.ty);
+      if (nearCaravan) {
+        deps.diplomacyUi.openForCity(nearCaravan.cityId, nearCaravan.id);
+        return;
+      }
+      const nearEnvoy = deps.diplomacy.findNearbyEnvoy(deps.player.tx, deps.player.ty);
+      if (nearEnvoy) {
+        deps.diplomacyUi.openForCity(nearEnvoy.id);
         return;
       }
       const nearVillager = deps.villagers.findNearbyVillager(deps.player.tx, deps.player.ty);
@@ -138,6 +153,20 @@ export function createInteractionController(deps: InteractionControllerDeps) {
           opened ? `Swung open the ${nearGate.label}!` : `Barred the ${nearGate.label} shut!`,
         );
         return;
+      }
+      const nearPlayerGate = deps.world.findNearbyPlayerGate(deps.player.tx, deps.player.ty, deps.buildings);
+      if (nearPlayerGate) {
+        const opened = deps.buildings.togglePlayerGate(nearPlayerGate.id);
+        if (opened !== null) {
+          deps.world.syncBuildingVisual(nearPlayerGate, deps.buildings);
+          const gPos = tileToScreen(nearPlayerGate.tx, nearPlayerGate.ty, 0);
+          const gName = deps.buildings.getCurrentTierDef(nearPlayerGate).name;
+          deps.player.spawnBuildBurst(gPos.x, gPos.y - 12, false);
+          deps.inventoryUi.showToast(
+            opened ? `Swung open your ${gName}!` : `Barred your ${gName} shut against raiders!`,
+          );
+          return;
+        }
       }
       if (deps.world.findNearbyTaskBoard(deps.player.tx, deps.player.ty)) {
         deps.villageUi.openBoard();
@@ -319,6 +348,25 @@ export function createInteractionController(deps: InteractionControllerDeps) {
     if (sel?.def.toolKind === 'hammer') {
       const site = deps.world.findBuildingToHammer(deps.player.tx, deps.player.ty, deps.buildings);
       if (site) {
+        if (site.isRepair) {
+          const rep = deps.buildings.applyRepairHit(site.id, sel.def.buildPower ?? 1);
+          if (rep.applied) {
+            deps.world.shakeBuilding(site.id);
+            deps.player.spawnBuildBurst(site.hitX, site.hitY, rep.fullyRepaired);
+            const inst = deps.buildings.get(site.id);
+            if (inst) {
+              deps.world.syncBuildingVisual(inst, deps.buildings);
+              const bName = deps.buildings.getCurrentTierDef(inst).name;
+              if (rep.fullyRepaired) {
+                deps.saveAutosave();
+                deps.inventoryUi.showToast(`Repaired ${bName} back to full strength (${rep.hp}/${rep.maxHp} HP)!`);
+              } else {
+                deps.inventoryUi.showToast(`Repairing ${bName}... (${rep.hp}/${rep.maxHp} HP)`);
+              }
+            }
+          }
+          return;
+        }
         const outcome = deps.buildings.applyHammerHit(site.id, sel.def.buildPower ?? 1);
         if (outcome.applied) {
           deps.world.shakeBuilding(site.id);
@@ -348,6 +396,8 @@ export function createInteractionController(deps: InteractionControllerDeps) {
         const nearInst = nearBld ? deps.buildings.get(nearBld.id) : undefined;
         if (nearInst && deps.buildings.getNextTierDef(nearInst)) {
           deps.inventoryUi.showToast('Open the Building UI to supply materials & Start Build before hammering!');
+        } else if (nearInst && BUILDING_DEFS[nearInst.defId].category === 'defense') {
+          deps.inventoryUi.showToast('Structure is at full HP — no repairs needed.');
         }
       }
       return;

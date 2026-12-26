@@ -9,6 +9,9 @@ import { PALETTE, type Season } from '../engine/palette';
 import { hash2D } from '../engine/pixelCanvas';
 import {
   BUILDING_DEFS,
+  getOrientedFootprint,
+  isDefenseBuilding,
+  isGateBuilding,
   type BuildingDefId,
   type BuildingFacing,
   type BuildingInstance,
@@ -37,6 +40,7 @@ import {
   isNearPondShoreTile,
   isWorldPositionBlockedForSpawn,
   resolveWorldMovement,
+  type PlayerWallColliderRect,
   type WorldCollisionContext,
 } from './map/collision';
 import { buildCartographySnapshot, drawPropDamageCracks, drawWorldDebugHitboxes } from './map/overlays';
@@ -105,6 +109,8 @@ export class WorldMap implements WalkableWorld {
   private readonly basePropKinds = new Map<string, PropDef['kind']>();
   private readonly removedPropIds = new Set<string>();
   private readonly buildingProgress = new Map<string, { workDone: number; workRequired: number; isBuilding: boolean }>();
+  private readonly buildingHealth = new Map<string, { hp: number; maxHp: number; damaged: boolean }>();
+  private playerWallRects: PlayerWallColliderRect[] = [];
   private readonly placedPlans = new Map<string, PlacedPlanVisual>();
   private readonly blendedBuildings = new Set<string>();
   private meadowTufts: MeadowGrassTuft[] = [];
@@ -491,6 +497,8 @@ export class WorldMap implements WalkableWorld {
   private syncPropCollider(sp: SpawnedProp): void {
     const spec = SPRITE_COLLIDERS[sp.def.kind];
     if (!spec || sp.removed) {
+      sp.colX = sp.baseX;
+      sp.colY = sp.baseY;
       sp.colRx = 0;
       sp.colRy = 0;
       return;
@@ -819,6 +827,7 @@ export class WorldMap implements WalkableWorld {
       blueprint: this.blueprint,
       spawnedProps: this.spawnedProps,
       openGateIds: this.openGateIds,
+      playerWallRects: this.playerWallRects,
     };
   }
 
@@ -1132,10 +1141,72 @@ export class WorldMap implements WalkableWorld {
     };
   }
 
-  /** Registers or updates a building's doorway trigger (offline automatically while under construction!) */
-  private refreshBuildingDoorway(sp: SpawnedProp): void {
+  /** Rebuilds dynamic tile wall/gate colliders for all standing player-built fortifications. */
+  rebuildPlayerWallRects(buildings: BuildingManager): void {
+    const next: PlayerWallColliderRect[] = [];
+    for (const inst of buildings.getAll()) {
+      if (!isDefenseBuilding(inst.defId) || inst.tier < 1 || inst.state === 'building' || inst.state === 'supplying') {
+        continue;
+      }
+      if (buildings.getBuildingHp(inst) <= 0) continue;
+      const curTier = buildings.getCurrentTierDef(inst);
+      const { w, h } = getOrientedFootprint(inst.defId, curTier, inst.facing);
+      const isStone = inst.defId === 'stone_wall' || inst.defId === 'stone_gate';
+      const halfThick = isStone ? 0.42 : 0.32;
+      const isGate = isGateBuilding(inst.defId);
+      if (inst.facing === 'SE') {
+        next.push({
+          buildingId: inst.id,
+          minTx: inst.tx + 0.05,
+          maxTx: inst.tx + w - 0.05,
+          minTy: inst.ty + 0.5 - halfThick,
+          maxTy: inst.ty + 0.5 + halfThick,
+          isPlayerGate: isGate || undefined,
+          isOpen: isGate ? Boolean(inst.gateOpen) : undefined,
+        });
+      } else {
+        next.push({
+          buildingId: inst.id,
+          minTx: inst.tx + 0.5 - halfThick,
+          maxTx: inst.tx + 0.5 + halfThick,
+          minTy: inst.ty + 0.05,
+          maxTy: inst.ty + h - 0.05,
+          isPlayerGate: isGate || undefined,
+          isOpen: isGate ? Boolean(inst.gateOpen) : undefined,
+        });
+      }
+    }
+    this.playerWallRects = next;
+  }
+
+  /** Finds the nearest standing player-built gate within `[E]` interact range. */
+  findNearbyPlayerGate(playerTx: number, playerTy: number, buildings: BuildingManager): BuildingInstance | null {
+    let best: BuildingInstance | null = null;
+    let bestDist = Infinity;
+    for (const inst of buildings.getAll()) {
+      if (!isGateBuilding(inst.defId) || inst.tier < 1 || inst.state === 'building' || inst.state === 'supplying') {
+        continue;
+      }
+      if (buildings.getBuildingHp(inst) <= 0) continue;
+      const curTier = buildings.getCurrentTierDef(inst);
+      const { w, h } = getOrientedFootprint(inst.defId, curTier, inst.facing);
+      const cx = inst.tx + w / 2;
+      const cy = inst.ty + h / 2;
+      const reach = inst.defId === 'stone_gate' ? 2.75 : 2.35;
+      const d = Math.hypot(playerTx - cx, playerTy - cy);
+      if (d <= reach && d < bestDist) {
+        bestDist = d;
+        best = inst;
+      }
+    }
+    return best;
+  }
+
+  /** Registers or updates a building's doorway trigger (offline automatically while under construction, breached, or belonging to a neighboring city!) */
+  private refreshBuildingDoorway(sp: SpawnedProp, isBreached = false): void {
     const idx = this.doorways.findIndex((d) => d.buildingId === sp.def.id);
     if (idx >= 0) this.doorways.splice(idx, 1);
+    if (isBreached || sp.def.id.startsWith('city-')) return;
 
     if (sp.def.kind === 'campTent') {
       const doorWorldX = sp.colX + 37;
@@ -1201,8 +1272,9 @@ export class WorldMap implements WalkableWorld {
     playerTy: number,
     buildings: BuildingManager,
     farm?: FarmManager,
+    facing: BuildingFacing = 'SE',
   ): PlacementValidation {
-    return validatePlanPlacementOnMap(this.placementCtx(), defId, gridTx, gridTy, playerTx, playerTy, buildings, farm);
+    return validatePlanPlacementOnMap(this.placementCtx(), defId, gridTx, gridTy, playerTx, playerTy, buildings, farm, facing);
   }
 
   updatePlacementPreview(
@@ -1754,8 +1826,7 @@ export class WorldMap implements WalkableWorld {
   /** Registers a newly placed building plan on the ground (walkable wooden stakes + rope boundary!) */
   placeBuildingPlanVisual(inst: BuildingInstance, buildings: BuildingManager): void {
     const tNext = buildings.getNextTierDef(inst) ?? buildings.getCurrentTierDef(inst);
-    const w = tNext.footprintTiles.w;
-    const h = tNext.footprintTiles.h;
+    const { w, h } = getOrientedFootprint(inst.defId, tNext, inst.facing);
     this.clearCosmeticFoliageInFootprint(inst.tx, inst.ty, w, h);
     this.placedPlans.set(inst.id, {
       id: inst.id,
@@ -1769,10 +1840,11 @@ export class WorldMap implements WalkableWorld {
     this.redrawStakedPlans();
   }
 
-  /** Removes a cancelled/deleted building plan (and its scaffolding/prop if any) cleanly from the map */
-  removeBuildingPlanVisual(buildingId: string): void {
+  /** Removes a cancelled/deleted building plan or demolished defense cleanly from the map */
+  removeBuildingPlanVisual(buildingId: string, buildings?: BuildingManager): void {
     this.placedPlans.delete(buildingId);
     this.buildingProgress.delete(buildingId);
+    this.buildingHealth.delete(buildingId);
     this.redrawStakedPlans();
 
     const pIdx = this.props.findIndex((p) => p.id === buildingId);
@@ -1795,6 +1867,12 @@ export class WorldMap implements WalkableWorld {
 
     const dIdx = this.doorways.findIndex((d) => d.buildingId === buildingId);
     if (dIdx >= 0) this.doorways.splice(dIdx, 1);
+
+    if (buildings) {
+      this.rebuildPlayerWallRects(buildings);
+    } else {
+      this.playerWallRects = this.playerWallRects.filter((w) => w.buildingId !== buildingId);
+    }
   }
 
   /**
@@ -1902,10 +1980,18 @@ export class WorldMap implements WalkableWorld {
    * collider, ground shadows, glow mask, foreground grass fringe, doorway & organic terrain blending!).
    */
   syncBuildingVisual(inst: BuildingInstance, buildings: BuildingManager): boolean {
+    const curHp = buildings.getBuildingHp(inst);
+    const maxHp = buildings.getBuildingMaxHp(inst);
+    const isBreached = inst.state === 'damaged' && curHp <= 0;
     this.buildingProgress.set(inst.id, {
       workDone: inst.workDone,
       workRequired: inst.workRequired,
       isBuilding: inst.state === 'building',
+    });
+    this.buildingHealth.set(inst.id, {
+      hp: curHp,
+      maxHp,
+      damaged: inst.state === 'damaged' || curHp < maxHp,
     });
 
     const bDef = BUILDING_DEFS[inst.defId];
@@ -1913,10 +1999,10 @@ export class WorldMap implements WalkableWorld {
 
     // Case 1: Grid-placed unbuilt plan awaiting materials (`tier === 0 && state === 'supplying'`)
     if (bDef.placeableOnGrid && inst.tier === 0 && inst.state === 'supplying') {
-      // If reverting from cancelled scaffolding back to staked plan, remove the scaffolding prop
       const existing = this.spawnedProps.find((p) => p.def.id === inst.id);
-      if (existing) this.removeBuildingPlanVisual(inst.id);
+      if (existing) this.removeBuildingPlanVisual(inst.id, buildings);
       this.placeBuildingPlanVisual(inst, buildings);
+      this.rebuildPlayerWallRects(buildings);
       return false;
     }
 
@@ -1926,15 +2012,47 @@ export class WorldMap implements WalkableWorld {
       this.redrawStakedPlans();
     }
 
-    const desiredKind: PropDef['kind'] =
+    let desiredKind: PropDef['kind'] =
       inst.state === 'building' ? 'constructionScaffolding' : curTier.exteriorPropKind;
-    const wantFlipX = (desiredKind === 'smallHouse' || desiredKind === 'workbench') && inst.facing === 'SW';
+    if (inst.state !== 'building' && isGateBuilding(inst.defId)) {
+      desiredKind =
+        inst.defId === 'stone_gate'
+          ? inst.gateOpen
+            ? 'stoneGateOpen'
+            : 'stoneGateClosed'
+          : inst.gateOpen
+            ? 'banditGateOpen'
+            : 'banditGateClosed';
+    }
+    const wantFlipX =
+      (desiredKind === 'smallHouse' || desiredKind === 'workbench' || isDefenseBuilding(inst.defId)) &&
+      inst.facing === 'SW';
     const wantAnchorX = desiredKind === 'campTent' ? 0.48 : 0.5;
-    const wantAnchorY = desiredKind === 'smallHouse' ? 0.86 : 0.92;
+    const wantAnchorY =
+      desiredKind === 'smallHouse'
+        ? 0.86
+        : desiredKind === 'palisadeWall'
+          ? 0.804
+          : desiredKind === 'banditGateClosed' || desiredKind === 'banditGateOpen'
+            ? 0.809
+            : desiredKind === 'stoneFortWall'
+              ? 0.795
+              : desiredKind === 'stoneGateClosed' || desiredKind === 'stoneGateOpen'
+                ? 0.828
+                : 0.92;
+    const wantDepthBias =
+      desiredKind === 'smallHouse'
+        ? 140
+        : isGateBuilding(inst.defId)
+          ? 18
+          : isDefenseBuilding(inst.defId)
+            ? 10
+            : 110;
 
     let sp = this.spawnedProps.find((p) => p.def.id === inst.id);
     if (!sp) {
-      const tFoot = (buildings.getNextTierDef(inst) ?? curTier).footprintTiles;
+      const targetTier = inst.state === 'building' ? buildings.getNextTierDef(inst) ?? curTier : curTier;
+      const tFoot = getOrientedFootprint(inst.defId, targetTier, inst.facing);
       const centerTx = bDef.placeableOnGrid ? inst.tx + tFoot.w / 2 : inst.tx;
       const centerTy = bDef.placeableOnGrid ? inst.ty + tFoot.h / 2 : inst.ty;
       sp = this.spawnDynamicBuildingProp({
@@ -1945,7 +2063,7 @@ export class WorldMap implements WalkableWorld {
         anchorX: wantAnchorX,
         anchorY: wantAnchorY,
         flipX: wantFlipX,
-        depthBias: desiredKind === 'smallHouse' ? 140 : 110,
+        depthBias: wantDepthBias,
         occluder: desiredKind !== 'constructionScaffolding',
         occludeBox:
           desiredKind === 'smallHouse'
@@ -1954,7 +2072,11 @@ export class WorldMap implements WalkableWorld {
               ? { dx: -102, dy: -160, w: 204, h: 126 }
               : desiredKind === 'campTent'
                 ? { dx: -80, dy: -118, w: 160, h: 96 }
-                : undefined,
+                : desiredKind === 'stoneGateClosed' || desiredKind === 'stoneGateOpen'
+                  ? { dx: -94, dy: -214, w: 188, h: 162 }
+                  : desiredKind === 'banditGateClosed' || desiredKind === 'banditGateOpen'
+                    ? { dx: -76, dy: -136, w: 152, h: 100 }
+                    : undefined,
       });
     }
 
@@ -1969,7 +2091,7 @@ export class WorldMap implements WalkableWorld {
       sp.def.anchorX = wantAnchorX;
       sp.def.anchorY = wantAnchorY;
       sp.def.flipX = wantFlipX;
-      sp.def.depthBias = desiredKind === 'smallHouse' ? 140 : 110;
+      sp.def.depthBias = wantDepthBias;
       sp.def.occluder = desiredKind !== 'constructionScaffolding';
       sp.def.occludeBox =
         desiredKind === 'smallHouse'
@@ -1978,12 +2100,15 @@ export class WorldMap implements WalkableWorld {
             ? { dx: -102, dy: -160, w: 204, h: 126 }
             : desiredKind === 'campTent'
               ? { dx: -80, dy: -118, w: 160, h: 96 }
-              : undefined;
+              : desiredKind === 'stoneGateClosed' || desiredKind === 'stoneGateOpen'
+                ? { dx: -94, dy: -214, w: 188, h: 162 }
+                : desiredKind === 'banditGateClosed' || desiredKind === 'banditGateOpen'
+                  ? { dx: -76, dy: -136, w: 152, h: 100 }
+                  : undefined;
 
       sp.sprite.texture = this.envTextures[desiredKind];
       sp.sprite.anchor.set(sp.def.anchorX, sp.def.anchorY);
       sp.sprite.scale.x = wantFlipX ? -1 : 1;
-      sp.sprite.alpha = 1;
 
       if (sp.glowSprite) {
         this.glowLayer.removeChild(sp.glowSprite);
@@ -2024,14 +2149,25 @@ export class WorldMap implements WalkableWorld {
       }
 
       this.syncPropCollider(sp);
-      if (sp.colRy > 0) {
-        const footTile = screenToTile(sp.colX, sp.colY, 0);
-        sp.sprite.zIndex = isoDepth(footTile.x, footTile.y, 0, sp.def.depthBias ?? 0);
-      }
+      const footTile = screenToTile(sp.colX, sp.colY, 0);
+      sp.sprite.zIndex = isoDepth(footTile.x, footTile.y, 0, sp.def.depthBias ?? 0);
       this.attachPropGrassFringe(sp, Math.round(sp.baseX * 5 + sp.baseY));
     }
 
-    this.refreshBuildingDoorway(sp);
+    // Visual structural wear & breach tint (clear instant readability during raids!)
+    if (isBreached) {
+      sp.sprite.tint = 0x8c7e76;
+      sp.sprite.alpha = isDefenseBuilding(inst.defId) ? 0.62 : 0.92;
+    } else if (inst.state === 'damaged') {
+      sp.sprite.tint = 0xebd6c8;
+      sp.sprite.alpha = 1;
+    } else {
+      sp.sprite.tint = 0xffffff;
+      sp.sprite.alpha = 1;
+    }
+
+    this.refreshBuildingDoorway(sp, isBreached);
+    this.rebuildPlayerWallRects(buildings);
     return needsTerrainRebake;
   }
 
@@ -2068,22 +2204,29 @@ export class WorldMap implements WalkableWorld {
     return best;
   }
 
-  /** Finds an actively building scaffolding site within Hammer swing reach */
-  findBuildingToHammer(playerTx: number, playerTy: number, buildings: BuildingManager): { id: string; hitX: number; hitY: number } | null {
+  /** Finds an actively building scaffolding site OR damaged structure within Hammer swing reach */
+  findBuildingToHammer(
+    playerTx: number,
+    playerTy: number,
+    buildings: BuildingManager,
+  ): { id: string; hitX: number; hitY: number; isRepair: boolean } | null {
     const pPos = tileToScreen(playerTx, playerTy, 0);
-    let best: { id: string; hitX: number; hitY: number } | null = null;
+    let best: { id: string; hitX: number; hitY: number; isRepair: boolean } | null = null;
     let bestDist = Infinity;
 
     for (const inst of buildings.getAll()) {
-      if (inst.state !== 'building') continue;
+      const isRepair =
+        inst.state === 'damaged' &&
+        buildings.getBuildingHp(inst) < buildings.getBuildingMaxHp(inst);
+      if (inst.state !== 'building' && !isRepair) continue;
       const sp = this.spawnedProps.find((p) => p.def.id === inst.id && !p.removed);
       if (!sp) continue;
-      const rx = Math.max(24, sp.colRx) + 38;
-      const ry = Math.max(12, sp.colRy) + 24;
+      const rx = Math.max(36, sp.colRx) + 42;
+      const ry = Math.max(20, sp.colRy) + 26;
       const normD = Math.hypot((pPos.x - sp.colX) / rx, (pPos.y - sp.colY) / ry);
       if (normD <= 1.0 && normD < bestDist) {
         bestDist = normD;
-        best = { id: inst.id, hitX: sp.colX, hitY: sp.colY - 24 };
+        best = { id: inst.id, hitX: sp.colX, hitY: sp.colY - 24, isRepair };
       }
     }
     return best;
@@ -2134,8 +2277,14 @@ export class WorldMap implements WalkableWorld {
     return 0;
   }
 
-  resolveMovement(targetTx: number, targetTy: number, fromTx?: number, fromTy?: number): { tx: number; ty: number } {
-    return resolveWorldMovement(this.collisionCtx(), targetTx, targetTy, fromTx, fromTy);
+  resolveMovement(
+    targetTx: number,
+    targetTy: number,
+    fromTx?: number,
+    fromTy?: number,
+    allowPlayerGates = false,
+  ): { tx: number; ty: number } {
+    return resolveWorldMovement(this.collisionCtx(), targetTx, targetTy, fromTx, fromTy, allowPlayerGates);
   }
 
   isPositionBlockedForSpawn(tx: number, ty: number, wallPad = 0.45): boolean {
@@ -2342,6 +2491,33 @@ export class WorldMap implements WalkableWorld {
         }
       }
 
+      // Crisp 1x pixel structural HP bar & fracture cracks above any damaged or breached building!
+      const bHp = this.buildingHealth.get(sp.def.id);
+      if (bHp && bHp.damaged && bHp.maxHp > 0 && !bProg?.isBuilding) {
+        const shakeDx = sp.sprite.x - sp.baseX;
+        const barW = 46;
+        const barH = 5;
+        const bx = Math.round(sp.colX + shakeDx - barW / 2);
+        const by = Math.round(sp.baseY - sp.sprite.texture.height * sp.def.anchorY - 10);
+        const ratio = Math.max(0, Math.min(1, bHp.hp / bHp.maxHp));
+        const fillW = Math.round(ratio * (barW - 2));
+        this.damageBarLayer.rect(bx, by, barW, barH).fill({ color: PALETTE.ink });
+        this.damageBarLayer.rect(bx + 1, by + 1, barW - 2, barH - 2).fill({ color: PALETTE.slateShadow });
+        if (fillW > 0) {
+          this.damageBarLayer
+            .rect(bx + 1, by + 1, fillW, barH - 2)
+            .fill({ color: ratio <= 0.3 ? 0xc24a44 : PALETTE.amberBase });
+        }
+        // Subtle dark damage crack mark near structure center
+        const cx = Math.round(sp.colX + shakeDx);
+        const cy = Math.round(sp.colY - 22);
+        this.damageBarLayer.rect(cx - 2, cy - 5, 2, 4).fill({ color: PALETTE.ink, alpha: 0.85 });
+        this.damageBarLayer.rect(cx, cy - 2, 2, 4).fill({ color: PALETTE.ink, alpha: 0.85 });
+        if (ratio <= 0.35) {
+          this.damageBarLayer.rect(cx - 5, cy, 4, 2).fill({ color: PALETTE.ink, alpha: 0.85 });
+        }
+      }
+
       if (!sp.glowSprite) continue;
       if (sp.def.kind === 'campfire') {
         sp.glowSprite.alpha = Math.min(1, (0.28 + emissiveStrength * 0.72) * flicker);
@@ -2367,6 +2543,7 @@ export class WorldMap implements WalkableWorld {
         this.openGateIds,
         playerScreenX,
         playerScreenY,
+        this.playerWallRects,
       );
     }
   }
@@ -2528,6 +2705,8 @@ export class WorldMap implements WalkableWorld {
     this.placedPlans.clear();
     this.blendedBuildings.clear();
     this.buildingProgress.clear();
+    this.buildingHealth.clear();
+    this.playerWallRects = [];
     this.nextSaplingId = 1;
     this.openGateIds.clear();
     if (worldState?.openGateIds) {
