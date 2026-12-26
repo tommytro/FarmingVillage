@@ -14,6 +14,7 @@ import {
   type BuildingInstance,
   type BuildingManager,
 } from '../sim/buildings';
+import type { CaveEntranceSpec } from '../sim/caveGen';
 import type { EnemyManager } from '../sim/enemies';
 import { CROP_DEFS, getCropStage, type FarmManager, type FarmPlotState } from '../sim/farming';
 import type { ItemId } from '../sim/items';
@@ -79,6 +80,10 @@ const SPRITE_COLLIDERS: Partial<Record<PropDef['kind'], RawColliderSpec>> = {
   townTaskBoard: { cx: 29, cy: 65, rx: 24, ry: 11 },
   captivePost: { cx: 11.5, cy: 38, rx: 10, ry: 5 },
   banditTreasureChest: { cx: 17, cy: 25, rx: 16, ry: 8 },
+  caveEntranceMossy: { cx: 84, cy: 120, rx: 52, ry: 22 },
+  caveEntranceCrag: { cx: 72, cy: 124, rx: 46, ry: 22 },
+  mountainCragMossy: { cx: 84, cy: 104, rx: 64, ry: 28 },
+  mountainCragSlate: { cx: 87, cy: 112, rx: 68, ry: 30 },
   boulderCluster: { cx: 28, cy: 31, rx: 21, ry: 10 },
   ironOreNode: { cx: 28, cy: 31, rx: 21, ry: 10 },
   fallenLog: { cx: 29, cy: 31, rx: 24, ry: 11 },
@@ -111,6 +116,10 @@ export interface PropDef {
     | 'stoneGateClosed'
     | 'stoneGateOpen'
     | 'banditTreasureChest'
+    | 'caveEntranceMossy'
+    | 'caveEntranceCrag'
+    | 'mountainCragMossy'
+    | 'mountainCragSlate'
     | 'pondCattails'
     | 'pondLilyPads'
     | 'boulderCluster'
@@ -2873,6 +2882,27 @@ export class WorldMap implements WalkableWorld {
     if (sp) sp.shakeTimer = 0.24;
   }
 
+  /** Returns all procedurally placed rocky cave outcroppings in this world */
+  getCaveEntrances(): readonly CaveEntranceSpec[] {
+    return this.blueprint.caveEntrances;
+  }
+
+  /** Finds a nearby rocky cave outcropping mouth archway for `[E] Enter Cave` */
+  findNearbyCaveEntrance(playerTx: number, playerTy: number): CaveEntranceSpec | null {
+    let best: CaveEntranceSpec | null = null;
+    let bestDist = Infinity;
+    for (const c of this.blueprint.caveEntrances) {
+      const mx = c.exitReturnTx - 0.35;
+      const my = c.exitReturnTy - 0.35;
+      const d = Math.hypot(playerTx - mx, playerTy - my);
+      if (d <= 2.25 && d < bestDist) {
+        bestDist = d;
+        best = c;
+      }
+    }
+    return best;
+  }
+
   /** Finds an enterable building doorway (e.g. Camp Tent flap) near the player */
   findNearbyDoorway(playerTx: number, playerTy: number): BuildingDoorway | null {
     const pPos = tileToScreen(playerTx, playerTy, 0);
@@ -3398,6 +3428,12 @@ export class WorldMap implements WalkableWorld {
         this.debugHitboxLayer
           .ellipse(d.doorWorldX, d.doorWorldY, d.triggerRadiusPx, d.triggerRadiusPx / 1.6)
           .stroke({ color: 0xff7733, width: 1, alpha: 0.95 });
+      }
+      for (const c of this.blueprint.caveEntrances) {
+        const cp = tileToScreen(c.exitReturnTx - 0.35, c.exitReturnTy - 0.35, 0);
+        this.debugHitboxLayer
+          .ellipse(cp.x, cp.y, 44, 24)
+          .stroke({ color: 0xff7733, width: 1.5, alpha: 0.95 });
       }
       // Draw exact Timber & Stone Fortress perimeter walls & Closed/Open Gate hitboxes!
       const drawTileRectWire = (minTx: number, maxTx: number, minTy: number, maxTy: number, color: number) => {

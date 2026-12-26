@@ -33,10 +33,18 @@ export type ItemId =
   | 'steel_pickaxe'
   | 'iron_sword'
   | 'steel_sword'
+  | 'silver_sword'
   | 'timber_log'
   | 'rough_stone'
   | 'iron_ore'
   | 'iron_ingot'
+  | 'silver_ore'
+  | 'silver_ingot'
+  | 'gold_ore'
+  | 'gold_ingot'
+  | 'highland_crystal'
+  | 'slime_gel'
+  | 'spider_silk'
   | 'wild_hide'
   | 'raw_meat'
   | 'storage_chest'
@@ -163,6 +171,16 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     description: 'Masterwork folded-steel blade claimed from the Bandit King’s fortress chest. Cleaves foes with devastating power.',
     attackPower: 24,
   },
+  silver_sword: {
+    id: 'silver_sword',
+    name: 'Silver-Edged Highland Sword',
+    category: 'weapon',
+    toolKind: 'sword',
+    maxStack: 1,
+    iconPath: '/assets/icons/icon_silver_sword.png',
+    description: 'Gleaming forged silver blade inlaid with a cavern crystal pommel. Slices cleanly through cave monsters.',
+    attackPower: 20,
+  },
   timber_log: {
     id: 'timber_log',
     name: 'Timber Log',
@@ -194,6 +212,62 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     maxStack: 99,
     iconPath: '/assets/icons/icon_iron_ingot.png',
     description: 'Refined highland iron bar forged for upgraded tools, reinforced chests, and sturdy hardware.',
+  },
+  silver_ore: {
+    id: 'silver_ore',
+    name: 'Raw Silver Ore',
+    category: 'resource',
+    maxStack: 99,
+    iconPath: '/assets/icons/icon_silver_ore.png',
+    description: 'Pale gleaming silver veins mined deep inside highland caves. Smelt into Silver Ingots.',
+  },
+  silver_ingot: {
+    id: 'silver_ingot',
+    name: 'Silver Ingot',
+    category: 'resource',
+    maxStack: 99,
+    iconPath: '/assets/icons/icon_silver_ingot.png',
+    description: 'Refined lustrous silver bar prized for fine blades, warded gear, and highland trade.',
+  },
+  gold_ore: {
+    id: 'gold_ore',
+    name: 'Raw Gold Ore',
+    category: 'resource',
+    maxStack: 99,
+    iconPath: '/assets/icons/icon_gold_ore.png',
+    description: 'Rich amber-gold ore nuggets chipped from deep cavern walls. Smelt into Gold Ingots.',
+  },
+  gold_ingot: {
+    id: 'gold_ingot',
+    name: 'Gold Ingot',
+    category: 'resource',
+    maxStack: 99,
+    iconPath: '/assets/icons/icon_gold_ingot.png',
+    description: 'Heavy gleaming gold bar sought by merchants, artisans, and rival cities.',
+  },
+  highland_crystal: {
+    id: 'highland_crystal',
+    name: 'Highland Crystal',
+    category: 'resource',
+    maxStack: 50,
+    iconPath: '/assets/icons/icon_highland_crystal.png',
+    description: 'Rare glowing teal mineral harvested from deep crystal caverns. Used in masterwork weapons and future lamps.',
+  },
+  slime_gel: {
+    id: 'slime_gel',
+    name: 'Cave Slime Gel',
+    category: 'resource',
+    maxStack: 99,
+    iconPath: '/assets/icons/icon_slime_gel.png',
+    description: 'Bouncy translucent teal jelly dropped by Cave Slimes. Useful for alchemical poultices and waterproofing.',
+  },
+  spider_silk: {
+    id: 'spider_silk',
+    name: 'Cavern Spider Silk',
+    category: 'resource',
+    maxStack: 99,
+    iconPath: '/assets/icons/icon_spider_silk.png',
+    description: 'Strong ivory webbing spun by Cavern Spiders. Ideal for sturdy sword wraps, bowstrings, and sutures.',
   },
   wild_hide: {
     id: 'wild_hide',

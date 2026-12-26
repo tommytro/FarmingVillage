@@ -22,7 +22,7 @@ import { TOWN_CENTER_TX, TOWN_CENTER_TY } from './storage';
 export type VillagerGender = 'female' | 'male';
 export type VillagerLifeStage = 'baby' | 'child' | 'teenager' | 'adult';
 export type VillagerTraitId = 'sturdy_mason' | 'green_thumb' | 'keen_forester' | 'gentle_hands' | 'stalwart_heart';
-export type TownTaskCategory = 'build' | 'farm' | 'gather' | 'guard';
+export type TownTaskCategory = 'build' | 'farm' | 'gather' | 'mine' | 'guard';
 export type VillagerRoleId = TownTaskCategory | 'healer';
 export type TaskPriority = 'high' | 'normal' | 'off';
 export type VillagerStatus = 'captive' | 'visiting' | 'resident';
@@ -38,6 +38,9 @@ export type VillagerActivityKind =
   | 'farm_harvest'
   | 'gather_work'
   | 'gather_return'
+  | 'cave_travel_to'
+  | 'cave_mine_inside'
+  | 'cave_return'
   | 'guard_fight';
 
 export interface VillagerTraitDef {
@@ -119,6 +122,12 @@ export const TOWN_TASK_LIST: readonly TownTaskMeta[] = [
     description: 'Gather timber logs & wild berries along the clearing rim into Town Chests.',
   },
   {
+    id: 'mine',
+    name: 'Cave Mining',
+    shortName: 'Mine',
+    description: 'Travel to claimed Permanent Cave Ore Seams, mine rare ores, and haul them back to Town Chests.',
+  },
+  {
     id: 'guard',
     name: 'Village Guard',
     shortName: 'Guard',
@@ -152,8 +161,20 @@ export interface VillagerRoleSkills {
   build: number;
   farm: number;
   gather: number;
+  mine: number;
   guard: number;
   healer: number;
+}
+
+export interface ClaimedCaveSeam {
+  readonly caveId: string;
+  readonly caveName: string;
+  readonly entranceTx: number;
+  readonly entranceTy: number;
+  readonly seamTx: number;
+  readonly seamTy: number;
+  readonly oreItemId: ItemId;
+  readonly oreLabel: string;
 }
 
 export interface VillagerCarryStack {
@@ -189,6 +210,10 @@ export interface VillagerRecord {
   targetChestId: string | null;
   targetPlotKey: string | null;
   targetEnemyId: string | null;
+  targetCaveId: string | null;
+  inCaveId: string | null;
+  caveTx: number;
+  caveTy: number;
   carryItem: VillagerCarryStack | null;
   workTimer: number;
   idleTimer: number;
@@ -222,6 +247,7 @@ export interface VillagersSaveState {
   taskPriorities: Record<TownTaskCategory, TaskPriority>;
   nextRecruitIndex: number;
   visitorArrivalTimer: number;
+  claimedCaveSeams?: ClaimedCaveSeam[];
 }
 
 export interface VillagerWorldEvent {
@@ -297,8 +323,11 @@ export class VillagerManager {
     build: 'high',
     farm: 'normal',
     gather: 'normal',
+    mine: 'high',
     guard: 'normal',
   };
+  private claimedCaveSeams: ClaimedCaveSeam[] = [];
+  private caveSeamCursor = 0;
   private nextRecruitIndex = 0;
   private visitorArrivalTimer = 10;
   private gatherSpotCursor = 0;
@@ -329,16 +358,30 @@ export class VillagerManager {
     this.captiveSpawnTy = ty;
   }
 
+  registerClaimedCaveSeam(seam: ClaimedCaveSeam): boolean {
+    if (this.claimedCaveSeams.some((s) => s.caveId === seam.caveId)) return false;
+    this.claimedCaveSeams.push(seam);
+    this.emit();
+    return true;
+  }
+
+  getClaimedCaveSeams(): readonly ClaimedCaveSeam[] {
+    return this.claimedCaveSeams;
+  }
+
   reset(captiveSpawn?: { tx: number; ty: number }): void {
     if (captiveSpawn) {
       this.captiveSpawnTx = captiveSpawn.tx;
       this.captiveSpawnTy = captiveSpawn.ty;
     }
     this.villagers.length = 0;
+    this.claimedCaveSeams = [];
+    this.caveSeamCursor = 0;
     this.taskPriorities = {
       build: 'high',
       farm: 'normal',
       gather: 'normal',
+      mine: 'high',
       guard: 'normal',
     };
     this.nextRecruitIndex = 0;
@@ -365,7 +408,7 @@ export class VillagerManager {
         giftsReceived: 0,
         rescuedFromWild: true,
         tintHex: 0xffffff,
-        roleSkills: { build: 0, farm: 10, gather: 5, guard: 0, healer: 35 },
+        roleSkills: { build: 0, farm: 10, gather: 5, mine: 0, guard: 0, healer: 35 },
       }),
     );
     this.emit();
@@ -374,7 +417,14 @@ export class VillagerManager {
   private createRecord(s: VillagerSaveRecord): VillagerRecord {
     return {
       ...s,
-      roleSkills: { ...s.roleSkills },
+      roleSkills: {
+        build: s.roleSkills?.build ?? 0,
+        farm: s.roleSkills?.farm ?? 0,
+        gather: s.roleSkills?.gather ?? 0,
+        mine: s.roleSkills?.mine ?? 0,
+        guard: s.roleSkills?.guard ?? 0,
+        healer: s.roleSkills?.healer ?? 0,
+      },
       activity: s.status === 'captive' ? 'captive' : s.status === 'visiting' ? 'visiting' : 'idle',
       taskLabel:
         s.status === 'captive'
@@ -388,6 +438,10 @@ export class VillagerManager {
       targetChestId: null,
       targetPlotKey: null,
       targetEnemyId: null,
+      targetCaveId: null,
+      inCaveId: null,
+      caveTx: 0,
+      caveTy: 0,
       carryItem: null,
       workTimer: 0,
       idleTimer: 1.5,
@@ -581,6 +635,7 @@ export class VillagerManager {
     let best: VillagerRecord | null = null;
     let bestD = maxDist;
     for (const v of this.villagers) {
+      if (v.inCaveId) continue;
       const d = Math.hypot(v.tx - playerTx, v.ty - playerTy);
       if (d < bestD) {
         bestD = d;
@@ -704,6 +759,7 @@ export class VillagerManager {
             build: tpl.trait === 'sturdy_mason' ? 20 : 0,
             farm: tpl.trait === 'green_thumb' ? 20 : 0,
             gather: tpl.trait === 'keen_forester' ? 20 : 0,
+            mine: 0,
             guard: tpl.trait === 'stalwart_heart' ? 20 : 0,
             healer: tpl.trait === 'gentle_hands' ? 20 : 0,
           },
@@ -1037,6 +1093,82 @@ export class VillagerManager {
           break;
         }
 
+        case 'cave_travel_to': {
+          const seam = this.claimedCaveSeams.find((s) => s.caveId === v.targetCaveId);
+          if (!seam) {
+            v.activity = 'idle';
+            v.targetCaveId = null;
+            v.idleTimer = 1.0;
+            break;
+          }
+          const arrived = this.moveToward(v, seam.entranceTx, seam.entranceTy, 2.35, dt, resolveMove);
+          if (arrived) {
+            v.activity = 'cave_mine_inside';
+            v.inCaveId = seam.caveId;
+            v.caveTx = seam.seamTx + 1.1;
+            v.caveTy = seam.seamTy + 0.8;
+            v.workTimer = 7.5 / this.getWorkSpeed(v, 'mine');
+            v.taskLabel = `Mining ${seam.oreLabel} (${seam.caveName})`;
+            this.emit();
+          }
+          break;
+        }
+
+        case 'cave_mine_inside': {
+          const seam = this.claimedCaveSeams.find((s) => s.caveId === v.inCaveId);
+          if (!seam) {
+            v.inCaveId = null;
+            v.targetCaveId = null;
+            v.activity = 'idle';
+            v.idleTimer = 1.0;
+            break;
+          }
+          v.workTimer -= dt;
+          if (v.workTimer <= 0) {
+            v.tx = seam.entranceTx;
+            v.ty = seam.entranceTy;
+            v.inCaveId = null;
+            v.carryItem = { itemId: seam.oreItemId, count: 3 };
+            v.activity = 'cave_return';
+            v.taskLabel = `Hauling ${seam.oreLabel} to Town`;
+            const dropChest = storage.getOverworldChests()[0];
+            v.targetTx = dropChest ? dropChest.tx : TOWN_CENTER_TX + 0.4;
+            v.targetTy = dropChest ? dropChest.ty + 0.5 : TOWN_CENTER_TY + 0.6;
+            this.emit();
+          }
+          break;
+        }
+
+        case 'cave_return': {
+          const arrived = this.moveToward(v, v.targetTx, v.targetTy, 2.2, dt, resolveMove);
+          if (arrived) {
+            const carried = v.carryItem;
+            const seam = this.claimedCaveSeams.find((s) => s.caveId === v.targetCaveId);
+            v.carryItem = null;
+            v.targetCaveId = null;
+            if (carried) {
+              v.roleSkills.mine += 12;
+              const left = storage.addItemToTownChests(carried.itemId, carried.count);
+              events.push({
+                type: 'gathered_resource',
+                villagerId: v.id,
+                villagerName: v.name,
+                tx: v.tx,
+                ty: v.ty,
+                itemId: carried.itemId,
+                count: carried.count,
+                drops: left > 0 ? [{ itemId: carried.itemId, count: left }] : [],
+                message: `${v.name} hauled ${carried.count}× ${getItemDef(carried.itemId).name} from ${seam?.caveName ?? 'a cave'} into Town Storage!`,
+              });
+            }
+            v.activity = 'idle';
+            v.taskLabel = 'Resting at Camp';
+            v.idleTimer = 3.5;
+            this.emit();
+          }
+          break;
+        }
+
         case 'idle':
         default: {
           // Gently walk toward idle spot first
@@ -1073,7 +1205,7 @@ export class VillagerManager {
   ): boolean {
     const tiers: TaskPriority[] = ['high', 'normal'];
     for (const tier of tiers) {
-      for (const cat of ['guard', 'build', 'farm', 'gather'] as TownTaskCategory[]) {
+      for (const cat of ['guard', 'build', 'mine', 'farm', 'gather'] as TownTaskCategory[]) {
         if (this.taskPriorities[cat] !== tier) continue;
         if (cat === 'guard') {
           const threat = this.findTownThreat(v, enemies);
@@ -1124,6 +1256,16 @@ export class VillagerManager {
             v.targetPlotKey = `${dry.tileTx},${dry.tileTy}`;
             v.workTimer = 0.75 / this.getWorkSpeed(v, 'farm');
             v.taskLabel = 'Watering Farmland';
+            return true;
+          }
+        } else if (cat === 'mine') {
+          if (this.claimedCaveSeams.length > 0) {
+            const seam = this.claimedCaveSeams[this.caveSeamCursor++ % this.claimedCaveSeams.length];
+            v.activity = 'cave_travel_to';
+            v.targetCaveId = seam.caveId;
+            v.targetTx = seam.entranceTx;
+            v.targetTy = seam.entranceTy;
+            v.taskLabel = `Heading to ${seam.caveName}`;
             return true;
           }
         } else if (cat === 'gather') {
@@ -1205,6 +1347,7 @@ export class VillagerManager {
       taskPriorities: { ...this.taskPriorities },
       nextRecruitIndex: this.nextRecruitIndex,
       visitorArrivalTimer: this.visitorArrivalTimer,
+      claimedCaveSeams: this.claimedCaveSeams.map((s) => ({ ...s })),
     };
   }
 
@@ -1221,8 +1364,11 @@ export class VillagerManager {
       build: saved.taskPriorities?.build ?? 'high',
       farm: saved.taskPriorities?.farm ?? 'normal',
       gather: saved.taskPriorities?.gather ?? 'normal',
+      mine: saved.taskPriorities?.mine ?? 'high',
       guard: saved.taskPriorities?.guard ?? 'normal',
     };
+    this.claimedCaveSeams = Array.isArray(saved.claimedCaveSeams) ? saved.claimedCaveSeams.map((s) => ({ ...s })) : [];
+    this.caveSeamCursor = 0;
     this.nextRecruitIndex = Math.max(0, Math.floor(saved.nextRecruitIndex ?? 0));
     this.visitorArrivalTimer = typeof saved.visitorArrivalTimer === 'number' ? saved.visitorArrivalTimer : 10;
     this.emit();

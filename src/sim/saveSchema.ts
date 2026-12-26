@@ -76,7 +76,7 @@ export interface FarmingSaveState {
 export interface StorageChestSaveState {
   id: string;
   label: string;
-  scene: 'overworld' | 'interior';
+  scene: 'overworld' | 'interior' | 'cave';
   tx: number;
   ty: number;
   slots: Array<ItemStack | null>;
@@ -111,6 +111,13 @@ export interface MapDiscoverySaveState {
   nextPinCounter: number;
 }
 
+export interface CaveSaveState {
+  minedNodeIds: string[];
+  enemies: EnemySaveState[];
+  /** True once the player claims this cave's Permanent Infinite Ore Seam for villagers */
+  seamClaimed?: boolean;
+}
+
 export interface WorldSaveState {
   /** Base map props permanently cleared (trees/stumps/rocks/ore/logs/bushes/mushrooms/ferns) */
   removedPropIds: string[];
@@ -137,6 +144,8 @@ export interface WorldSaveState {
   banditGateOpen?: boolean;
   /** IDs of all swung-open Fortress Gates (supports multiple Timber & Stone Fortresses) */
   openGateIds?: string[];
+  /** Per-cave persistent state (mined rare ore veins + cave monster HP/respawns) */
+  caves?: Record<string, CaveSaveState>;
   /** Map grid width for forward-compatible world-expansion migration (56 -> 120 -> 180) */
   mapWidth?: number;
   /** Deterministic shareable seed & generator version for procedural world reconstruction */
@@ -160,9 +169,11 @@ export interface PlayerSaveState {
   tx: number;
   ty: number;
   facing: FacingDir;
-  scene: 'overworld' | 'interior';
+  scene: 'overworld' | 'interior' | 'cave';
   /** Present when saved inside a building interior so reload wires the exact return doorway */
   interiorBuildingId?: string;
+  /** Present when saved inside a procedural cave so reload places the player right back underground */
+  caveId?: string;
   hp?: number;
   maxHp?: number;
   level?: number;

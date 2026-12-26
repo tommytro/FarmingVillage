@@ -5,7 +5,7 @@ import type { MapDiscoverySaveState } from './saveSchema';
  * Zero PixiJS / DOM dependencies — multiplayer & chunk-streamed open-world ready!
  */
 
-export type PoiCategory = 'settlement' | 'landmark' | 'danger' | 'resource' | 'wildlife';
+export type PoiCategory = 'settlement' | 'landmark' | 'danger' | 'resource' | 'wildlife' | 'cave';
 
 export interface WorldPoiDef {
   readonly id: string;

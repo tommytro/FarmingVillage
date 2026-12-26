@@ -28,6 +28,10 @@ export type EnvPropKind =
   | 'stoneGateClosed'
   | 'stoneGateOpen'
   | 'banditTreasureChest'
+  | 'caveEntranceMossy'
+  | 'caveEntranceCrag'
+  | 'mountainCragMossy'
+  | 'mountainCragSlate'
   | 'pondCattails'
   | 'pondLilyPads'
   | 'boulderCluster'
@@ -68,6 +72,10 @@ export interface EnvTextureSet {
   stoneGateClosed: Texture;
   stoneGateOpen: Texture;
   banditTreasureChest: Texture;
+  caveEntranceMossy: Texture;
+  caveEntranceCrag: Texture;
+  mountainCragMossy: Texture;
+  mountainCragSlate: Texture;
   pondCattails: Texture;
   pondLilyPads: Texture;
   forestPond: Texture;
@@ -287,6 +295,28 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
   });
 
   const banditTreasureChest = buildSpriteTextureFromImage(atlas.banditTreasureChest, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
+  const caveEntranceMossy = buildSpriteTextureFromImage(atlas.caveEntranceMossy, {
+    seasonFoliage: season,
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
+  const caveEntranceCrag = buildSpriteTextureFromImage(atlas.caveEntranceCrag, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
+  const mountainCragMossy = buildSpriteTextureFromImage(atlas.mountainCragMossy, {
+    seasonFoliage: season,
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
+  const mountainCragSlate = buildSpriteTextureFromImage(atlas.mountainCragSlate, {
     winterRoofSnow: isWinter,
     groundContactAO: true,
   });
@@ -783,6 +813,34 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
       maxCastHeight: 24,
       southShadowDepth: 5,
     }),
+    caveEntranceMossy: buildGroundShadowAsset(atlas.caveEntranceMossy, 0.5, 0.88, {
+      mode: 'grounded',
+      sunDx: 0.34,
+      sunDy: 0.18,
+      maxCastHeight: 88,
+      southShadowDepth: 10,
+    }),
+    caveEntranceCrag: buildGroundShadowAsset(atlas.caveEntranceCrag, 0.5, 0.88, {
+      mode: 'grounded',
+      sunDx: 0.34,
+      sunDy: 0.18,
+      maxCastHeight: 96,
+      southShadowDepth: 11,
+    }),
+    mountainCragMossy: buildGroundShadowAsset(atlas.mountainCragMossy, 0.5, 0.88, {
+      mode: 'grounded',
+      sunDx: 0.34,
+      sunDy: 0.18,
+      maxCastHeight: 98,
+      southShadowDepth: 10,
+    }),
+    mountainCragSlate: buildGroundShadowAsset(atlas.mountainCragSlate, 0.5, 0.88, {
+      mode: 'grounded',
+      sunDx: 0.34,
+      sunDy: 0.18,
+      maxCastHeight: 106,
+      southShadowDepth: 12,
+    }),
     pondCattails: buildGroundShadowAsset(atlas.pondCattails, 0.5, 0.9, {
       mode: 'grounded',
       sunDx: 0.3,
@@ -822,6 +880,10 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     stoneGateClosed,
     stoneGateOpen,
     banditTreasureChest,
+    caveEntranceMossy,
+    caveEntranceCrag,
+    mountainCragMossy,
+    mountainCragSlate,
     pondCattails,
     pondLilyPads,
     forestPond,

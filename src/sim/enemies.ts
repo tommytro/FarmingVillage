@@ -22,7 +22,10 @@ export type EnemyKind =
   | 'bandit_archer'
   | 'bandit_knight'
   | 'bandit_crossbowman'
-  | 'bandit_king';
+  | 'bandit_king'
+  | 'cave_slime'
+  | 'cave_goblin'
+  | 'cave_spider';
 
 export type EnemyAiState = 'patrol' | 'chase' | 'windup' | 'lunge' | 'staggered' | 'returning' | 'dead';
 
@@ -236,6 +239,66 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
       { itemId: 'roasted_meat', count: 2 },
     ],
   },
+  cave_slime: {
+    kind: 'cave_slime',
+    name: 'Cave Slime',
+    maxHp: 38,
+    damage: 9,
+    xpReward: 24,
+    patrolSpeed: 1.1,
+    chaseSpeed: 2.15,
+    aggroRange: 5.5,
+    attackRange: 1.55,
+    windupSec: 0.56,
+    attackCooldownSec: 1.35,
+    leashRange: 10.5,
+    respawnSec: 110,
+    colliderRx: 12,
+    colliderRy: 6,
+    drops: [{ itemId: 'slime_gel', count: 2 }],
+  },
+  cave_goblin: {
+    kind: 'cave_goblin',
+    name: 'Cave Goblin',
+    maxHp: 48,
+    damage: 13,
+    xpReward: 34,
+    patrolSpeed: 1.75,
+    chaseSpeed: 3.45,
+    aggroRange: 6.4,
+    attackRange: 1.7,
+    windupSec: 0.42,
+    attackCooldownSec: 1.05,
+    leashRange: 12.0,
+    respawnSec: 120,
+    colliderRx: 11,
+    colliderRy: 5.5,
+    drops: [
+      { itemId: 'silver_ore', count: 1 },
+      { itemId: 'wild_hide', count: 1 },
+    ],
+  },
+  cave_spider: {
+    kind: 'cave_spider',
+    name: 'Cavern Spider',
+    maxHp: 44,
+    damage: 15,
+    xpReward: 38,
+    patrolSpeed: 2.0,
+    chaseSpeed: 3.85,
+    aggroRange: 6.8,
+    attackRange: 1.65,
+    windupSec: 0.4,
+    attackCooldownSec: 1.0,
+    leashRange: 12.5,
+    respawnSec: 120,
+    colliderRx: 13,
+    colliderRy: 6.5,
+    drops: [
+      { itemId: 'spider_silk', count: 2 },
+      { itemId: 'raw_meat', count: 1 },
+    ],
+  },
 };
 
 export interface EnemyInstance {
@@ -411,9 +474,11 @@ export class EnemyManager {
     playerAlive: boolean,
     resolveMove: (tx: number, ty: number, fromTx?: number, fromTy?: number) => { tx: number; ty: number },
     findSafeSpawn?: (tx: number, ty: number) => { tx: number; ty: number },
+    enforceCampSanctuary = true,
   ): EnemyStrikeEvent[] {
     const strikes: EnemyStrikeEvent[] = [];
     const playerInCampSanctuary =
+      enforceCampSanctuary &&
       Math.hypot(playerTx - CAMP_SAFE_CENTER_TX, playerTy - CAMP_SAFE_CENTER_TY) < CAMP_SAFE_RADIUS_TILES;
 
     for (const e of this.enemies) {
@@ -585,7 +650,10 @@ export class EnemyManager {
           // Prevent crossing into central camp clearing sanctuary
           const candTx = e.tx + nx * def.chaseSpeed * dt;
           const candTy = e.ty + ny * def.chaseSpeed * dt;
-          if (Math.hypot(candTx - CAMP_SAFE_CENTER_TX, candTy - CAMP_SAFE_CENTER_TY) >= CAMP_SAFE_RADIUS_TILES) {
+          if (
+            !enforceCampSanctuary ||
+            Math.hypot(candTx - CAMP_SAFE_CENTER_TX, candTy - CAMP_SAFE_CENTER_TY) >= CAMP_SAFE_RADIUS_TILES
+          ) {
             const moved = resolveMove(candTx, candTy, e.tx, e.ty);
             e.tx = moved.tx;
             e.ty = moved.ty;
@@ -621,7 +689,10 @@ export class EnemyManager {
         const rad = 0.8 + Math.random() * 1.8;
         const candTx = e.homeTx + Math.cos(angle) * rad;
         const candTy = e.homeTy + Math.sin(angle) * rad;
-        if (Math.hypot(candTx - CAMP_SAFE_CENTER_TX, candTy - CAMP_SAFE_CENTER_TY) >= CAMP_SAFE_RADIUS_TILES + 0.6) {
+        if (
+          !enforceCampSanctuary ||
+          Math.hypot(candTx - CAMP_SAFE_CENTER_TX, candTy - CAMP_SAFE_CENTER_TY) >= CAMP_SAFE_RADIUS_TILES + 0.6
+        ) {
           e.patrolTargetTx = candTx;
           e.patrolTargetTy = candTy;
         }

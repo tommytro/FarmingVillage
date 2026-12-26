@@ -81,6 +81,30 @@ export class EnemyRenderer {
           shadow: { rx: 16, ry: 7.2, offsetX: 0, offsetY: -1, alpha: 0.42 },
         }),
       },
+      cave_slime: {
+        se: buildSpriteTextureFromImage(atlas.enemySlimeSE, {
+          shadow: { rx: 12, ry: 5, offsetX: 0, offsetY: -1, alpha: 0.34 },
+        }),
+        ne: buildSpriteTextureFromImage(atlas.enemySlimeNE, {
+          shadow: { rx: 12, ry: 5, offsetX: 0, offsetY: -1, alpha: 0.34 },
+        }),
+      },
+      cave_goblin: {
+        se: buildSpriteTextureFromImage(atlas.enemyGoblinSE, {
+          shadow: { rx: 10, ry: 4.5, offsetX: 0, offsetY: -1, alpha: 0.36 },
+        }),
+        ne: buildSpriteTextureFromImage(atlas.enemyGoblinNE, {
+          shadow: { rx: 10, ry: 4.5, offsetX: 0, offsetY: -1, alpha: 0.36 },
+        }),
+      },
+      cave_spider: {
+        se: buildSpriteTextureFromImage(atlas.enemySpiderSE, {
+          shadow: { rx: 13, ry: 5.5, offsetX: 0, offsetY: -1, alpha: 0.36 },
+        }),
+        ne: buildSpriteTextureFromImage(atlas.enemySpiderNE, {
+          shadow: { rx: 13, ry: 5.5, offsetX: 0, offsetY: -1, alpha: 0.36 },
+        }),
+      },
     };
     this.overlayGfx.zIndex = 999998;
     this.hostLayer.addChild(this.overlayGfx);
@@ -129,9 +153,12 @@ export class EnemyRenderer {
               : e.kind === 'bandit_scout' ||
                   e.kind === 'bandit_swordsman' ||
                   e.kind === 'bandit_archer' ||
-                  e.kind === 'bandit_crossbowman'
+                  e.kind === 'bandit_crossbowman' ||
+                  e.kind === 'cave_goblin'
                 ? 0.83
-                : 0.77;
+                : e.kind === 'cave_slime' || e.kind === 'cave_spider'
+                  ? 0.78
+                  : 0.77;
         spr.anchor.set(0.5, anchorY);
         this.hostLayer.addChild(spr);
         vis = { sprite: spr };
@@ -176,9 +203,15 @@ export class EnemyRenderer {
             ? 66
             : e.kind === 'bandit_knight'
               ? 56
-              : e.kind === 'wild_boar' || e.kind === 'highland_wolf'
-                ? 32
-                : 46),
+              : e.kind === 'cave_goblin'
+                ? 42
+                : e.kind === 'cave_spider'
+                  ? 30
+                  : e.kind === 'cave_slime'
+                    ? 28
+                    : e.kind === 'wild_boar' || e.kind === 'highland_wolf'
+                      ? 32
+                      : 46),
       );
 
       // 1. Telegraphed Attack Windup Warning (`!` glint + expanding parry/dodge ring!)

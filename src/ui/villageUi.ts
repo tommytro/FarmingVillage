@@ -187,14 +187,21 @@ export class VillageUi {
 
     // Render Task Board Priority Rows
     this.taskListEl.innerHTML = '';
+    const claimedSeams = this.villagers.getClaimedCaveSeams();
     for (const task of TOWN_TASK_LIST) {
       const curPrio = this.villagers.taskPriorities[task.id];
+      const extraDesc =
+        task.id === 'mine'
+          ? claimedSeams.length > 0
+            ? ` (Claimed: ${claimedSeams.length} seam${claimedSeams.length === 1 ? '' : 's'} — ${claimedSeams.map((s) => s.oreLabel).join(', ')})`
+            : ' (Claim a Permanent Ore Seam inside a cave with E first!)'
+          : '';
       const row = document.createElement('div');
       row.className = 'village-task-row';
       row.innerHTML = `
         <div class="village-task-info">
           <div class="village-task-name">${task.name}</div>
-          <div class="village-task-desc">${task.description}</div>
+          <div class="village-task-desc">${task.description}${extraDesc}</div>
         </div>
         <div class="village-prio-group" data-cat="${task.id}">
           ${(['high', 'normal', 'off'] as TaskPriority[])
@@ -233,6 +240,7 @@ export class VillageUi {
         const bLvl = getRoleLevel(v.roleSkills.build);
         const fLvl = getRoleLevel(v.roleSkills.farm);
         const gLvl = getRoleLevel(v.roleSkills.gather);
+        const mLvl = getRoleLevel(v.roleSkills.mine);
         const grdLvl = getRoleLevel(v.roleSkills.guard);
         const card = document.createElement('div');
         card.className = `village-roster-card${v.status === 'visiting' ? ' is-visitor' : ''}`;
@@ -254,6 +262,7 @@ export class VillageUi {
                 <span>Build: ${bLvl.rankName}</span>
                 <span>Farm: ${fLvl.rankName}</span>
                 <span>Gather: ${gLvl.rankName}</span>
+                <span>Mine: ${mLvl.rankName}</span>
                 <span>Guard: ${grdLvl.rankName}</span>
               </div>
             </div>

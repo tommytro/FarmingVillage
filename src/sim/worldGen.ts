@@ -1,3 +1,4 @@
+import type { CaveEntranceSpec, CaveTier } from './caveGen';
 import type { EnemyKind } from './enemies';
 import type { ItemId } from './items';
 import type { WorldPoiDef } from './worldMapState';
@@ -23,7 +24,7 @@ import type { WorldPoiDef } from './worldMapState';
  *     `LootChestSpec[]`, `WallColliderRect[]` & Shoreline/Forest Ecology
  */
 
-export const WORLD_GEN_VERSION = 2;
+export const WORLD_GEN_VERSION = 3;
 export const DEFAULT_WORLD_WIDTH = 180;
 export const DEFAULT_WORLD_HEIGHT = 180;
 export const DEFAULT_WORLD_CENTER_TX = 90;
@@ -139,6 +140,10 @@ export type WorldPropKind =
   | 'stoneGateClosed'
   | 'stoneGateOpen'
   | 'banditTreasureChest'
+  | 'caveEntranceMossy'
+  | 'caveEntranceCrag'
+  | 'mountainCragMossy'
+  | 'mountainCragSlate'
   | 'pondCattails'
   | 'pondLilyPads'
   | 'boulderCluster'
@@ -247,6 +252,8 @@ export interface GeneratedWorldBlueprint {
   readonly enemySpawns: readonly EnemySpawnSpec[];
   readonly lootChests: readonly LootChestSpec[];
   readonly captiveSpawn: CaptiveSpawnSpec;
+  /** Procedurally placed enterable rocky Cave Outcroppings across the valley */
+  readonly caveEntrances: readonly CaveEntranceSpec[];
   readonly pois: readonly WorldPoiDef[];
 }
 
@@ -1455,6 +1462,174 @@ export function generateWorldBlueprint(
   );
 
   // =========================================================================
+  // 4B. PROCEDURAL ENTERABLE CAVE OUTCROPPINGS (SMALL TO VERY EXPANSIVE!)
+  // =========================================================================
+  const caveCount = rng.int(3, 5);
+  const caveEntrances: CaveEntranceSpec[] = [];
+  const tierPool: readonly CaveTier[] = ['mossy_grotto', 'winding_mine', 'crystal_cavern', 'abyssal_depths'];
+  const seamRolls: boolean[] = [];
+
+  for (let ci = 0; ci < caveCount; ci++) {
+    const isStarterGrotto = ci === 0;
+    const tier: CaveTier = isStarterGrotto
+      ? 'mossy_grotto'
+      : ci === 1
+        ? rng.next() < 0.5
+          ? 'abyssal_depths'
+          : 'crystal_cavern'
+        : rng.pick(tierPool);
+    const propKind: 'caveEntranceMossy' | 'caveEntranceCrag' =
+      tier === 'crystal_cavern' || tier === 'abyssal_depths'
+        ? 'caveEntranceCrag'
+        : isStarterGrotto
+          ? 'caveEntranceMossy'
+          : rng.next() < 0.5
+            ? 'caveEntranceCrag'
+            : 'caveEntranceMossy';
+    const seamChance =
+      tier === 'abyssal_depths' ? 1.0 : tier === 'crystal_cavern' ? 0.85 : tier === 'winding_mine' ? 0.7 : 0.5;
+    seamRolls.push(rng.next() < seamChance);
+
+    const caveAngle = baseRotation + Math.PI * 0.16 + (ci / caveCount) * Math.PI * 2;
+    const loc = placeInSector(
+      caveAngle,
+      0.42,
+      isStarterGrotto ? 0.28 : 0.52,
+      isStarterGrotto ? 0.44 : 0.84,
+      9.8,
+      false,
+    );
+    const caveId = `cave-${ci + 1}`;
+    const dir = compassLabelFromScreen(loc.dxScr, loc.dyScr);
+    const caveName =
+      tier === 'abyssal_depths'
+        ? `${dir} Abyssal Depths`
+        : tier === 'crystal_cavern'
+          ? `${dir} Crystal Cavern`
+          : tier === 'winding_mine'
+            ? `${dir} Silver Vein Mine`
+            : `${dir} Mossy Grotto`;
+    const exitReturnTx = Math.round((loc.tx + 1.6) * 10) / 10;
+    const exitReturnTy = Math.round((loc.ty + 1.6) * 10) / 10;
+
+    // Bright dirt doorway apron in front (SE), lush natural moss behind the mountain ridge!
+    clearingPads.push({ cx: loc.tx + 1.8, cy: loc.ty + 1.8, rx: 3.3, ry: 3.0, stoneCore: true });
+    treeExclusionCircles.push({ cx: loc.tx - 0.6, cy: loc.ty - 0.6, rx: 7.4, ry: 7.4 });
+    roads.push(...buildCurvedRoad(rng, cx, cy, exitReturnTx, exitReturnTy, 0, 0.14));
+
+    // Crescent Highland Mountain Ridge embracing every cave entrance!
+    const ridgeKind: 'mountainCragMossy' | 'mountainCragSlate' =
+      propKind === 'caveEntranceCrag' ? 'mountainCragSlate' : 'mountainCragMossy';
+    const ridgeOcclude =
+      ridgeKind === 'mountainCragSlate'
+        ? { dx: -96, dy: -136, w: 192, h: 108 }
+        : { dx: -92, dy: -124, w: 184, h: 98 };
+
+    // Center-back peak + seamless left/right shoulders
+    structureProps.push(
+      {
+        id: `${caveId}-ridge-center`,
+        kind: ridgeKind,
+        tx: loc.tx - 1.5,
+        ty: loc.ty - 1.5,
+        anchorX: 0.5,
+        anchorY: 0.88,
+        depthBias: 95,
+        occluder: true,
+        occludeBox: ridgeOcclude,
+      },
+      {
+        id: `${caveId}-ridge-left`,
+        kind: ridgeKind,
+        tx: loc.tx - 2.35,
+        ty: loc.ty - 0.45,
+        anchorX: 0.5,
+        anchorY: 0.88,
+        flipX: true,
+        depthBias: 95,
+        occluder: true,
+        occludeBox: ridgeOcclude,
+      },
+      {
+        id: `${caveId}-ridge-right`,
+        kind: ridgeKind,
+        tx: loc.tx - 0.45,
+        ty: loc.ty - 2.35,
+        anchorX: 0.5,
+        anchorY: 0.88,
+        depthBias: 95,
+        occluder: true,
+        occludeBox: ridgeOcclude,
+      },
+    );
+    // Larger expansive caves get an extra towering rear summit peak!
+    if (tier === 'crystal_cavern' || tier === 'abyssal_depths') {
+      structureProps.push({
+        id: `${caveId}-ridge-summit`,
+        kind: ridgeKind,
+        tx: loc.tx - 2.6,
+        ty: loc.ty - 2.5,
+        anchorX: 0.5,
+        anchorY: 0.88,
+        depthBias: 85,
+        occluder: true,
+        occludeBox: ridgeOcclude,
+      });
+    }
+
+    structureProps.push({
+      id: caveId,
+      kind: propKind,
+      tx: loc.tx,
+      ty: loc.ty,
+      anchorX: 0.5,
+      anchorY: 0.88,
+      depthBias: 110,
+      occluder: true,
+      occludeBox:
+        propKind === 'caveEntranceCrag'
+          ? { dx: -92, dy: -136, w: 184, h: 102 }
+          : { dx: -90, dy: -128, w: 180, h: 96 },
+    });
+
+    caveEntrances.push({
+      id: caveId,
+      name: caveName,
+      tier,
+      caveSeed: `${seed}:${caveId}`,
+      propKind,
+      tx: loc.tx,
+      ty: loc.ty,
+      exitReturnTx,
+      exitReturnTy,
+      hasPermanentSeam: seamRolls[ci],
+    });
+
+    pois.push({
+      id: `poi-${caveId}`,
+      name: caveName,
+      description:
+        tier === 'abyssal_depths'
+          ? 'Sprawling subterranean labyrinth with dual Vaults, Crystal/Gold veins, and a Permanent Ore Seam!'
+          : tier === 'crystal_cavern'
+            ? 'Expansive crag cavern rich with Glowing Highland Crystals, Gold & dual Vaults.'
+            : tier === 'winding_mine'
+              ? 'Twisting subterranean mine yielding Silver, Gold, and rare Crystals guarded by Goblins & Spiders.'
+              : 'Cozy mossy hillside grotto near camp with Silver & Iron veins guarded by Slimes & Goblins.',
+      category: 'cave',
+      tx: loc.tx,
+      ty: loc.ty,
+      discoverRadius: 9.5,
+    });
+  }
+
+  // Guarantee at least one claimable Permanent Ore Seam exists per world seed!
+  if (caveEntrances.length > 0 && !caveEntrances.some((c) => c.hasPermanentSeam)) {
+    const lastIdx = caveEntrances.length - 1;
+    caveEntrances[lastIdx] = { ...caveEntrances[lastIdx], hasPermanentSeam: true };
+  }
+
+  // =========================================================================
   // 5. SEEDED RESOURCE NODES, SHORELINE CATTAILS/LILY PADS & CLEARING ACCENTS
   // =========================================================================
   let decorCounter = 0;
@@ -1504,6 +1679,42 @@ export function generateWorldBlueprint(
     });
     return true;
   };
+
+  // Frame every procedural cave mountain ridge with flanking boulders, alpine evergreens & mossy undergrowth!
+  for (const c of caveEntrances) {
+    // 2–3 flanking boulders hugging the outer mountain base (strictly clear of SE doorway!)
+    const boulderOffsets: ReadonlyArray<readonly [number, number]> = [
+      [-2.9, 0.55],
+      [0.65, -2.9],
+      [-1.45, 0.95],
+    ];
+    for (const [ox, oy] of boulderOffsets) {
+      const bx = c.tx + ox;
+      const by = c.ty + oy;
+      if (Math.hypot(bx - c.exitReturnTx, by - c.exitReturnTy) < 2.2) continue;
+      tryAddDecor('boulderCluster', bx, by, 1.35);
+    }
+    // 2–3 alpine evergreens framing the upper-left & upper-right mountain shoulders
+    const pineOffsets: ReadonlyArray<readonly [number, number, WorldPropKind]> = [
+      [-3.6, -1.1, 'forestPine'],
+      [-1.0, -3.7, 'forestPine'],
+      [-3.1, -3.2, 'cypressTree'],
+    ];
+    for (const [ox, oy, pKind] of pineOffsets) {
+      tryAddDecor(pKind, c.tx + ox, c.ty + oy, 1.6);
+    }
+    // 3–4 ferns & mushrooms softening the transition from crag base into woodland floor
+    const floraOffsets: ReadonlyArray<readonly [number, number, WorldPropKind]> = [
+      [-2.0, 1.35, 'fernFlowers'],
+      [1.35, -1.75, 'fernFlowers'],
+      [-3.5, 0.2, 'mushrooms'],
+      [0.2, -3.4, 'mushrooms'],
+    ];
+    for (const [ox, oy, fKind] of floraOffsets) {
+      if (Math.hypot(c.tx + ox - c.exitReturnTx, c.ty + oy - c.exitReturnTy) < 1.8) continue;
+      tryAddDecor(fKind, c.tx + ox, c.ty + oy, 1.1);
+    }
+  }
 
   // Starter Clearing Rim Resources
   const starterRimItems: WorldPropKind[] = [
@@ -1690,6 +1901,7 @@ export function generateWorldBlueprint(
     enemySpawns: sanitizedEnemySpawns,
     lootChests,
     captiveSpawn: { id: 'villager-elara', name: 'Elara', tx: safeCaptive.tx, ty: safeCaptive.ty },
+    caveEntrances,
     pois,
   };
 }

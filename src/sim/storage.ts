@@ -43,15 +43,16 @@ export function isBanditLootChestId(id: string): boolean {
   return BANDIT_LOOT_CHEST_IDS.has(id) || id.startsWith('bandit-');
 }
 
-export function isInsideTownBoundary(tx: number, ty: number, scene: 'overworld' | 'interior'): boolean {
+export function isInsideTownBoundary(tx: number, ty: number, scene: 'overworld' | 'interior' | 'cave'): boolean {
   if (scene === 'interior') return true;
+  if (scene === 'cave') return false;
   return Math.hypot(tx - TOWN_CENTER_TX, ty - TOWN_CENTER_TY) <= TOWN_BOUNDARY_RADIUS_TILES;
 }
 
 export interface StorageChest {
   readonly id: string;
   label: string;
-  readonly scene: 'overworld' | 'interior';
+  readonly scene: 'overworld' | 'interior' | 'cave';
   /** Overworld tile center (for placed chests) or building anchor (for interior chests) */
   readonly tx: number;
   readonly ty: number;
@@ -162,6 +163,32 @@ export class StorageManager {
 
     if (remaining !== count) this.emit();
     return remaining;
+  }
+
+  /** Ensures a cave interior treasure chest exists cleanly (never auto-pulled as a town chest!) */
+  ensureCaveChest(
+    id: string,
+    label: string,
+    tx: number,
+    ty: number,
+    items: ReadonlyArray<readonly [ItemId, number]>,
+  ): StorageChest {
+    const existing = this.chests.get(id);
+    if (existing) return existing;
+    const chest: StorageChest = {
+      id,
+      label,
+      scene: 'cave',
+      tx,
+      ty,
+      slots: new Array(CHEST_SLOTS).fill(null),
+    };
+    this.chests.set(id, chest);
+    for (const [itemId, count] of items) {
+      this.addItemToChest(id, itemId, count);
+    }
+    this.emit();
+    return chest;
   }
 
   /** Seeds all Bandit Fortress & Camp Treasure Chests from the current seeded world blueprint! */

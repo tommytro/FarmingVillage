@@ -55,10 +55,18 @@ export class VillagerRenderer {
     }
   }
 
-  sync(villagers: readonly VillagerRecord[], timeSec: number, showDebugHitboxes: boolean): void {
+  sync(
+    villagers: readonly VillagerRecord[],
+    timeSec: number,
+    showDebugHitboxes: boolean,
+    caveIdFilter: string | null = null,
+  ): void {
     this.overlayGfx.clear();
 
-    const activeIds = new Set(villagers.map((v) => v.id));
+    const filtered = villagers.filter((v) =>
+      caveIdFilter === null ? !v.inCaveId : v.inCaveId === caveIdFilter,
+    );
+    const activeIds = new Set(filtered.map((v) => v.id));
     for (const [id, vis] of this.visuals) {
       if (!activeIds.has(id)) {
         vis.sprite.removeFromParent();
@@ -67,7 +75,7 @@ export class VillagerRenderer {
       }
     }
 
-    for (const v of villagers) {
+    for (const v of filtered) {
       let vis = this.visuals.get(v.id);
       if (!vis) {
         const spr = new Sprite(this.textures[v.gender].se);
@@ -84,18 +92,22 @@ export class VillagerRenderer {
       vis.sprite.texture = useNE ? texPair.ne : texPair.se;
       vis.sprite.scale.x = flipX ? -1 : 1;
 
-      const pos = tileToScreen(v.tx, v.ty, 0);
+      const drawTx = caveIdFilter !== null ? v.caveTx : v.tx;
+      const drawTy = caveIdFilter !== null ? v.caveTy : v.ty;
+      const pos = tileToScreen(drawTx, drawTy, 0);
       const isMoving =
         v.status !== 'captive' &&
         (v.activity === 'haul_pickup' ||
           v.activity === 'haul_deliver' ||
           v.activity === 'gather_return' ||
+          v.activity === 'cave_travel_to' ||
+          v.activity === 'cave_return' ||
           v.activity === 'guard_fight' ||
-          Math.hypot(v.targetTx - v.tx, v.targetTy - v.ty) > 0.35);
-      const bob = isMoving ? Math.abs(Math.sin(v.walkPhase)) * 1.9 : 0;
+          (caveIdFilter === null && Math.hypot(v.targetTx - v.tx, v.targetTy - v.ty) > 0.35));
+      const bob = isMoving ? Math.abs(Math.sin(v.walkPhase)) * 1.9 : v.activity === 'cave_mine_inside' ? Math.abs(Math.sin(timeSec * 6.5)) * 1.4 : 0;
       vis.sprite.x = Math.round(pos.x);
       vis.sprite.y = Math.round(pos.y - bob);
-      vis.sprite.zIndex = isoDepth(v.tx, v.ty, 0, 18);
+      vis.sprite.zIndex = isoDepth(drawTx, drawTy, 0, 18);
 
       vis.sprite.tint = v.hitFlashTimer > 0 ? 0xff8a80 : v.tintHex;
 

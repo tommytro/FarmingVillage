@@ -39,7 +39,7 @@ export interface MapSnapshot {
   playerTx: number;
   playerTy: number;
   playerFacing: FacingDir;
-  activeScene: 'overworld' | 'interior';
+  activeScene: 'overworld' | 'interior' | 'cave';
   locationLabel: string;
   buildings: BuildingManager;
   farm: FarmManager;
@@ -68,6 +68,7 @@ const POI_COLORS: Record<PoiCategory, string> = {
   danger: '#C24A44',
   resource: '#9E9C8E',
   wildlife: '#EAB444',
+  cave: '#92C8C8',
 };
 
 const POI_BADGE_LABELS: Record<PoiCategory, string> = {
@@ -76,6 +77,7 @@ const POI_BADGE_LABELS: Record<PoiCategory, string> = {
   danger: 'Bandits',
   resource: 'Ore',
   wildlife: 'Wilds',
+  cave: 'Cave',
 };
 
 /**
@@ -199,6 +201,7 @@ export class MapUi {
         <span><i class="map-dot dot-farm"></i> Farmland</span>
         <span><i class="map-dot dot-pin"></i> Custom Pin</span>
         <span><i class="map-dot dot-danger"></i> Bandits</span>
+        <span><i class="map-dot dot-cave"></i> Cave</span>
       </div>
     `;
 
@@ -564,7 +567,11 @@ export class MapUi {
         x,
         y,
         radius: 9,
-        title: isCaptive ? `${v.name} (Captive — Rescue!)` : `${v.name} (${trait.name})`,
+        title: isCaptive
+          ? `${v.name} (Captive — Rescue!)`
+          : v.inCaveId
+            ? `${v.name} (Mining Underground)`
+            : `${v.name} (${trait.name})`,
         detail: `${v.taskLabel} · Tile ${Math.floor(v.tx)}, ${Math.floor(v.ty)}`,
       });
     }

@@ -73,6 +73,28 @@ export const CRAFTING_RECIPES: readonly CraftingRecipe[] = [
     ],
     summary: 'Smelt raw hematite ironstone over hot oak embers into a usable Iron Ingot.',
   },
+  {
+    id: 'smelt_silver_campfire',
+    station: 'campfire',
+    outputItemId: 'silver_ingot',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'silver_ore', count: 2 },
+      { itemId: 'timber_log', count: 1 },
+    ],
+    summary: 'Smelt raw cave silver ore into a refined Silver Ingot.',
+  },
+  {
+    id: 'smelt_gold_campfire',
+    station: 'campfire',
+    outputItemId: 'gold_ingot',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'gold_ore', count: 2 },
+      { itemId: 'timber_log', count: 1 },
+    ],
+    summary: 'Smelt raw cavern gold ore into a gleaming Gold Ingot.',
+  },
 
   // Craftsman's Workbench Recipes (Storage, Iron Tool Upgrades, Backpack Expansion)
   {
@@ -98,6 +120,28 @@ export const CRAFTING_RECIPES: readonly CraftingRecipe[] = [
     summary: 'Refine raw iron ore into a solid Iron Ingot for upgraded tools.',
   },
   {
+    id: 'smelt_silver_workbench',
+    station: 'workbench',
+    outputItemId: 'silver_ingot',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'silver_ore', count: 2 },
+      { itemId: 'timber_log', count: 1 },
+    ],
+    summary: 'Refine raw cave silver ore into a lustrous Silver Ingot.',
+  },
+  {
+    id: 'smelt_gold_workbench',
+    station: 'workbench',
+    outputItemId: 'gold_ingot',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'gold_ore', count: 2 },
+      { itemId: 'timber_log', count: 1 },
+    ],
+    summary: 'Refine raw cave gold ore into a solid Gold Ingot.',
+  },
+  {
     id: 'craft_iron_sword',
     station: 'workbench',
     outputItemId: 'iron_sword',
@@ -108,6 +152,18 @@ export const CRAFTING_RECIPES: readonly CraftingRecipe[] = [
       { itemId: 'wild_hide', count: 2 },
     ],
     summary: 'Upgraded forged Highland longsword (15 Attack Power — nearly 2× starter sword!).',
+  },
+  {
+    id: 'craft_silver_sword',
+    station: 'workbench',
+    outputItemId: 'silver_sword',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'silver_ingot', count: 3 },
+      { itemId: 'highland_crystal', count: 1 },
+      { itemId: 'spider_silk', count: 2 },
+    ],
+    summary: 'Silver-edged crystal-pommel blade (20 Attack Power — forged from rare cave spoils!).',
   },
   {
     id: 'craft_iron_hammer',
