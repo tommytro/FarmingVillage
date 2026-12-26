@@ -558,7 +558,7 @@ export class Player {
     this.ghosts.push({ sprite: ghost, age: 0, life: 0.2 });
   }
 
-  update(dt: number, input: InputManager, world: WalkableWorld): void {
+  update(dt: number, input: InputManager, world: WalkableWorld, speedMult = 1.0): void {
     if (this.dodgeCooldown > 0) this.dodgeCooldown = Math.max(0, this.dodgeCooldown - dt);
     if (this.parryWindowTimer > 0) this.parryWindowTimer = Math.max(0, this.parryWindowTimer - dt);
     if (this.parryCooldown > 0) this.parryCooldown = Math.max(0, this.parryCooldown - dt);
@@ -639,7 +639,7 @@ export class Player {
 
       this.updateFacingFromAxis(axis.x, axis.y);
 
-      const speed = sprinting ? this.runSpeed : this.walkSpeed;
+      const speed = (sprinting ? this.runSpeed : this.walkSpeed) * Math.max(0.5, speedMult);
       this.moveWithSlide(dtx * speed * dt, dty * speed * dt, world);
 
       const frameDur = sprinting ? 0.085 : 0.115;

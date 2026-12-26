@@ -41,6 +41,7 @@ export interface PropDef {
     | 'largeTent'
     | 'constructionScaffolding'
     | 'smallHouse'
+    | 'timberLonghouse'
     | 'campfire'
     | 'campBench'
     | 'campSupplies'
@@ -58,6 +59,9 @@ export interface PropDef {
     | 'ballistaTower'
     | 'spikeTrap'
     | 'guardPost'
+    | 'blacksmithForge'
+    | 'granary'
+    | 'pavedRoad'
     | 'banditTreasureChest'
     | 'caveEntranceMossy'
     | 'caveEntranceCrag'
@@ -95,6 +99,7 @@ export const SPRITE_COLLIDERS: Partial<Record<PropDef['kind'], RawColliderSpec>>
   largeTent: { cx: 113, cy: 124, rx: 77, ry: 37 },
   constructionScaffolding: { cx: 95, cy: 142, rx: 68, ry: 32 },
   smallHouse: { cx: 154, cy: 189, rx: 117, ry: 54 },
+  timberLonghouse: { cx: 142, cy: 222, rx: 94, ry: 44 },
   campfire: { cx: 21, cy: 45, rx: 17, ry: 8 },
   campBench: { cx: 34, cy: 31, rx: 28, ry: 13 },
   campSupplies: { cx: 28, cy: 32, rx: 21, ry: 11 },
@@ -104,6 +109,8 @@ export const SPRITE_COLLIDERS: Partial<Record<PropDef['kind'], RawColliderSpec>>
   watchtower: { cx: 54, cy: 158, rx: 38, ry: 18 },
   ballistaTower: { cx: 46, cy: 76, rx: 32, ry: 15 },
   guardPost: { cx: 13, cy: 80, rx: 10, ry: 5 },
+  blacksmithForge: { cx: 100, cy: 138, rx: 68, ry: 32 },
+  granary: { cx: 142, cy: 222, rx: 94, ry: 44 },
   captivePost: { cx: 11.5, cy: 38, rx: 10, ry: 5 },
   banditTreasureChest: { cx: 17, cy: 25, rx: 16, ry: 8 },
   caveEntranceMossy: { cx: 84, cy: 120, rx: 52, ry: 22 },

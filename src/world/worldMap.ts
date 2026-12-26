@@ -12,6 +12,7 @@ import {
   getOrientedFootprint,
   isDefenseBuilding,
   isGateBuilding,
+  isWalkableRoad,
   isWallOrGateBuilding,
   type BuildingDefId,
   type BuildingFacing,
@@ -441,7 +442,10 @@ export class WorldMap implements WalkableWorld {
   }
 
   private getRawImageForKind(kind: PropDef['kind']): HTMLImageElement {
-    return kind === 'cypressTree' ? this.atlas.treeCypress : this.atlas[kind];
+    if (kind === 'cypressTree') return this.atlas.treeCypress;
+    if (kind === 'granary' || kind === 'timberLonghouse') return this.atlas.smallHouse;
+    if (kind === 'pavedRoad') return this.atlas.constructionScaffolding;
+    return this.atlas[kind];
   }
 
   private sampleGroundKind(wx: number, wy: number): GroundKind {
@@ -1843,8 +1847,14 @@ export class WorldMap implements WalkableWorld {
     this.redrawStakedPlans();
   }
 
-  /** Removes a cancelled/deleted building plan or demolished defense cleanly from the map */
-  removeBuildingPlanVisual(buildingId: string, buildings?: BuildingManager): void {
+  /** Removes a cancelled/deleted building plan or demolished defense/road cleanly from the map */
+  removeBuildingPlanVisual(buildingId: string, buildings?: BuildingManager): boolean {
+    const inst = buildings?.get(buildingId);
+    let needsRebake = false;
+    if (inst && isWalkableRoad(inst.defId) && inst.tier >= 1 && inst.state === 'active') {
+      this.stampPavedRoadTiles(inst, buildings!, true);
+      needsRebake = true;
+    }
     this.placedPlans.delete(buildingId);
     this.buildingProgress.delete(buildingId);
     this.buildingHealth.delete(buildingId);
@@ -1875,6 +1885,26 @@ export class WorldMap implements WalkableWorld {
       this.rebuildPlayerWallRects(buildings);
     } else {
       this.playerWallRects = this.playerWallRects.filter((w) => w.buildingId !== buildingId);
+    }
+    return needsRebake;
+  }
+
+  /** Stamps cobblestone `'stones'` (or reverts to `'grass'`) tiles beneath a 2×2 Paved Stone Road segment. */
+  private stampPavedRoadTiles(inst: BuildingInstance, buildings: BuildingManager, revertToGrass = false): void {
+    const tier = buildings.getCurrentTierDef(inst);
+    const w = tier.footprintTiles.w;
+    const h = tier.footprintTiles.h;
+    const gx0 = Math.floor(inst.tx);
+    const gy0 = Math.floor(inst.ty);
+    const targetKind: GroundKind = revertToGrass ? 'grass' : 'stones';
+    for (let dy = 0; dy < h; dy++) {
+      for (let dx = 0; dx < w; dx++) {
+        const tx = gx0 + dx;
+        const ty = gy0 + dy;
+        if (tx >= 0 && ty >= 0 && tx < this.width && ty < this.height) {
+          this.tiles[ty][tx].kind = targetKind;
+        }
+      }
     }
   }
 
@@ -2041,6 +2071,31 @@ export class WorldMap implements WalkableWorld {
       this.redrawStakedPlans();
     }
 
+    // Completed Paved Stone Roads bake directly into 'stones' terrain tiles with zero blocking sprite!
+    if (isWalkableRoad(inst.defId) && inst.tier >= 1 && inst.state === 'active') {
+      const existing = this.spawnedProps.find((p) => p.def.id === inst.id);
+      if (existing) {
+        existing.removed = true;
+        this.objectLayer.removeChild(existing.sprite);
+        if (existing.contactShadowSprite) this.shadowLayer.removeChild(existing.contactShadowSprite);
+        if (existing.castShadowSprite) this.shadowLayer.removeChild(existing.castShadowSprite);
+        if (existing.glowSprite) this.glowLayer.removeChild(existing.glowSprite);
+        if (existing.grassFringeSprite) {
+          this.objectLayer.removeChild(existing.grassFringeSprite);
+          existing.grassFringeSprite.destroy();
+        }
+        const idx = this.spawnedProps.indexOf(existing);
+        if (idx >= 0) this.spawnedProps.splice(idx, 1);
+      }
+      if (!this.blendedBuildings.has(inst.id)) {
+        this.blendedBuildings.add(inst.id);
+        this.stampPavedRoadTiles(inst, buildings, false);
+        return true;
+      }
+      this.stampPavedRoadTiles(inst, buildings, false);
+      return false;
+    }
+
     let desiredKind: PropDef['kind'] =
       inst.state === 'building' ? 'constructionScaffolding' : curTier.exteriorPropKind;
     if (inst.state !== 'building' && isGateBuilding(inst.defId)) {
@@ -2055,11 +2110,17 @@ export class WorldMap implements WalkableWorld {
     }
     const wantFlipX =
       desiredKind !== 'guardPost' &&
-      (desiredKind === 'smallHouse' || desiredKind === 'workbench' || isWallOrGateBuilding(inst.defId)) &&
+      (desiredKind === 'smallHouse' ||
+        desiredKind === 'timberLonghouse' ||
+        desiredKind === 'workbench' ||
+        isWallOrGateBuilding(inst.defId)) &&
       inst.facing === 'SW';
     const wantAnchorX = desiredKind === 'guardPost' ? 0.31 : desiredKind === 'campTent' ? 0.48 : 0.5;
     const wantAnchorY =
-      desiredKind === 'smallHouse'
+      desiredKind === 'smallHouse' ||
+      desiredKind === 'timberLonghouse' ||
+      desiredKind === 'blacksmithForge' ||
+      desiredKind === 'granary'
         ? 0.86
         : desiredKind === 'watchtower'
           ? 0.89
@@ -2081,7 +2142,9 @@ export class WorldMap implements WalkableWorld {
     const wantDepthBias =
       desiredKind === 'smallHouse'
         ? 140
-        : desiredKind === 'spikeTrap'
+        : desiredKind === 'blacksmithForge' || desiredKind === 'granary' || desiredKind === 'timberLonghouse'
+          ? 130
+          : desiredKind === 'spikeTrap'
           ? -12
           : desiredKind === 'watchtower' || desiredKind === 'ballistaTower'
             ? 28
@@ -2108,9 +2171,11 @@ export class WorldMap implements WalkableWorld {
         depthBias: wantDepthBias,
         occluder: desiredKind !== 'constructionScaffolding' && desiredKind !== 'spikeTrap',
         occludeBox:
-          desiredKind === 'smallHouse'
+          desiredKind === 'smallHouse' || desiredKind === 'granary' || desiredKind === 'timberLonghouse'
             ? { dx: -136, dy: -224, w: 272, h: 175 }
-            : desiredKind === 'watchtower'
+            : desiredKind === 'blacksmithForge'
+              ? { dx: -96, dy: -146, w: 192, h: 112 }
+              : desiredKind === 'watchtower'
               ? { dx: -48, dy: -162, w: 96, h: 120 }
               : desiredKind === 'largeTent'
                 ? { dx: -102, dy: -160, w: 204, h: 126 }
@@ -2125,7 +2190,15 @@ export class WorldMap implements WalkableWorld {
     }
 
     let needsTerrainRebake = false;
-    if (desiredKind === 'smallHouse' && inst.tier >= 1 && inst.state === 'active' && !this.blendedBuildings.has(inst.id)) {
+    if (
+      (desiredKind === 'smallHouse' ||
+        desiredKind === 'timberLonghouse' ||
+        desiredKind === 'blacksmithForge' ||
+        desiredKind === 'granary') &&
+      inst.tier >= 1 &&
+      inst.state === 'active' &&
+      !this.blendedBuildings.has(inst.id)
+    ) {
       this.blendPermanentBuildingGround(inst, buildings);
       needsTerrainRebake = true;
     }
@@ -2138,9 +2211,11 @@ export class WorldMap implements WalkableWorld {
       sp.def.depthBias = wantDepthBias;
       sp.def.occluder = desiredKind !== 'constructionScaffolding' && desiredKind !== 'spikeTrap';
       sp.def.occludeBox =
-        desiredKind === 'smallHouse'
+        desiredKind === 'smallHouse' || desiredKind === 'granary' || desiredKind === 'timberLonghouse'
           ? { dx: -136, dy: -224, w: 272, h: 175 }
-          : desiredKind === 'watchtower'
+          : desiredKind === 'blacksmithForge'
+            ? { dx: -96, dy: -146, w: 192, h: 112 }
+            : desiredKind === 'watchtower'
             ? { dx: -48, dy: -162, w: 96, h: 120 }
             : desiredKind === 'largeTent'
               ? { dx: -102, dy: -160, w: 204, h: 126 }
@@ -2217,7 +2292,9 @@ export class WorldMap implements WalkableWorld {
       sp.sprite.tint = 0xebd6c8;
       sp.sprite.alpha = 1;
     } else {
-      sp.sprite.tint = 0xffffff;
+      // TEMP: harvest-gold tint for Granary & cool slate-timber tint for Longhouse pending dedicated sprites
+      sp.sprite.tint =
+        desiredKind === 'granary' ? 0xf6ecd0 : desiredKind === 'timberLonghouse' ? 0xd8e0ea : 0xffffff;
       sp.sprite.alpha = 1;
     }
 
@@ -2834,11 +2911,21 @@ export class WorldMap implements WalkableWorld {
         });
       }
 
-      // Pre-blend permanent completed building yards into tiles BEFORE baking terrain once!
+      // Pre-blend permanent completed building yards & paved stone roads into tiles BEFORE baking terrain once!
       for (const inst of buildings.getAll()) {
+        if (isWalkableRoad(inst.defId) && inst.tier >= 1 && inst.state === 'active') {
+          this.blendedBuildings.add(inst.id);
+          this.stampPavedRoadTiles(inst, buildings, false);
+          continue;
+        }
         const tier = buildings.getCurrentTierDef(inst);
         if (
-          (tier.exteriorPropKind === 'smallHouse' && inst.tier >= 1 && inst.state === 'active') ||
+          ((tier.exteriorPropKind === 'smallHouse' ||
+            tier.exteriorPropKind === 'timberLonghouse' ||
+            tier.exteriorPropKind === 'blacksmithForge' ||
+            tier.exteriorPropKind === 'granary') &&
+            inst.tier >= 1 &&
+            inst.state === 'active') ||
           worldState.blendedBuildingIds.includes(inst.id)
         ) {
           this.blendPermanentBuildingGround(inst, buildings);

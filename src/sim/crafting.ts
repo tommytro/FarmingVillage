@@ -8,7 +8,7 @@ import type { StorageManager } from './storage';
  * and strictly from Pack when crafting outside town boundaries!
  */
 
-export type CraftingStationKind = 'campfire' | 'workbench';
+export type CraftingStationKind = 'campfire' | 'workbench' | 'forge';
 
 export interface RecipeIngredient {
   readonly itemId: ItemId;
@@ -255,6 +255,133 @@ export const CRAFTING_RECIPES: readonly CraftingRecipe[] = [
     ],
     summary: 'Immediately unlocks the next locked Backpack row (+9 permanent inventory slots)!',
     specialAction: 'upgrade_backpack',
+  },
+
+  // Blacksmith Forge Recipes (Bulk Smelting + Masterwork Arms & Armor)
+  {
+    id: 'forge_bulk_iron',
+    station: 'forge',
+    outputItemId: 'iron_ingot',
+    outputCount: 2,
+    ingredients: [
+      { itemId: 'iron_ore', count: 3 },
+      { itemId: 'timber_log', count: 1 },
+    ],
+    summary: 'High-heat bellows smelting: yields 2× Iron Ingots from 3 raw ore.',
+  },
+  {
+    id: 'forge_bulk_silver',
+    station: 'forge',
+    outputItemId: 'silver_ingot',
+    outputCount: 2,
+    ingredients: [
+      { itemId: 'silver_ore', count: 3 },
+      { itemId: 'timber_log', count: 1 },
+    ],
+    summary: 'High-heat bellows smelting: yields 2× Silver Ingots from 3 raw ore.',
+  },
+  {
+    id: 'forge_bulk_gold',
+    station: 'forge',
+    outputItemId: 'gold_ingot',
+    outputCount: 2,
+    ingredients: [
+      { itemId: 'gold_ore', count: 3 },
+      { itemId: 'timber_log', count: 1 },
+    ],
+    summary: 'High-heat bellows smelting: yields 2× Gold Ingots from 3 raw ore.',
+  },
+  {
+    id: 'forge_iron_sword',
+    station: 'forge',
+    outputItemId: 'iron_sword',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'timber_log', count: 3 },
+      { itemId: 'iron_ingot', count: 3 },
+      { itemId: 'wild_hide', count: 2 },
+    ],
+    summary: 'Forged Highland longsword (15 Attack Power).',
+  },
+  {
+    id: 'forge_silver_sword',
+    station: 'forge',
+    outputItemId: 'silver_sword',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'silver_ingot', count: 3 },
+      { itemId: 'highland_crystal', count: 1 },
+      { itemId: 'spider_silk', count: 2 },
+    ],
+    summary: 'Silver-edged crystal-pommel blade (20 Attack Power).',
+  },
+  {
+    id: 'forge_steel_sword',
+    station: 'forge',
+    outputItemId: 'steel_sword',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'iron_ingot', count: 4 },
+      { itemId: 'silver_ingot', count: 2 },
+      { itemId: 'highland_crystal', count: 2 },
+    ],
+    summary: 'Masterwork Highland Steel Sword (24 Attack Power — peak forged blade!).',
+  },
+  {
+    id: 'forge_soldier_iron_armor',
+    station: 'forge',
+    outputItemId: 'soldier_iron_armor',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'iron_ingot', count: 3 },
+      { itemId: 'wild_hide', count: 3 },
+    ],
+    summary: 'Iron chainmail & pauldrons (+45 Max HP, 30% Defense).',
+  },
+  {
+    id: 'forge_knight_plate_armor',
+    station: 'forge',
+    outputItemId: 'knight_plate_armor',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'iron_ingot', count: 4 },
+      { itemId: 'silver_ingot', count: 2 },
+      { itemId: 'wild_hide', count: 2 },
+    ],
+    summary: 'Masterwork steel cuirass (+70 Max HP, 42% Defense).',
+  },
+  {
+    id: 'forge_iron_hammer',
+    station: 'forge',
+    outputItemId: 'iron_hammer',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'timber_log', count: 3 },
+      { itemId: 'iron_ingot', count: 2 },
+    ],
+    summary: 'Upgraded Hammer with 2× build speed.',
+  },
+  {
+    id: 'forge_iron_axe',
+    station: 'forge',
+    outputItemId: 'iron_axe',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'timber_log', count: 3 },
+      { itemId: 'iron_ingot', count: 2 },
+    ],
+    summary: 'Upgraded Axe with 2× woodcutting power.',
+  },
+  {
+    id: 'forge_steel_pickaxe',
+    station: 'forge',
+    outputItemId: 'steel_pickaxe',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'timber_log', count: 3 },
+      { itemId: 'iron_ingot', count: 2 },
+    ],
+    summary: 'Upgraded Pickaxe with 2× mining power.',
   },
 ];
 

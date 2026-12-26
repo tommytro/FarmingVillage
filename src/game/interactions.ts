@@ -2,7 +2,12 @@ import type { PixelCamera } from '../engine/camera';
 import type { InputManager } from '../engine/input';
 import { tileToScreen } from '../engine/iso';
 import type { Season } from '../engine/palette';
-import { BUILDING_DEFS, type BuildingManager } from '../sim/buildings';
+import {
+  BUILDING_DEFS,
+  getActiveGranaryCount,
+  getGranaryChestId,
+  type BuildingManager,
+} from '../sim/buildings';
 import type { DiplomacyManager } from '../sim/diplomacy';
 import { isCropSeedItem, WATERING_CAN_MAX_CHARGES, type FarmManager } from '../sim/farming';
 import type { PlayerInventory } from '../sim/inventory';
@@ -189,6 +194,20 @@ export function createInteractionController(deps: InteractionControllerDeps) {
           deps.craftingUi.openStation('workbench');
           return;
         }
+        if (inst?.defId === 'blacksmith_forge' && inst.state === 'active' && inst.tier >= 1) {
+          deps.craftingUi.openStation('forge');
+          return;
+        }
+        if (inst?.defId === 'granary' && inst.state === 'active' && inst.tier >= 1) {
+          const chest = deps.storage.ensureBuiltInChest(
+            getGranaryChestId(inst.id),
+            'Village Granary Vault',
+            inst.tx + 1.5,
+            inst.ty + 1.5,
+          );
+          deps.storageUi.openFor(chest.id);
+          return;
+        }
         deps.buildingUi.openFor(nearBld.id);
         return;
       }
@@ -203,7 +222,8 @@ export function createInteractionController(deps: InteractionControllerDeps) {
       }
       const ripeCrop = deps.world.findHarvestableCropNearby(deps.player.tx, deps.player.ty, deps.farm);
       if (ripeCrop) {
-        const res = deps.farm.harvestPlot(ripeCrop.tileTx, ripeCrop.tileTy);
+        const granaryBonus = getActiveGranaryCount(deps.buildings) > 0 ? 1 : 0;
+        const res = deps.farm.harvestPlot(ripeCrop.tileTx, ripeCrop.tileTy, granaryBonus);
         if (res.harvested && res.cropDef) {
           deps.world.syncFarmVisuals(deps.farm);
           const pos = tileToScreen(ripeCrop.tileTx + 0.5, ripeCrop.tileTy + 0.5, 0);

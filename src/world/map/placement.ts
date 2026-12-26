@@ -7,6 +7,7 @@ import {
   BUILDING_DEFS,
   getOrientedFootprint,
   isDefenseBuilding,
+  isWalkableRoad,
   isWalkableTrap,
   type BuildingDefId,
   type BuildingFacing,
@@ -82,9 +83,13 @@ export function validatePlanPlacementOnMap(
     const { w: bw, h: bh } = getOrientedFootprint(inst.defId, bTier, inst.facing);
     const bx0 = bDef.placeableOnGrid ? inst.tx : inst.tx - bw / 2;
     const by0 = bDef.placeableOnGrid ? inst.ty : inst.ty - bh / 2;
-    // Allow player-built walls, gates & spike traps to snap flush tile-to-tile with zero gap!
+    // Allow player-built walls, gates, spike traps & paved roads to snap flush tile-to-tile with zero gap!
     const margin =
-      (candidateIsDef && isDefenseBuilding(inst.defId)) || isWalkableTrap(defId) || isWalkableTrap(inst.defId)
+      (candidateIsDef && isDefenseBuilding(inst.defId)) ||
+      isWalkableTrap(defId) ||
+      isWalkableTrap(inst.defId) ||
+      isWalkableRoad(defId) ||
+      isWalkableRoad(inst.defId)
         ? -0.02
         : 0.3;
     if (gridTx < bx0 + bw + margin && gridTx + w + margin > bx0 && gridTy < by0 + bh + margin && gridTy + h + margin > by0) {
@@ -215,11 +220,19 @@ export function updatePlacementPreviewOnMap(
     .poly([doorTip.x, doorTip.y, arrowLeft.x, arrowLeft.y, arrowRight.x, arrowRight.y])
     .fill({ color: 0xf6d878, alpha: 0.95 });
 
+  if (isWalkableRoad(defId)) {
+    ctx.placementGhostSprite.visible = false;
+    return check;
+  }
+
   const ghostTex = ctx.envTextures[tTarget.exteriorPropKind];
   const centerPos = tileToScreen(check.centerTx, check.centerTy, 0);
   const gAnchorX = tTarget.exteriorPropKind === 'guardPost' ? 0.31 : 0.5;
   const gAnchorY =
-    tTarget.exteriorPropKind === 'smallHouse'
+    tTarget.exteriorPropKind === 'smallHouse' ||
+    tTarget.exteriorPropKind === 'timberLonghouse' ||
+    tTarget.exteriorPropKind === 'blacksmithForge' ||
+    tTarget.exteriorPropKind === 'granary'
       ? 0.86
       : tTarget.exteriorPropKind === 'palisadeWall'
         ? 0.804

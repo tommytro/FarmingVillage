@@ -2389,3 +2389,86 @@ body {
   color: #f6d878;
   font-size: 8.5px;
 }
+
+/* Settlement Tier & Milestone Banner inside Town Task Board [V] */
+.village-settlement-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 11px;
+  margin-bottom: 8px;
+  background: rgba(24, 30, 34, 0.94);
+  border: 1px solid var(--amber-deep);
+}
+
+.settlement-banner-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settlement-tier-badge {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 2px 7px;
+  background: #2e4e38;
+  border: 1px solid #b0d676;
+  color: #f5f2e0;
+}
+
+.settlement-perks-line {
+  font-size: 10px;
+  color: var(--parchment);
+}
+
+.settlement-reqs-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 9.5px;
+}
+
+.settlement-next-lbl {
+  color: var(--amber);
+  font-weight: 700;
+  margin-right: 2px;
+}
+
+.settlement-req-chip {
+  padding: 1px 6px;
+  background: #23262c;
+  border: 1px solid var(--slate-mid);
+  color: var(--parchment-dim);
+}
+
+.settlement-req-chip.met {
+  background: #2e4e38;
+  border-color: #72a44c;
+  color: #d6f0b0;
+}
+
+.village-family-pill {
+  font-size: 9px;
+  padding: 1px 5px;
+  background: #542826;
+  border: 1px solid #d6886e;
+  color: #f5f2e0;
+}
+
+.villager-family-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  font-size: 10px;
+  color: var(--parchment);
+}
+
+.villager-marry-btn,
+.villager-child-btn {
+  font-size: 9.5px;
+  padding: 2px 8px;
+}

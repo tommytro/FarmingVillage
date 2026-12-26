@@ -1,8 +1,9 @@
 import type { Season } from '../engine/palette';
-import { isDefenseBuilding, type BuildingManager } from '../sim/buildings';
+import { getBuildingBedInfo, isDefenseBuilding, type BuildingManager } from '../sim/buildings';
 import type { PlayerInventory } from '../sim/inventory';
 import { getItemDef, type ItemId } from '../sim/items';
 import type { RaidManager } from '../sim/raids';
+import type { SettlementSnapshot } from '../sim/settlement';
 import {
   getFriendshipHearts,
   getRoleLevel,
@@ -26,6 +27,9 @@ export interface VillageUiCallbacks {
   onSetVillagerDuty?: (villagerId: string, duty: VillagerDuty) => void;
   getAvailableEquipment?: (slot: 'weapon' | 'armor') => Array<{ itemId: ItemId; count: number }>;
   onEquipVillagerItem?: (villagerId: string, slot: 'weapon' | 'armor', itemId: ItemId | null) => void;
+  onMarryVillager?: (villagerId: string, partnerId: string) => void;
+  onHaveChild?: (villagerId: string) => void;
+  getSettlementSnapshot?: () => SettlementSnapshot;
   onToast: (msg: string) => void;
 }
 
@@ -43,6 +47,7 @@ export class VillageUi {
 
   private readonly boardModal: HTMLDivElement;
   private readonly boardMetaEl: HTMLDivElement;
+  private readonly settlementBannerEl: HTMLDivElement;
   private readonly taskListEl: HTMLDivElement;
   private readonly rosterListEl: HTMLDivElement;
 
@@ -80,6 +85,7 @@ export class VillageUi {
           </div>
           <button type="button" class="pixel-btn" id="village-board-close">Close [V / Esc]</button>
         </div>
+        <div class="village-settlement-banner" id="village-settlement-banner"></div>
         <div class="village-modal-body">
           <div class="village-tasks-col">
             <div class="village-section-head">TOWN WORK PRIORITIES</div>
@@ -96,6 +102,7 @@ export class VillageUi {
     root.appendChild(this.boardModal);
 
     this.boardMetaEl = this.boardModal.querySelector('#village-board-meta') as HTMLDivElement;
+    this.settlementBannerEl = this.boardModal.querySelector('#village-settlement-banner') as HTMLDivElement;
     this.taskListEl = this.boardModal.querySelector('#village-task-list') as HTMLDivElement;
     this.rosterListEl = this.boardModal.querySelector('#village-roster-list') as HTMLDivElement;
 
@@ -191,13 +198,40 @@ export class VillageUi {
     const residents = this.villagers.getResidents();
     const visitors = this.villagers.getVisitors();
     const captives = this.villagers.getCaptives();
-    const beds = this.villagers.getHousingBeds(this.buildings);
+    const settlement = this.callbacks.getSettlementSnapshot?.();
+    const housing = this.villagers.getHousingSummary(this.buildings, settlement?.bonusBeds ?? 0);
 
     const wallCount = this.buildings.getAll().filter((b) => isDefenseBuilding(b.defId) && b.tier >= 1).length;
     const duties = this.villagers.getDutyCounts();
     const raidsNote = this.raids ? ` · Defenses: ${wallCount} · Raids Repelled: ${this.raids.raidsDefended}` : '';
     const dutyNote = ` · Guards: ${duties.guards} · Soldiers: ${duties.soldiers}`;
-    this.boardMetaEl.textContent = `Residents: ${residents.length} · Beds: ${beds}${dutyNote}${raidsNote}${visitors.length > 0 ? ` · ${visitors.length} Visitor Waiting!` : ''}`;
+    const bedsDetail = `Beds: ${housing.totalBeds} (Homes ${housing.familyHomeBeds} · Dwellings ${housing.groupDwellingBeds} · Shops ${housing.shopQuartersBeds}${housing.bonusBeds > 0 ? ` · +${housing.bonusBeds}` : ''}) · Free Homes: ${housing.availableFamilyHomes}`;
+    this.boardMetaEl.textContent = `Residents: ${residents.length} · ${bedsDetail}${dutyNote}${raidsNote}${visitors.length > 0 ? ` · ${visitors.length} Visitor Waiting!` : ''}`;
+
+    if (settlement) {
+      const next = settlement.nextTier;
+      const chips = settlement.nextRequirements
+        .map(
+          (r) =>
+            `<span class="settlement-req-chip${r.met ? ' met' : ''}">${r.met ? '✓ ' : ''}${r.label} ${r.current}/${r.target}</span>`,
+        )
+        .join('');
+      const perksLine = settlement.tier.perks.join(' · ');
+      this.settlementBannerEl.style.display = 'flex';
+      this.settlementBannerEl.innerHTML = `
+        <div class="settlement-banner-top">
+          <span class="settlement-tier-badge">${settlement.tier.name.toUpperCase()}</span>
+          <span class="settlement-perks-line">${perksLine}</span>
+        </div>
+        ${
+          next
+            ? `<div class="settlement-reqs-row"><span class="settlement-next-lbl">Next (${next.name}):</span>${chips}</div>`
+            : `<div class="settlement-reqs-row"><span class="settlement-next-lbl">Maximum Settlement Tier Reached!</span></div>`
+        }
+      `;
+    } else {
+      this.settlementBannerEl.style.display = 'none';
+    }
 
     // Render Task Board Priority Rows
     this.taskListEl.innerHTML = '';
@@ -259,6 +293,9 @@ export class VillageUi {
         const combat = getVillagerCombatStats(v);
         const weaponName = v.equipment.weapon ? getItemDef(v.equipment.weapon).name : 'Unarmed';
         const armorName = v.equipment.armor ? getItemDef(v.equipment.armor).name : 'Cloth Tunic';
+        const spouse = v.spouseId ? this.villagers.getById(v.spouseId) : undefined;
+        const homeInst = v.homeBuildingId ? this.buildings.get(v.homeBuildingId) : undefined;
+        const homeName = homeInst ? this.buildings.getCurrentTierDef(homeInst).name : 'No Bed Assigned';
         const card = document.createElement('div');
         card.className = `village-roster-card${v.status === 'visiting' ? ' is-visitor' : ''}`;
         card.innerHTML = `
@@ -269,11 +306,12 @@ export class VillageUi {
                 <strong>${v.name}</strong>
                 <span class="inv-cat-tag">${v.lifeStage.toUpperCase()} · ${v.gender === 'female' ? 'F' : 'M'}</span>
                 <span class="village-trait-pill">${trait.name}</span>
+                ${spouse ? `<span class="village-family-pill">♥ ${spouse.name}</span>` : ''}
               </div>
               <div class="village-roster-sub">
                 ${this.renderHearts(v.friendship)}
                 <span>HP ${Math.round(v.hp)}/${combat.maxHp} · DEF ${combat.defense}% · ATK ${combat.attackDamage}</span>
-                <span>· ${v.taskLabel}</span>
+                <span>· ${homeName} · ${v.taskLabel}</span>
               </div>
               <div class="village-gear-mini">
                 <span>Wep: ${weaponName}</span>
@@ -287,7 +325,7 @@ export class VillageUi {
                 <span>Guard: ${grdLvl.rankName}</span>
               </div>
               ${
-                v.status === 'resident' && v.temporaryAllyTimer === undefined
+                v.status === 'resident' && v.temporaryAllyTimer === undefined && v.lifeStage === 'adult'
                   ? `<div class="village-duty-bar" data-vid="${v.id}">
                       ${(['civilian', 'guard', 'soldier'] as VillagerDuty[])
                         .map(
@@ -325,10 +363,10 @@ export class VillageUi {
         hint.textContent = `Rumor: A captive traveler is still held at the NE Bandit Scout Camp — rescue them to gain a unique-trait ally!`;
         this.rosterListEl.appendChild(hint);
       }
-      if (beds <= residents.length) {
+      if (housing.totalBeds <= residents.length) {
         const houseHint = document.createElement('div');
         houseHint.className = 'village-captive-hint';
-        houseHint.textContent = `Build another Small House (2 beds each) to attract more wandering Highland travelers.`;
+        houseHint.textContent = `Build a Small House (3 beds, Family Home), Timber Longhouse (6 beds, Group Dwelling), Forge, or Granary for more beds.`;
         this.rosterListEl.appendChild(houseHint);
       }
       if (this.raids && this.raids.fallenVillagers.length > 0) {
@@ -354,9 +392,30 @@ export class VillageUi {
     const canGift =
       sel && sel.def.category !== 'tool' && sel.def.category !== 'weapon' && sel.def.category !== 'armor';
     const combat = getVillagerCombatStats(v);
-    const beds = this.villagers.getHousingBeds(this.buildings);
-    const housedCount = this.villagers.getResidents().filter((r) => r.homeBuildingId !== null).length;
-    const hasOpenBed = beds > housedCount;
+    const settlement = this.callbacks.getSettlementSnapshot?.();
+    const housing = this.villagers.getHousingSummary(this.buildings, settlement?.bonusBeds ?? 0);
+    const hasOpenBed = housing.totalBeds > this.villagers.getResidents().length;
+    const spouse = v.spouseId ? this.villagers.getById(v.spouseId) : undefined;
+    const homeInst = v.homeBuildingId ? this.buildings.get(v.homeBuildingId) : undefined;
+    const homeInfo = homeInst ? getBuildingBedInfo(homeInst, this.buildings) : null;
+    const homeName = homeInst ? this.buildings.getCurrentTierDef(homeInst).name : 'Unassigned';
+    const homeOccupants = homeInst
+      ? this.villagers.getResidents().filter((r) => r.homeBuildingId === homeInst.id).length
+      : 0;
+    const eligiblePartner =
+      v.status === 'resident' && v.lifeStage === 'adult' && !v.spouseId
+        ? this.villagers
+            .getResidents()
+            .find((r) => r.id !== v.id && r.lifeStage === 'adult' && !r.spouseId)
+        : undefined;
+    const canMarry = Boolean(eligiblePartner && housing.availableFamilyHomes > 0);
+    const canHaveChild = Boolean(
+      spouse &&
+        homeInst &&
+        homeInfo &&
+        homeInfo.housingKind === 'family_home' &&
+        homeOccupants < homeInfo.beds,
+    );
 
     const renderEquipSlotHtml = (slot: 'weapon' | 'armor'): string => {
       const equippedId = v.equipment[slot];
@@ -426,22 +485,49 @@ export class VillageUi {
             <span class="villager-hp-pill">HP ${Math.round(v.hp)}/${combat.maxHp} · DEF ${combat.defense}% · ATK ${combat.attackDamage}</span>
           </div>
           <div class="village-task-desc">${trait.description}</div>
-          <div class="villager-current-job">Current Activity: <strong>${v.taskLabel}</strong></div>
+          <div class="villager-current-job">Current Activity: <strong>${v.taskLabel}</strong> · Home: <strong>${homeName}${homeInfo && homeInfo.beds > 0 ? ` (${homeOccupants}/${homeInfo.beds} Beds)` : ''}</strong></div>
           ${
             v.status === 'resident' && v.temporaryAllyTimer === undefined
-              ? `<div class="village-duty-bar talk-duty-bar">
-                  ${(['civilian', 'guard', 'soldier'] as VillagerDuty[])
-                    .map(
-                      (d) =>
-                        `<button type="button" class="village-duty-btn duty-${d}${v.duty === d ? ' active' : ''}" data-duty="${d}" title="${VILLAGER_DUTY_META[d].description}">${VILLAGER_DUTY_META[d].label}</button>`,
-                    )
-                    .join('')}
-                </div>
-                <div class="villager-equip-box">
-                  <div class="villager-equip-head">EQUIPMENT · ${combat.baseMaxHp} Base + ${combat.traitBonusMaxHp} Trait + ${combat.xpBonusMaxHp} XP + ${combat.equipmentBonusMaxHp} Gear HP</div>
-                  ${renderEquipSlotHtml('weapon')}
-                  ${renderEquipSlotHtml('armor')}
-                </div>`
+              ? v.lifeStage === 'adult'
+                ? `<div class="village-duty-bar talk-duty-bar">
+                    ${(['civilian', 'guard', 'soldier'] as VillagerDuty[])
+                      .map(
+                        (d) =>
+                          `<button type="button" class="village-duty-btn duty-${d}${v.duty === d ? ' active' : ''}" data-duty="${d}" title="${VILLAGER_DUTY_META[d].description}">${VILLAGER_DUTY_META[d].label}</button>`,
+                      )
+                      .join('')}
+                  </div>
+                  <div class="villager-equip-box">
+                    <div class="villager-equip-head">FAMILY &amp; HOME</div>
+                    ${
+                      spouse
+                        ? `<div class="villager-family-row">
+                            <span>♥ Married to <strong>${spouse.name}</strong> · ${homeName} (${homeOccupants}/${homeInfo?.beds ?? 0} Beds)</span>
+                            ${
+                              canHaveChild
+                                ? `<button type="button" class="pixel-btn village-primary-btn villager-child-btn" id="villager-child-btn">Welcome Child</button>`
+                                : `<span class="villager-equip-none">${homeInfo?.housingKind === 'family_home' ? 'Home full — upgrade to Family Homestead (5 Beds)' : 'Needs a private Family Home'}</span>`
+                            }
+                          </div>`
+                        : `<div class="villager-family-row">
+                            ${
+                              canMarry && eligiblePartner
+                                ? `<button type="button" class="pixel-btn village-primary-btn villager-marry-btn" id="villager-marry-btn" data-partner="${eligiblePartner.id}">Marry ${eligiblePartner.name} (Claims Open Family Home)</button>`
+                                : `<span class="villager-equip-none">${
+                                    housing.availableFamilyHomes <= 0
+                                      ? 'Needs an available private Family Home (Small House / Family Homestead) to marry'
+                                      : 'Needs another unmarried adult resident to marry'
+                                  }</span>`
+                            }
+                          </div>`
+                    }
+                  </div>
+                  <div class="villager-equip-box">
+                    <div class="villager-equip-head">EQUIPMENT · ${combat.baseMaxHp} Base + ${combat.traitBonusMaxHp} Trait + ${combat.xpBonusMaxHp} XP + ${combat.equipmentBonusMaxHp} Gear HP</div>
+                    ${renderEquipSlotHtml('weapon')}
+                    ${renderEquipSlotHtml('armor')}
+                  </div>`
+                : `<div class="villager-family-row"><span class="village-trait-pill">Growing up at camp (${v.lifeStage.toUpperCase()})</span></div>`
               : ''
           }
           <div class="villager-skill-grid">
@@ -460,7 +546,7 @@ export class VillageUi {
           v.status === 'visiting'
             ? `
           <button type="button" class="pixel-btn village-primary-btn" id="villager-recruit-btn" ${hasOpenBed ? '' : 'disabled'}>
-            ${hasOpenBed ? 'Welcome to Village (+1 Resident)' : 'Need Open Small House Bed'}
+            ${hasOpenBed ? 'Welcome to Village (+1 Resident)' : 'Need Open Bed (House / Longhouse / Shop)'}
           </button>
           <button type="button" class="pixel-btn" id="villager-decline-btn">Decline Politely</button>
         `
@@ -496,6 +582,30 @@ export class VillageUi {
         }
       });
     });
+
+    const marryBtn = this.talkBodyEl.querySelector('#villager-marry-btn') as HTMLButtonElement | null;
+    if (marryBtn) {
+      marryBtn.addEventListener('click', () => {
+        const partnerId = marryBtn.dataset.partner ?? '';
+        if (!partnerId) return;
+        if (this.callbacks.onMarryVillager) {
+          this.callbacks.onMarryVillager(v.id, partnerId);
+        } else {
+          this.villagers.tryMarryVillagers(v.id, partnerId, this.buildings);
+        }
+      });
+    }
+
+    const childBtn = this.talkBodyEl.querySelector('#villager-child-btn') as HTMLButtonElement | null;
+    if (childBtn) {
+      childBtn.addEventListener('click', () => {
+        if (this.callbacks.onHaveChild) {
+          this.callbacks.onHaveChild(v.id);
+        } else {
+          this.villagers.tryHaveChild(v.id, this.buildings);
+        }
+      });
+    }
 
     (this.talkBodyEl.querySelector('#villager-talk-close') as HTMLButtonElement).addEventListener('click', () =>
       this.close(),

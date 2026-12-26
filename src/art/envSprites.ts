@@ -14,6 +14,7 @@ export type EnvPropKind =
   | 'largeTent'
   | 'constructionScaffolding'
   | 'smallHouse'
+  | 'timberLonghouse'
   | 'campfire'
   | 'campBench'
   | 'campSupplies'
@@ -31,6 +32,9 @@ export type EnvPropKind =
   | 'ballistaTower'
   | 'spikeTrap'
   | 'guardPost'
+  | 'blacksmithForge'
+  | 'granary'
+  | 'pavedRoad'
   | 'banditTreasureChest'
   | 'caveEntranceMossy'
   | 'caveEntranceCrag'
@@ -61,6 +65,7 @@ export interface EnvTextureSet {
   constructionScaffolding: Texture;
   smallHouse: Texture;
   smallHouseGlow: Texture;
+  timberLonghouse: Texture;
   campfire: Texture;
   campfireGlow: Texture;
   campBench: Texture;
@@ -80,6 +85,9 @@ export interface EnvTextureSet {
   ballistaTower: Texture;
   spikeTrap: Texture;
   guardPost: Texture;
+  blacksmithForge: Texture;
+  granary: Texture;
+  pavedRoad: Texture;
   banditTreasureChest: Texture;
   caveEntranceMossy: Texture;
   caveEntranceCrag: Texture;
@@ -339,6 +347,29 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
   const guardPost = buildSpriteTextureFromImage(atlas.guardPost, {
     winterRoofSnow: isWinter,
     groundContactAO: true,
+  });
+
+  const blacksmithForge = buildSpriteTextureFromImage(atlas.blacksmithForge, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
+  // TEMP: dedicated granary sprite pending image-generator quota reset
+  const granary = buildSpriteTextureFromImage(atlas.smallHouse, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
+  // TEMP: dedicated timber longhouse sprite pending image-generator quota reset
+  const timberLonghouse = buildSpriteTextureFromImage(atlas.smallHouse, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
+  // Paved roads render as baked 'stones' terrain tiles once completed; fallback texture satisfies PropDef map.
+  const pavedRoad = buildSpriteTextureFromImage(atlas.constructionScaffolding, {
+    winterRoofSnow: isWinter,
+    groundContactAO: false,
   });
 
   const banditTreasureChest = buildSpriteTextureFromImage(atlas.banditTreasureChest, {
@@ -881,6 +912,34 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
       maxCastHeight: 78,
       southShadowDepth: 6,
     }),
+    blacksmithForge: buildGroundShadowAsset(atlas.blacksmithForge, 0.5, 0.86, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.2,
+      maxCastHeight: 132,
+      southShadowDepth: 11,
+    }),
+    granary: buildGroundShadowAsset(atlas.smallHouse, 0.5, 0.86, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.2,
+      maxCastHeight: 168,
+      southShadowDepth: 12,
+    }),
+    timberLonghouse: buildGroundShadowAsset(atlas.smallHouse, 0.5, 0.86, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.2,
+      maxCastHeight: 168,
+      southShadowDepth: 12,
+    }),
+    pavedRoad: buildGroundShadowAsset(atlas.constructionScaffolding, 0.5, 0.88, {
+      mode: 'grounded',
+      sunDx: 0.1,
+      sunDy: 0.1,
+      maxCastHeight: 2,
+      southShadowDepth: 1,
+    }),
     banditTreasureChest: buildGroundShadowAsset(atlas.banditTreasureChest, 0.5, 0.88, {
       mode: 'grounded',
       sunDx: 0.34,
@@ -940,6 +999,7 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     constructionScaffolding,
     smallHouse,
     smallHouseGlow: buildSmallHouseGlow(smallHouse.width, smallHouse.height),
+    timberLonghouse,
     campfire,
     campfireGlow: buildCampfireGlow(campfire.width, campfire.height),
     campBench,
@@ -959,6 +1019,9 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     ballistaTower,
     spikeTrap,
     guardPost,
+    blacksmithForge,
+    granary,
+    pavedRoad,
     banditTreasureChest,
     caveEntranceMossy,
     caveEntranceCrag,

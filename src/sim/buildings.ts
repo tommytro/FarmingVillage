@@ -18,6 +18,7 @@ import type { StorageManager } from './storage';
 export type BuildingDefId =
   | 'camp_tent'
   | 'small_house'
+  | 'timber_longhouse'
   | 'workbench'
   | 'palisade_wall'
   | 'palisade_gate'
@@ -26,10 +27,14 @@ export type BuildingDefId =
   | 'watchtower'
   | 'ballista_tower'
   | 'spike_trap'
-  | 'guard_post';
+  | 'guard_post'
+  | 'blacksmith_forge'
+  | 'granary'
+  | 'paved_road';
 export type BuildingLifecycleState = 'active' | 'supplying' | 'building' | 'damaged';
 /** 2 front-facing isometric doorway orientations (always clearly visible in 2:1 isometric view!) */
 export type BuildingFacing = 'SE' | 'SW';
+export type HousingKind = 'family_home' | 'group_dwelling' | 'shop_quarters';
 
 export interface ResourceRequirement {
   readonly itemId: ItemId;
@@ -46,6 +51,7 @@ export interface BuildingTierDef {
     | 'campTent'
     | 'largeTent'
     | 'smallHouse'
+    | 'timberLonghouse'
     | 'workbench'
     | 'palisadeWall'
     | 'banditGateClosed'
@@ -54,7 +60,10 @@ export interface BuildingTierDef {
     | 'watchtower'
     | 'ballistaTower'
     | 'spikeTrap'
-    | 'guardPost';
+    | 'guardPost'
+    | 'blacksmithForge'
+    | 'granary'
+    | 'pavedRoad';
   readonly interiorId?: 'camp-tent' | 'large-tent' | 'small-house';
   readonly perks: readonly string[];
   /** Materials needed to construct / upgrade INTO this tier */
@@ -63,11 +72,15 @@ export interface BuildingTierDef {
   readonly buildWorkRequired?: number;
   /** Structural durability (HP) during raids */
   readonly maxHp?: number;
+  /** Number of resident villager beds provided by this tier */
+  readonly bedCapacity?: number;
+  /** Housing role: private family home (allows marriage/kids), group dwelling, or shop worker loft */
+  readonly housingKind?: HousingKind;
 }
 
 export interface BuildingDef {
   readonly id: BuildingDefId;
-  readonly category: 'camp' | 'housing' | 'workstation' | 'defense';
+  readonly category: 'camp' | 'housing' | 'workstation' | 'economy' | 'infrastructure' | 'defense';
   /** Whether this building can be placed as a new plan via the isometric Grid Placement system */
   readonly placeableOnGrid: boolean;
   readonly tiers: readonly BuildingTierDef[];
@@ -128,11 +141,13 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
         tier: 1,
         name: 'Small House',
         description:
-          'A sturdy permanent highland cottage with stone foundation, plaster walls, and tiled roof.',
+          'A cozy private Highland family home with stone foundation, plaster walls, and tiled roof.',
         footprintTiles: { w: 4, h: 4 },
         exteriorPropKind: 'smallHouse',
         interiorId: 'small-house',
         maxHp: 260,
+        bedCapacity: 3,
+        housingKind: 'family_home',
         upgradeCost: [
           { itemId: 'timber_log', count: 16 },
           { itemId: 'rough_stone', count: 12 },
@@ -140,9 +155,91 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
         ],
         buildWorkRequired: 15,
         perks: [
-          'Permanent timber & stone home for player or villagers',
-          'Spacious cottage interior for furniture & storage',
-          'Upgradeable into larger town & city tiers later',
+          'Private Family Home (3 Beds — 2 adults + 1 child)',
+          'Allows a villager couple to marry & start a family',
+          'Upgrades into a Family Homestead (5 Beds)',
+        ],
+      },
+      {
+        tier: 2,
+        name: 'Family Homestead',
+        description:
+          'Expanded two-story Highland family cottage with hearth loft and generous room for a growing household.',
+        footprintTiles: { w: 4, h: 4 },
+        exteriorPropKind: 'smallHouse',
+        interiorId: 'small-house',
+        maxHp: 340,
+        bedCapacity: 5,
+        housingKind: 'family_home',
+        upgradeCost: [
+          { itemId: 'timber_log', count: 20 },
+          { itemId: 'rough_stone', count: 16 },
+          { itemId: 'iron_ingot', count: 4 },
+        ],
+        buildWorkRequired: 18,
+        perks: [
+          'Private Family Home (5 Beds — room for up to 3 children)',
+          'Sturdier 340 HP masonry walls against raids',
+          'Cozy expanded family living quarters',
+        ],
+      },
+    ],
+  },
+  timber_longhouse: {
+    id: 'timber_longhouse',
+    category: 'housing',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: 'Timber Longhouse Plan',
+        description: 'Staked foundation for a shared group bunkhouse housing single villagers, guards, and recruits.',
+        footprintTiles: { w: 4, h: 4 },
+        exteriorPropKind: 'timberLonghouse',
+        perks: ['Rapidly boosts village bed capacity (6–10 Beds)'],
+      },
+      {
+        tier: 1,
+        name: 'Timber Longhouse',
+        description:
+          'Spacious shared Highland bunkhouse for unmarried settlers, laborers, and garrison guards. (Marriage requires a private Family Home.)',
+        footprintTiles: { w: 4, h: 4 },
+        exteriorPropKind: 'timberLonghouse',
+        maxHp: 300,
+        bedCapacity: 6,
+        housingKind: 'group_dwelling',
+        upgradeCost: [
+          { itemId: 'timber_log', count: 24 },
+          { itemId: 'rough_stone', count: 16 },
+          { itemId: 'iron_ore', count: 4 },
+        ],
+        buildWorkRequired: 16,
+        perks: [
+          'Group Dwelling (6 shared beds for single settlers)',
+          'Upgrades into Highland Longhall (10 Beds)',
+          'Cannot house married couples — build Small Houses for families',
+        ],
+      },
+      {
+        tier: 2,
+        name: 'Highland Longhall',
+        description:
+          'Grand vaulted timber barracks & dormitory hall sheltering up to 10 residents in warm bunks.',
+        footprintTiles: { w: 4, h: 4 },
+        exteriorPropKind: 'timberLonghouse',
+        maxHp: 420,
+        bedCapacity: 10,
+        housingKind: 'group_dwelling',
+        upgradeCost: [
+          { itemId: 'timber_log', count: 30 },
+          { itemId: 'rough_stone', count: 24 },
+          { itemId: 'iron_ingot', count: 6 },
+        ],
+        buildWorkRequired: 22,
+        perks: [
+          'Group Dwelling (10 shared beds for a booming town)',
+          'Reinforced 420 HP timber-and-stone hall',
+          'Counts toward Village / Town / City milestones',
         ],
       },
     ],
@@ -454,6 +551,111 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
       },
     ],
   },
+  blacksmith_forge: {
+    id: 'blacksmith_forge',
+    category: 'workstation',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: 'Blacksmith Forge Plan',
+        description: 'Staked stone hearth & timber workshop plan awaiting masonry, logs, and iron ingots.',
+        footprintTiles: { w: 3, h: 3 },
+        exteriorPropKind: 'blacksmithForge',
+        perks: ['Unlocks bulk smelting & masterwork forging'],
+      },
+      {
+        tier: 1,
+        name: 'Blacksmith Forge',
+        description:
+          'Dedicated Highland smithy for 2× bulk ore smelting, Highland Steel Swords, and forged Iron/Plate Armor.',
+        footprintTiles: { w: 3, h: 3 },
+        exteriorPropKind: 'blacksmithForge',
+        maxHp: 240,
+        bedCapacity: 1,
+        housingKind: 'shop_quarters',
+        upgradeCost: [
+          { itemId: 'timber_log', count: 12 },
+          { itemId: 'rough_stone', count: 14 },
+          { itemId: 'iron_ingot', count: 4 },
+        ],
+        buildWorkRequired: 12,
+        perks: [
+          'Includes 1 Shop Worker Bed (loft above the smithy)',
+          'Bulk smelt 3 Ore → 2 Ingots (Iron, Silver & Gold)',
+          'Forge Highland Steel Swords (24 ATK) & Plate Armor',
+        ],
+      },
+    ],
+  },
+  granary: {
+    id: 'granary',
+    category: 'economy',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: 'Village Granary Plan',
+        description: 'Staked harvest storehouse plan awaiting timber, stone footings, and golden wheat.',
+        footprintTiles: { w: 3, h: 3 },
+        exteriorPropKind: 'granary',
+        perks: ['Boosts farm growth & harvest yield across town'],
+      },
+      {
+        tier: 1,
+        name: 'Village Granary',
+        description:
+          'Raised Highland storehouse with a built-in 18-slot harvest vault that accelerates crop growth and boosts yields.',
+        footprintTiles: { w: 3, h: 3 },
+        exteriorPropKind: 'granary',
+        maxHp: 240,
+        bedCapacity: 2,
+        housingKind: 'shop_quarters',
+        upgradeCost: [
+          { itemId: 'timber_log', count: 16 },
+          { itemId: 'rough_stone', count: 10 },
+          { itemId: 'wheat', count: 6 },
+        ],
+        buildWorkRequired: 12,
+        perks: [
+          'Includes 2 Shop Worker Beds (farmhand loft)',
+          'Built-in 18-slot Town Storage Granary Vault (press E)',
+          '+45% crop growth speed & +1 bonus produce per harvest',
+        ],
+      },
+    ],
+  },
+  paved_road: {
+    id: 'paved_road',
+    category: 'infrastructure',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: 'Paved Stone Road Plan',
+        description: 'Marked 2×2 cobblestone walkway ready for dressed Highland stone.',
+        footprintTiles: { w: 2, h: 2 },
+        exteriorPropKind: 'pavedRoad',
+        perks: ['Walkable stone path granting +30% move speed'],
+      },
+      {
+        tier: 1,
+        name: 'Paved Stone Road',
+        description:
+          'Fitted Highland cobblestone plaza segment baked smoothly into the terrain. Speeds hero & villager travel by +30%.',
+        footprintTiles: { w: 2, h: 2 },
+        exteriorPropKind: 'pavedRoad',
+        maxHp: 200,
+        upgradeCost: [{ itemId: 'rough_stone', count: 4 }],
+        buildWorkRequired: 2,
+        perks: [
+          '100% walkable baked cobblestone path',
+          '+30% movement speed for hero & villagers',
+          'Counts toward Village / Town / City milestones',
+        ],
+      },
+    ],
+  },
 };
 
 export function isDefenseBuilding(defId: BuildingDefId): boolean {
@@ -475,6 +677,47 @@ export function isWallOrGateBuilding(defId: BuildingDefId): boolean {
 
 export function isWalkableTrap(defId: BuildingDefId): boolean {
   return defId === 'spike_trap';
+}
+
+export function isWalkableRoad(defId: BuildingDefId): boolean {
+  return defId === 'paved_road';
+}
+
+export function getBuildingBedInfo(
+  inst: BuildingInstance,
+  buildings: BuildingManager,
+): { beds: number; housingKind: HousingKind | null } {
+  if (inst.tier < 1 || inst.state === 'building' || inst.state === 'supplying') {
+    return { beds: 0, housingKind: null };
+  }
+  const tier = buildings.getCurrentTierDef(inst);
+  return {
+    beds: tier.bedCapacity ?? 0,
+    housingKind: tier.housingKind ?? null,
+  };
+}
+
+export function getGranaryChestId(buildingId: string): string {
+  return `granary-chest-${buildingId}`;
+}
+
+export function getActiveGranaryCount(buildings: BuildingManager): number {
+  let count = 0;
+  for (const b of buildings.getAll()) {
+    if (b.defId !== 'granary' || b.tier < 1 || b.state === 'building' || b.state === 'supplying') continue;
+    if (buildings.getBuildingHp(b) > 0) count++;
+  }
+  return count;
+}
+
+export function isPointOnPavedRoad(tx: number, ty: number, buildings: BuildingManager): boolean {
+  for (const b of buildings.getAll()) {
+    if (b.defId !== 'paved_road' || b.tier < 1 || b.state !== 'active') continue;
+    if (tx >= b.tx - 0.15 && tx <= b.tx + 2.15 && ty >= b.ty - 0.15 && ty <= b.ty + 2.15) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Returns tile footprint rotated for linear walls/gates (`SE` runs along +X, `SW` runs along +Y) */

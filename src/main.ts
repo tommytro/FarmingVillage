@@ -9,8 +9,12 @@ import { SaveStorage } from './engine/saveStorage';
 import {
   BUILDING_DEFS,
   BuildingManager,
+  getActiveGranaryCount,
+  getGranaryChestId,
   getOrientedFootprint,
   isDefenseBuilding,
+  isPointOnPavedRoad,
+  isWalkableRoad,
   type BuildingDefId,
   type BuildingFacing,
 } from './sim/buildings';
@@ -22,9 +26,11 @@ import { PlayerInventory, QUICKBAR_SIZE } from './sim/inventory';
 import { getItemDef, ITEM_DEFS, type ItemId } from './sim/items';
 import { PlayerStats, type DroppedPackRecord } from './sim/playerStats';
 import { RaidManager } from './sim/raids';
+import { evaluateSettlementProgress } from './sim/settlement';
 import {
   isBanditLootChestId,
   isInsideTownBoundary,
+  setTownBoundaryRadius,
   StorageManager,
   TOWN_CENTER_TX,
   TOWN_CENTER_TY,
@@ -138,6 +144,26 @@ async function bootstrap(): Promise<void> {
   const storage = new StorageManager();
   const mapState = new WorldMapState(world.width, world.height, currentBlueprint.pois);
   const saveStorage = new SaveStorage();
+  let lastSettlementRank = 0;
+  let settlementSyncTimer = 0;
+  const syncSettlementTier = (announce = false) => {
+    const snap = evaluateSettlementProgress(buildings, villagers, diplomacy);
+    setTownBoundaryRadius(snap.townBoundaryRadius);
+    for (const b of buildings.getAll()) {
+      if (b.defId === 'granary' && b.tier >= 1 && b.state === 'active') {
+        storage.ensureBuiltInChest(getGranaryChestId(b.id), 'Village Granary Vault', b.tx + 1.5, b.ty + 1.5);
+      }
+    }
+    hud?.setSettlementTier(snap.tier.name);
+    if (announce && snap.tier.rank > lastSettlementRank) {
+      inventoryUi?.showToast(
+        `Settlement Milestone! Your camp is now a ${snap.tier.name}! (Town Boundary: ${snap.townBoundaryRadius}t, +${snap.bonusBeds} Beds)`,
+      );
+      saveWorldToSlot('autosave');
+    }
+    lastSettlementRank = snap.tier.rank;
+    return snap;
+  };
   const registerStarterBuildings = () => {
     buildings.registerBuilding({
       id: 'camp-tent',
@@ -502,7 +528,9 @@ async function bootstrap(): Promise<void> {
       },
       onDemolishDefense: (buildingId) => {
         if (buildings.demolishDefense(buildingId, inventory)) {
-          world.removeBuildingPlanVisual(buildingId, buildings);
+          const rebake = world.removeBuildingPlanVisual(buildingId, buildings);
+          if (rebake && activeScene === 'overworld') setSeason(currentSeason);
+          syncSettlementTier(false);
           saveWorldToSlot('autosave');
           inventoryUi.showToast('Demolished fortification (50% materials refunded to Pack).');
         }
@@ -624,8 +652,10 @@ async function bootstrap(): Promise<void> {
     },
     getSeasonWeather: () => ({ season: currentSeason, weather: env.weather }),
     onRecruitVillager: (villagerId) => {
-      const res = villagers.recruitVisitor(villagerId, buildings);
+      const bonusBeds = evaluateSettlementProgress(buildings, villagers, diplomacy).bonusBeds;
+      const res = villagers.recruitVisitor(villagerId, buildings, bonusBeds);
       if (res.recruited && res.villager) {
+        syncSettlementTier(true);
         saveWorldToSlot('autosave');
         inventoryUi.showToast(`${res.villager.name} joined your village! Set their priorities on the Town Task Board.`);
       } else if (res.reason) {
@@ -699,6 +729,26 @@ async function bootstrap(): Promise<void> {
         inventoryUi.showToast(`Unequipped ${getItemDef(res.previousItemId).name} from ${v.name}.`);
       }
     },
+    onMarryVillager: (villagerId, partnerId) => {
+      const res = villagers.tryMarryVillagers(villagerId, partnerId, buildings);
+      if (res.ok) {
+        saveWorldToSlot('autosave');
+        inventoryUi.showToast(res.message ?? 'Marriage celebrated!');
+      } else if (res.reason) {
+        inventoryUi.showToast(res.reason);
+      }
+    },
+    onHaveChild: (villagerId) => {
+      const res = villagers.tryHaveChild(villagerId, buildings);
+      if (res.ok) {
+        syncSettlementTier(true);
+        saveWorldToSlot('autosave');
+        inventoryUi.showToast(res.message ?? 'A new child joined the village!');
+      } else if (res.reason) {
+        inventoryUi.showToast(res.reason);
+      }
+    },
+    getSettlementSnapshot: () => evaluateSettlementProgress(buildings, villagers, diplomacy),
     onToast: (msg) => inventoryUi.showToast(msg),
   }, raids);
 
@@ -756,6 +806,7 @@ async function bootstrap(): Promise<void> {
         inventoryUi.showToast(ev.message);
       }
     },
+    getTradeDiscountBonus: () => evaluateSettlementProgress(buildings, villagers, diplomacy).tradeDiscountBonus,
     onToast: (msg) => inventoryUi.showToast(msg),
   });
 
@@ -1298,8 +1349,9 @@ async function bootstrap(): Promise<void> {
     }
 
     const activeWorld = activeScene === 'cave' && activeCave ? activeCave : activeScene === 'overworld' ? world : activeInterior;
+    const onPavedRoad = activeScene === 'overworld' && isPointOnPavedRoad(player.tx, player.ty, buildings);
     playerStats.update(dt);
-    player.update(dt, input, activeWorld);
+    player.update(dt, input, activeWorld, onPavedRoad ? 1.3 : 1.0);
     inventoryUi.update(dt);
 
     const pPos = player.screenPos;
@@ -1319,7 +1371,15 @@ async function bootstrap(): Promise<void> {
     const combatPaused =
       isTransitioning || saveMenuUi.isOpen || mapUi.isOpen || villageUi.isOpen || storageUi.isOpen || diplomacyUi.isOpen;
     if (!combatPaused) {
-      if (farm.update(dt, currentSeason, env.weather) && activeScene === 'overworld') {
+      settlementSyncTimer -= dt;
+      if (settlementSyncTimer <= 0) {
+        settlementSyncTimer = 1.0;
+        syncSettlementTier(true);
+      }
+      const settlementSnap = evaluateSettlementProgress(buildings, villagers, diplomacy);
+      const granaryCount = getActiveGranaryCount(buildings);
+      const cropGrowthMult = 1 + Math.min(2, granaryCount) * 0.45;
+      if (farm.update(dt, currentSeason, env.weather, cropGrowthMult) && activeScene === 'overworld') {
         world.syncFarmVisuals(farm);
       }
 
@@ -1362,7 +1422,7 @@ async function bootstrap(): Promise<void> {
         inventoryUi.showToast(rEv.message);
       }
 
-      const diploEvents = diplomacy.update(dt, storage);
+      const diploEvents = diplomacy.update(dt, storage, settlementSnap.caravanIntervalMult);
       for (const dEv of diploEvents) {
         inventoryUi.showToast(dEv.message);
       }
@@ -1374,6 +1434,7 @@ async function bootstrap(): Promise<void> {
                 .getAll()
                 .filter(
                   (b) =>
+                    !isWalkableRoad(b.defId) &&
                     (b.tier >= 1 || b.defId === 'camp_tent') &&
                     b.state !== 'building' &&
                     b.state !== 'supplying' &&
@@ -1500,11 +1561,24 @@ async function bootstrap(): Promise<void> {
         },
         (tx, ty) => world.findSafeSpawnPosition(tx, ty),
         { phase: raids.phase, rallyTx: raids.spawnTx, rallyTy: raids.spawnTy },
+        {
+          bonusBeds: settlementSnap.bonusBeds,
+          workSpeedMult: settlementSnap.workSpeedMult,
+          granaryBonusProduce: granaryCount > 0 ? 1 : 0,
+          isOnRoad: (tx, ty) => isPointOnPavedRoad(tx, ty, buildings),
+        },
       );
       hud?.updateRaidBanner(raids.getHudSnapshot(enemies));
       for (const ev of villagerEvents) {
         const evPos = tileToScreen(ev.tx, ev.ty, 0);
         if (ev.type === 'visitor_arrived' && ev.message) {
+          inventoryUi.showToast(ev.message);
+        } else if (
+          (ev.type === 'villagers_married' || ev.type === 'child_born' || ev.type === 'villager_aged_up') &&
+          ev.message
+        ) {
+          syncSettlementTier(true);
+          saveWorldToSlot('autosave');
           inventoryUi.showToast(ev.message);
         } else if (ev.type === 'hauled_material') {
           if (activeScene === 'overworld') player.spawnBuildBurst(evPos.x, evPos.y - 8, false);
@@ -1521,6 +1595,9 @@ async function bootstrap(): Promise<void> {
               }
               if (ev.type === 'build_complete' && inst.defId === 'small_house') {
                 villagers.notifyHousingBuilt();
+              }
+              if (ev.type === 'build_complete') {
+                syncSettlementTier(true);
               }
             }
           }
@@ -1881,6 +1958,18 @@ async function bootstrap(): Promise<void> {
             );
           } else if (nearInst.defId === 'workbench' && nearInst.state === 'active' && nearInst.tier >= 1) {
             inventoryUi.setInteractPrompt("Use Craftsman's Workbench", () => craftingUi.openStation('workbench'));
+          } else if (nearInst.defId === 'blacksmith_forge' && nearInst.state === 'active' && nearInst.tier >= 1) {
+            inventoryUi.setInteractPrompt('Use Blacksmith Forge', () => craftingUi.openStation('forge'));
+          } else if (nearInst.defId === 'granary' && nearInst.state === 'active' && nearInst.tier >= 1) {
+            inventoryUi.setInteractPrompt('Open Granary Storage Vault', () => {
+              const chest = storage.ensureBuiltInChest(
+                getGranaryChestId(nearInst.id),
+                'Village Granary Vault',
+                nearInst.tx + 1.5,
+                nearInst.ty + 1.5,
+              );
+              storageUi.openFor(chest.id);
+            });
           } else {
             const nextTier = buildings.getNextTierDef(nearInst);
             inventoryUi.setInteractPrompt(

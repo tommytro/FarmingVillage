@@ -44,6 +44,7 @@ export class PrototypeHud {
   private readonly clockEl: HTMLElement;
   private readonly posEl: HTMLElement;
   private locationLabel = 'Forest Camp';
+  private settlementTierLabel = '';
   private lastW = 480;
   private lastH = 270;
 
@@ -354,9 +355,22 @@ export class PrototypeHud {
     }
   }
 
+  private refreshSubtitle(): void {
+    const loc =
+      this.locationLabel === 'Forest Camp' && this.settlementTierLabel
+        ? this.settlementTierLabel
+        : this.locationLabel;
+    this.subtitleEl.textContent = `${loc} · ${this.lastW}×${this.lastH} · 48×24 Iso`;
+  }
+
   setLocation(name: string): void {
     this.locationLabel = name;
-    this.subtitleEl.textContent = `${this.locationLabel} · ${this.lastW}×${this.lastH} · 48×24 Iso`;
+    this.refreshSubtitle();
+  }
+
+  setSettlementTier(tierName: string): void {
+    this.settlementTierLabel = tierName;
+    this.refreshSubtitle();
   }
 
   setActiveZoom(tier: ZoomTier, viewW?: number, viewH?: number): void {
@@ -365,7 +379,7 @@ export class PrototypeHud {
     }
     this.lastW = viewW ?? (tier === 'closeup' ? 480 : tier === 'standard' ? 640 : 960);
     this.lastH = viewH ?? (tier === 'closeup' ? 270 : tier === 'standard' ? 360 : 540);
-    this.subtitleEl.textContent = `${this.locationLabel} · ${this.lastW}×${this.lastH} · 48×24 Iso`;
+    this.refreshSubtitle();
   }
 
   setDebugVisible(visible: boolean): void {

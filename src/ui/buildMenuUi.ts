@@ -10,7 +10,11 @@ export interface BuildMenuCallbacks {
 
 const BLUEPRINT_THUMBNAILS: Partial<Record<BuildingDefId, string>> = {
   small_house: '/assets/sprites/cottage_tier1.png',
+  timber_longhouse: '/assets/sprites/cottage_tier1.png',
   workbench: '/assets/sprites/workbench.png',
+  blacksmith_forge: '/assets/sprites/workshop_tier0.png',
+  granary: '/assets/sprites/cottage_tier1.png',
+  paved_road: '/assets/icons/icon_stone.png',
   palisade_wall: '/assets/sprites/palisade_wall.png',
   palisade_gate: '/assets/sprites/bandit_gate_closed.png',
   stone_wall: '/assets/sprites/stone_fort_wall.png',
@@ -82,6 +86,16 @@ export class BuildMenuUi {
       tileCard.className = 'bld-catalog-item';
       const isDef = isDefenseBuilding(def.id);
       const hpTag = isDef && t1.maxHp ? ` · ${t1.maxHp} HP` : '';
+      const bedTag =
+        t1.bedCapacity && t1.housingKind
+          ? ` · ${t1.bedCapacity} ${t1.bedCapacity === 1 ? 'Bed' : 'Beds'} (${
+              t1.housingKind === 'family_home'
+                ? 'Family Home'
+                : t1.housingKind === 'group_dwelling'
+                  ? 'Group Dwelling'
+                  : 'Shop Quarters'
+            })`
+          : '';
       const catTag = def.category.toUpperCase();
       tileCard.innerHTML = `
         <div class="bld-catalog-thumb">
@@ -90,7 +104,7 @@ export class BuildMenuUi {
         <div class="bld-catalog-body">
           <div class="bld-catalog-head">
             <strong>${t1.name}</strong>
-            <span class="inv-cat-tag${isDef ? ' bld-cat-defense' : ''}">${catTag} · ${t1.footprintTiles.w}×${t1.footprintTiles.h} · ${t1.buildWorkRequired ?? 15} Hits${hpTag}</span>
+            <span class="inv-cat-tag${isDef ? ' bld-cat-defense' : ''}">${catTag} · ${t1.footprintTiles.w}×${t1.footprintTiles.h} · ${t1.buildWorkRequired ?? 15} Hits${hpTag}${bedTag}</span>
           </div>
           <div class="bld-desc">${t1.description}</div>
           <div class="bld-cost-row">${costsHtml}</div>
@@ -112,7 +126,7 @@ export class BuildMenuUi {
     const soonNote = document.createElement('div');
     soonNote.className = 'bld-soon-note';
     soonNote.textContent =
-      'Upcoming Village Blueprints: Blacksmith Forge · Healer’s Infirmary · Granary · Paved Roads';
+      'Upcoming Village Blueprints: Healer’s Infirmary · Guard Barracks · Harbor Dock';
 
     card.append(header, listEl, soonNote);
     this.backdropEl.appendChild(card);

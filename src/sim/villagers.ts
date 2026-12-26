@@ -1,6 +1,6 @@
 import type { FacingDir } from '../art/playerSprites';
 import type { Season } from '../engine/palette';
-import { BUILDING_DEFS, type BuildingInstance, type BuildingManager } from './buildings';
+import { BUILDING_DEFS, getBuildingBedInfo, type BuildingInstance, type BuildingManager } from './buildings';
 import type { EnemyInstance, EnemyManager } from './enemies';
 import { getCropStage, type FarmManager } from './farming';
 import { getItemDef, isVillagerArmor, isVillagerWeapon, type ItemId } from './items';
@@ -271,6 +271,10 @@ export interface VillagerRecord {
   roleSkills: VillagerRoleSkills;
   duty: VillagerDuty;
   equipment: VillagerEquipment;
+  spouseId: string | null;
+  parentIds?: [string, string];
+  ageSec: number;
+  familyCooldownSec: number;
   // Transient runtime AI fields
   activity: VillagerActivityKind;
   taskLabel: string;
@@ -315,6 +319,9 @@ export interface VillagerSaveRecord {
   roleSkills: VillagerRoleSkills;
   duty?: VillagerDuty;
   equipment?: VillagerEquipment;
+  spouseId?: string | null;
+  parentIds?: [string, string];
+  ageSec?: number;
 }
 
 export interface VillagersSaveState {
@@ -339,7 +346,10 @@ export interface VillagerWorldEvent {
     | 'guard_kill'
     | 'villager_damaged'
     | 'villager_killed'
-    | 'villager_downed';
+    | 'villager_downed'
+    | 'villagers_married'
+    | 'child_born'
+    | 'villager_aged_up';
   villagerId: string;
   villagerName: string;
   tx: number;
@@ -358,12 +368,34 @@ export interface VillagerRaidAlert {
   rallyTy?: number;
 }
 
+export interface VillagerSettlementPerks {
+  bonusBeds?: number;
+  workSpeedMult?: number;
+  granaryBonusProduce?: number;
+  isOnRoad?: (tx: number, ty: number) => boolean;
+}
+
 interface RecruitTemplate {
   readonly id: string;
   readonly name: string;
   readonly gender: VillagerGender;
   readonly trait: VillagerTraitId;
   readonly tintHex: number;
+}
+
+export const AGE_CHILD_SEC = 90;
+export const AGE_TEEN_SEC = 210;
+export const AGE_ADULT_SEC = 360;
+
+export interface HousingSummary {
+  totalBeds: number;
+  familyHomeBeds: number;
+  groupDwellingBeds: number;
+  shopQuartersBeds: number;
+  bonusBeds: number;
+  occupiedBeds: number;
+  familyHomeCount: number;
+  availableFamilyHomes: number;
 }
 
 const RECRUIT_POOL: readonly RecruitTemplate[] = [
@@ -375,6 +407,27 @@ const RECRUIT_POOL: readonly RecruitTemplate[] = [
   { id: 'villager-wren', name: 'Wren', gender: 'female', trait: 'sturdy_mason', tintHex: 0xf6edd4 },
   { id: 'villager-cedric', name: 'Cedric', gender: 'male', trait: 'green_thumb', tintHex: 0xecf4e2 },
   { id: 'villager-faye', name: 'Faye', gender: 'female', trait: 'keen_forester', tintHex: 0xf2e4e4 },
+  { id: 'villager-owen', name: 'Owen', gender: 'male', trait: 'gentle_hands', tintHex: 0xeaf0f6 },
+  { id: 'villager-lyra', name: 'Lyra', gender: 'female', trait: 'green_thumb', tintHex: 0xf8f0dc },
+  { id: 'villager-torin', name: 'Alder', gender: 'male', trait: 'keen_forester', tintHex: 0xe0ece0 },
+  { id: 'villager-nora', name: 'Nora', gender: 'female', trait: 'stalwart_heart', tintHex: 0xf2e2de },
+  { id: 'villager-hal', name: 'Hal', gender: 'male', trait: 'sturdy_mason', tintHex: 0xece6da },
+  { id: 'villager-iris', name: 'Iris', gender: 'female', trait: 'gentle_hands', tintHex: 0xecf0f4 },
+];
+
+const CHILD_NAME_POOL: readonly { name: string; gender: VillagerGender }[] = [
+  { name: 'Pip', gender: 'male' },
+  { name: 'Clara', gender: 'female' },
+  { name: 'Finn', gender: 'male' },
+  { name: 'Maeve', gender: 'female' },
+  { name: 'Toby', gender: 'male' },
+  { name: 'Daisy', gender: 'female' },
+  { name: 'Leo', gender: 'male' },
+  { name: 'Rose', gender: 'female' },
+  { name: 'Jude', gender: 'male' },
+  { name: 'Fern', gender: 'female' },
+  { name: 'Sam', gender: 'male' },
+  { name: 'Ivy', gender: 'female' },
 ];
 
 /** Exact tile location of the Bandit Captive Rope Post at the mid-NE Bandit Scout Outpost */
@@ -413,6 +466,8 @@ export class VillagerManager {
   private claimedCaveSeams: ClaimedCaveSeam[] = [];
   private caveSeamCursor = 0;
   private nextRecruitIndex = 0;
+  private nextChildCounter = 1;
+  private familyCheckTimer = 40;
   private visitorArrivalTimer = 10;
   private gatherSpotCursor = 0;
   private listeners = new Set<() => void>();
@@ -469,6 +524,8 @@ export class VillagerManager {
       guard: 'normal',
     };
     this.nextRecruitIndex = 0;
+    this.nextChildCounter = 1;
+    this.familyCheckTimer = 40;
     this.visitorArrivalTimer = 10;
     this.gatherSpotCursor = 0;
 
@@ -524,6 +581,10 @@ export class VillagerManager {
       duty,
       equipment,
       roleSkills,
+      spouseId: s.spouseId ?? null,
+      parentIds: s.parentIds ? [s.parentIds[0], s.parentIds[1]] : undefined,
+      ageSec: typeof s.ageSec === 'number' ? Math.max(0, s.ageSec) : s.lifeStage === 'adult' ? AGE_ADULT_SEC : 0,
+      familyCooldownSec: 0,
       activity: s.status === 'captive' ? 'captive' : s.status === 'visiting' ? 'visiting' : 'idle',
       taskLabel:
         s.status === 'captive'
@@ -587,6 +648,7 @@ export class VillagerManager {
   setVillagerDuty(villagerId: string, duty: VillagerDuty): boolean {
     const v = this.villagers.find((r) => r.id === villagerId && r.status === 'resident');
     if (!v || v.temporaryAllyTimer !== undefined) return false;
+    if (v.lifeStage !== 'adult' && duty !== 'civilian') return false;
     if (v.duty === duty) return false;
 
     v.duty = duty;
@@ -623,6 +685,9 @@ export class VillagerManager {
     if (!v || v.temporaryAllyTimer !== undefined) {
       return { ok: false, previousItemId: null, reason: 'Only village residents can change equipment.' };
     }
+    if (v.lifeStage !== 'adult') {
+      return { ok: false, previousItemId: null, reason: 'Children & teenagers cannot equip combat gear yet.' };
+    }
     if (itemId !== null) {
       if (slot === 'weapon' && !isVillagerWeapon(itemId)) {
         return { ok: false, previousItemId: null, reason: 'That item is not a weapon.' };
@@ -647,15 +712,209 @@ export class VillagerManager {
     return { ok: true, previousItemId };
   }
 
-  /** Each completed permanent Small House provides 2 villager beds! */
-  getHousingBeds(buildings: BuildingManager): number {
-    let beds = 0;
+  /** Returns detailed bed breakdown across Family Homes, Group Dwellings, Shop Quarters, and bonus tier beds. */
+  getHousingSummary(buildings: BuildingManager, bonusBeds = 0): HousingSummary {
+    let familyHomeBeds = 0;
+    let groupDwellingBeds = 0;
+    let shopQuartersBeds = 0;
+    let familyHomeCount = 0;
+    const marriedHomeIds = this.getMarriedHomeIds();
+    let availableFamilyHomes = 0;
+
     for (const inst of buildings.getAll()) {
-      if (inst.defId === 'small_house' && inst.state === 'active' && inst.tier >= 1) {
-        beds += 2;
+      const info = getBuildingBedInfo(inst, buildings);
+      if (info.beds <= 0) continue;
+      if (info.housingKind === 'family_home') {
+        familyHomeBeds += info.beds;
+        familyHomeCount++;
+        if (!marriedHomeIds.has(inst.id)) availableFamilyHomes++;
+      } else if (info.housingKind === 'group_dwelling') {
+        groupDwellingBeds += info.beds;
+      } else if (info.housingKind === 'shop_quarters') {
+        shopQuartersBeds += info.beds;
       }
     }
-    return beds;
+
+    const safeBonus = Math.max(0, bonusBeds);
+    const totalBeds = familyHomeBeds + groupDwellingBeds + shopQuartersBeds + safeBonus;
+    const occupiedBeds = this.getResidents().filter((r) => r.homeBuildingId !== null).length;
+    return {
+      totalBeds,
+      familyHomeBeds,
+      groupDwellingBeds,
+      shopQuartersBeds,
+      bonusBeds: safeBonus,
+      occupiedBeds,
+      familyHomeCount,
+      availableFamilyHomes,
+    };
+  }
+
+  /** Total resident villager beds across Family Homes, Group Dwellings, Shop Quarters, and Settlement Tier bonuses. */
+  getHousingBeds(buildings: BuildingManager, bonusBeds = 0): number {
+    return this.getHousingSummary(buildings, bonusBeds).totalBeds;
+  }
+
+  private getMarriedHomeIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const r of this.getResidents()) {
+      if (r.spouseId && r.homeBuildingId) ids.add(r.homeBuildingId);
+    }
+    return ids;
+  }
+
+  private findOpenBedForSingle(buildings: BuildingManager, excludeHomeIds?: Set<string>): BuildingInstance | undefined {
+    const all = buildings.getAll().filter((b) => getBuildingBedInfo(b, buildings).beds > 0);
+    // Prefer shop quarters & group dwellings first so private Family Homes remain open for married couples!
+    const order = ['shop_quarters', 'group_dwelling', 'family_home'] as const;
+    for (const kind of order) {
+      for (const b of all) {
+        if (excludeHomeIds?.has(b.id)) continue;
+        const info = getBuildingBedInfo(b, buildings);
+        if (info.housingKind !== kind) continue;
+        const occ = this.villagers.filter((r) => r.homeBuildingId === b.id && r.temporaryAllyTimer === undefined).length;
+        if (occ < info.beds) return b;
+      }
+    }
+    return undefined;
+  }
+
+  /** Returns an active private Family Home not currently claimed by a married couple. */
+  findAvailableFamilyHome(buildings: BuildingManager): BuildingInstance | null {
+    const marriedHomes = this.getMarriedHomeIds();
+    for (const b of buildings.getAll()) {
+      const info = getBuildingBedInfo(b, buildings);
+      if (info.housingKind === 'family_home' && info.beds >= 2 && !marriedHomes.has(b.id)) {
+        return b;
+      }
+    }
+    return null;
+  }
+
+  /** Marries two unmarried adult residents ONLY if an available private Family Home exists! */
+  tryMarryVillagers(
+    villagerAId: string,
+    villagerBId: string,
+    buildings: BuildingManager,
+  ): { ok: boolean; reason?: string; homeId?: string; message?: string } {
+    if (villagerAId === villagerBId) return { ok: false, reason: 'Choose two different residents.' };
+    const a = this.getById(villagerAId);
+    const b = this.getById(villagerBId);
+    if (!a || !b || a.status !== 'resident' || b.status !== 'resident') {
+      return { ok: false, reason: 'Both must be village residents.' };
+    }
+    if (a.temporaryAllyTimer !== undefined || b.temporaryAllyTimer !== undefined) {
+      return { ok: false, reason: 'Temporary allies cannot settle down here.' };
+    }
+    if (a.lifeStage !== 'adult' || b.lifeStage !== 'adult') {
+      return { ok: false, reason: 'Only adult villagers can marry.' };
+    }
+    if (a.spouseId || b.spouseId) {
+      return { ok: false, reason: 'One of these villagers is already married.' };
+    }
+
+    const home = this.findAvailableFamilyHome(buildings);
+    if (!home) {
+      return {
+        ok: false,
+        reason:
+          'Needs an available private Family Home (Small House / Family Homestead) — Group Dwellings & Shop Quarters cannot house married families!',
+      };
+    }
+
+    // Relocate any single non-spouse occupants temporarily sleeping in this cottage
+    const exclude = new Set([home.id]);
+    for (const other of this.getResidents()) {
+      if (other.id === a.id || other.id === b.id) continue;
+      if (other.homeBuildingId === home.id && !other.spouseId) {
+        const alt = this.findOpenBedForSingle(buildings, exclude);
+        other.homeBuildingId = alt?.id ?? null;
+      }
+    }
+
+    a.spouseId = b.id;
+    b.spouseId = a.id;
+    a.homeBuildingId = home.id;
+    b.homeBuildingId = home.id;
+    a.friendship = Math.min(100, a.friendship + 15);
+    b.friendship = Math.min(100, b.friendship + 15);
+    a.familyCooldownSec = 60;
+    b.familyCooldownSec = 60;
+    this.emit();
+    return {
+      ok: true,
+      homeId: home.id,
+      message: `${a.name} and ${b.name} married and moved into their new ${buildings.getCurrentTierDef(home).name}!`,
+    };
+  }
+
+  /** Lets a married adult couple welcome a child ONLY if they share an active Family Home with an open bed! */
+  tryHaveChild(
+    parentId: string,
+    buildings: BuildingManager,
+  ): { ok: boolean; reason?: string; child?: VillagerRecord; message?: string } {
+    const a = this.getById(parentId);
+    if (!a || a.status !== 'resident' || a.lifeStage !== 'adult' || !a.spouseId) {
+      return { ok: false, reason: 'Only a married adult couple can have children.' };
+    }
+    const b = this.getById(a.spouseId);
+    if (!b || b.status !== 'resident' || b.lifeStage !== 'adult') {
+      return { ok: false, reason: 'Spouse is not living in the village.' };
+    }
+    const home = a.homeBuildingId ? buildings.get(a.homeBuildingId) : undefined;
+    if (!home) {
+      return { ok: false, reason: 'This couple needs a private Family Home (Small House / Family Homestead).' };
+    }
+    const info = getBuildingBedInfo(home, buildings);
+    if (info.housingKind !== 'family_home' || info.beds <= 0) {
+      return { ok: false, reason: 'Children can only be raised in a private Family Home.' };
+    }
+    const occupants = this.getResidents().filter((r) => r.homeBuildingId === home.id).length;
+    if (occupants >= info.beds) {
+      return {
+        ok: false,
+        reason: `Family Home is full (${occupants}/${info.beds} Beds) — upgrade to Family Homestead (5 Beds) for more room!`,
+      };
+    }
+
+    const pick = CHILD_NAME_POOL[(this.nextChildCounter - 1) % CHILD_NAME_POOL.length];
+    const trait = this.nextChildCounter % 2 === 0 ? a.trait : b.trait;
+    const baseHp = VILLAGER_BASE_MAX_HP + VILLAGER_TRAITS[trait].bonusMaxHp;
+    const childId = `child-${this.nextChildCounter++}`;
+    const child = this.createRecord({
+      id: childId,
+      name: pick.name,
+      gender: pick.gender,
+      lifeStage: 'baby',
+      trait,
+      status: 'resident',
+      homeBuildingId: home.id,
+      tx: a.tx + 0.4,
+      ty: a.ty + 0.4,
+      facing: 'SE',
+      hp: baseHp,
+      maxHp: baseHp,
+      friendship: 35,
+      giftsReceived: 0,
+      rescuedFromWild: false,
+      tintHex: 0xfff8e4,
+      duty: 'civilian',
+      equipment: { weapon: null, armor: null },
+      spouseId: null,
+      parentIds: [a.id, b.id],
+      ageSec: 0,
+      roleSkills: { build: 0, farm: 0, gather: 0, mine: 0, guard: 0, healer: 0 },
+    });
+    child.taskLabel = 'Infant at Home';
+    this.villagers.push(child);
+    a.familyCooldownSec = 95;
+    b.familyCooldownSec = 95;
+    this.emit();
+    return {
+      ok: true,
+      child,
+      message: `${a.name} & ${b.name} welcomed baby ${child.name} into their ${buildings.getCurrentTierDef(home).name}!`,
+    };
   }
 
   setTaskPriority(cat: TownTaskCategory, priority: TaskPriority): void {
@@ -694,30 +953,21 @@ export class VillagerManager {
     return { rescued: true, xpReward: 35, villager: v };
   }
 
-  /** Welcome a visiting traveler into the village (assigns them to an open Small House bed!) */
+  /** Welcome a visiting traveler into the village (prefers Shop Quarters & Group Dwellings, preserving Family Homes!) */
   recruitVisitor(
     villagerId: string,
     buildings: BuildingManager,
+    bonusBeds = 0,
   ): { recruited: boolean; reason?: string; villager?: VillagerRecord } {
     const v = this.getById(villagerId);
     if (!v || v.status !== 'visiting') return { recruited: false, reason: 'No longer visiting.' };
-    const beds = this.getHousingBeds(buildings);
-    const housedCount = this.getResidents().filter((r) => r.homeBuildingId !== null).length;
-    if (beds <= 0 || housedCount >= beds) {
-      return { recruited: false, reason: 'Build a Small House to provide a bed first!' };
+    const summary = this.getHousingSummary(buildings, bonusBeds);
+    if (summary.totalBeds <= 0 || this.getResidents().length >= summary.totalBeds) {
+      return { recruited: false, reason: 'Build a House, Longhouse, Forge, or Granary to add beds first!' };
     }
-    // Find a Small House with fewer than 2 residents assigned
-    const openHouse = buildings
-      .getAll()
-      .find(
-        (b) =>
-          b.defId === 'small_house' &&
-          b.state === 'active' &&
-          b.tier >= 1 &&
-          this.villagers.filter((r) => r.homeBuildingId === b.id).length < 2,
-      );
+    const openHome = this.findOpenBedForSingle(buildings);
     v.status = 'resident';
-    v.homeBuildingId = openHouse?.id ?? null;
+    v.homeBuildingId = openHome?.id ?? null;
     v.friendship = Math.min(100, v.friendship + 10);
     v.activity = 'idle';
     v.taskLabel = 'Settling into Camp';
@@ -828,11 +1078,11 @@ export class VillagerManager {
     return best;
   }
 
-  private getWorkSpeed(v: VillagerRecord, role: VillagerRoleId): number {
+  private getWorkSpeed(v: VillagerRecord, role: VillagerRoleId, settlementMult = 1.0): number {
     const trait = VILLAGER_TRAITS[v.trait];
     const traitMult = trait.bonusRole === role ? trait.workSpeedMultiplier : 1.0;
     const rank = getRoleLevel(v.roleSkills[role]).level;
-    return traitMult * (1 + (rank - 1) * 0.2);
+    return traitMult * (1 + (rank - 1) * 0.2) * Math.max(1.0, settlementMult);
   }
 
   /** Shifts any villager (captive, visitor, or resident) out of walls, buildings, props, or water. */
@@ -860,6 +1110,7 @@ export class VillagerManager {
     speed: number,
     dt: number,
     resolveMove: (x: number, y: number, fromX?: number, fromY?: number) => { x: number; y: number },
+    isOnRoad?: (tx: number, ty: number) => boolean,
   ): boolean {
     const dx = tx - v.tx;
     const dy = ty - v.ty;
@@ -867,7 +1118,8 @@ export class VillagerManager {
     if (dist <= 0.16) {
       return true;
     }
-    const step = Math.min(dist, speed * dt);
+    const roadMult = isOnRoad?.(v.tx, v.ty) ? 1.3 : 1.0;
+    const step = Math.min(dist, speed * roadMult * dt);
     const nx = v.tx + (dx / dist) * step;
     const ny = v.ty + (dy / dist) * step;
     const resolved = resolveMove(nx, ny, v.tx, v.ty);
@@ -901,6 +1153,10 @@ export class VillagerManager {
       const droppedEquipment: ItemId[] = [];
       if (v.equipment.weapon) droppedEquipment.push(v.equipment.weapon);
       if (v.equipment.armor) droppedEquipment.push(v.equipment.armor);
+      if (v.spouseId) {
+        const spouse = this.getById(v.spouseId);
+        if (spouse) spouse.spouseId = null;
+      }
       this.villagers.splice(idx, 1);
       this.emit();
       return { applied, killed: true, villager: v, droppedEquipment };
@@ -981,26 +1237,76 @@ export class VillagerManager {
     resolveMove: (tx: number, ty: number, fromTx?: number, fromTy?: number) => { x: number; y: number },
     findSafeSpawn?: (tx: number, ty: number) => { tx: number; ty: number },
     raidAlert?: VillagerRaidAlert,
+    settlementPerks?: VillagerSettlementPerks,
   ): VillagerWorldEvent[] {
     const events: VillagerWorldEvent[] = [];
+    const perkWorkMult = settlementPerks?.workSpeedMult ?? 1.0;
+    const perkGranaryBonus = settlementPerks?.granaryBonusProduce ?? 0;
+    const moveOnRoad = (
+      v: VillagerRecord,
+      tx: number,
+      ty: number,
+      spd: number,
+    ) => this.moveToward(v, tx, ty, spd, dt, resolveMove, settlementPerks?.isOnRoad);
 
-    // 1. Auto-assign any homeless resident (e.g. rescued Elara!) if an open Small House bed becomes available
-    const completedHouses = buildings
-      .getAll()
-      .filter((b) => b.defId === 'small_house' && b.state === 'active' && b.tier >= 1);
+    // 1. Auto-assign any homeless resident to an open bed (prefers Shop Quarters & Group Dwellings!)
     for (const v of this.villagers) {
-      if (v.status === 'resident' && !v.homeBuildingId) {
-        const openHouse = completedHouses.find(
-          (h) => this.villagers.filter((r) => r.homeBuildingId === h.id).length < 2,
-        );
-        if (openHouse) {
-          v.homeBuildingId = openHouse.id;
+      if (v.status === 'resident' && !v.homeBuildingId && v.temporaryAllyTimer === undefined) {
+        const openHome = this.findOpenBedForSingle(buildings);
+        if (openHome) {
+          v.homeBuildingId = openHome.id;
+        }
+      }
+    }
+
+    // 1b. Periodic home-gated marriage & childbirth check during peace
+    if (raidAlert?.phase !== 'active') {
+      this.familyCheckTimer -= dt;
+      if (this.familyCheckTimer <= 0) {
+        this.familyCheckTimer = 45;
+        const freeHome = this.findAvailableFamilyHome(buildings);
+        if (freeHome) {
+          const singles = this.getResidents().filter((r) => r.lifeStage === 'adult' && !r.spouseId);
+          const male = singles.find((s) => s.gender === 'male');
+          const female = singles.find((s) => s.gender === 'female');
+          if (male && female) {
+            const mRes = this.tryMarryVillagers(male.id, female.id, buildings);
+            if (mRes.ok && mRes.message) {
+              events.push({
+                type: 'villagers_married',
+                villagerId: male.id,
+                villagerName: male.name,
+                tx: male.tx,
+                ty: male.ty,
+                buildingId: mRes.homeId,
+                message: mRes.message,
+              });
+            }
+          }
+        } else {
+          const couples = this.getResidents().filter(
+            (r) => r.lifeStage === 'adult' && r.spouseId && r.familyCooldownSec <= 0,
+          );
+          for (const parent of couples) {
+            const cRes = this.tryHaveChild(parent.id, buildings);
+            if (cRes.ok && cRes.child && cRes.message) {
+              events.push({
+                type: 'child_born',
+                villagerId: cRes.child.id,
+                villagerName: cRes.child.name,
+                tx: cRes.child.tx,
+                ty: cRes.child.ty,
+                message: cRes.message,
+              });
+              break;
+            }
+          }
         }
       }
     }
 
     // 2. Check if open Housing Beds attract a Wandering Traveler to camp!
-    const totalBeds = this.getHousingBeds(buildings);
+    const totalBeds = this.getHousingBeds(buildings, settlementPerks?.bonusBeds ?? 0);
     const residentsCount = this.getResidents().length;
     const hasVisitor = this.villagers.some((v) => v.status === 'visiting');
     if (totalBeds > residentsCount && !hasVisitor && this.nextRecruitIndex < RECRUIT_POOL.length) {
@@ -1067,6 +1373,48 @@ export class VillagerManager {
       }
       if (v.hitFlashTimer > 0) v.hitFlashTimer = Math.max(0, v.hitFlashTimer - dt);
       if (v.attackCooldown > 0) v.attackCooldown = Math.max(0, v.attackCooldown - dt);
+      if (v.familyCooldownSec > 0) v.familyCooldownSec = Math.max(0, v.familyCooldownSec - dt);
+
+      if (v.status === 'resident' && v.lifeStage !== 'adult') {
+        v.ageSec += dt;
+        if (v.lifeStage === 'baby' && v.ageSec >= AGE_CHILD_SEC) {
+          v.lifeStage = 'child';
+          v.taskLabel = 'Playing near Home';
+          events.push({
+            type: 'villager_aged_up',
+            villagerId: v.id,
+            villagerName: v.name,
+            tx: v.tx,
+            ty: v.ty,
+            message: `${v.name} grew from a Baby into a Child!`,
+          });
+          this.emit();
+        } else if (v.lifeStage === 'child' && v.ageSec >= AGE_TEEN_SEC) {
+          v.lifeStage = 'teenager';
+          v.taskLabel = 'Helping around Camp';
+          events.push({
+            type: 'villager_aged_up',
+            villagerId: v.id,
+            villagerName: v.name,
+            tx: v.tx,
+            ty: v.ty,
+            message: `${v.name} grew into a Teenager!`,
+          });
+          this.emit();
+        } else if (v.lifeStage === 'teenager' && v.ageSec >= AGE_ADULT_SEC) {
+          v.lifeStage = 'adult';
+          v.taskLabel = 'Resting at Camp';
+          events.push({
+            type: 'villager_aged_up',
+            villagerId: v.id,
+            villagerName: v.name,
+            tx: v.tx,
+            ty: v.ty,
+            message: `${v.name} came of age as an Adult villager!`,
+          });
+          this.emit();
+        }
+      }
 
       if (v.status === 'captive') {
         v.activity = 'captive';
@@ -1078,6 +1426,24 @@ export class VillagerManager {
         v.activity = 'visiting';
         v.taskLabel = 'Wandering Traveler (Press E to Welcome)';
         this.moveToward(v, v.targetTx, v.targetTy, 1.85, dt, resolveMove);
+        continue;
+      }
+
+      // Babies & children stay safe near camp/home instead of fighting or doing heavy labor
+      if (v.lifeStage === 'baby' || v.lifeStage === 'child') {
+        v.activity = 'idle';
+        v.taskLabel = v.lifeStage === 'baby' ? 'Infant at Home' : 'Playing near Home';
+        const distHome = Math.hypot(v.targetTx - v.tx, v.targetTy - v.ty);
+        if (distHome > 0.35) {
+          moveOnRoad(v, v.targetTx, v.targetTy, v.lifeStage === 'baby' ? 0.9 : 1.5);
+        }
+        v.idleTimer -= dt;
+        if (v.idleTimer <= 0) {
+          const spot = CAMP_IDLE_SPOTS[Math.floor(Math.random() * CAMP_IDLE_SPOTS.length)];
+          v.targetTx = spot.tx + (Math.random() - 0.5) * 1.8;
+          v.targetTy = spot.ty + (Math.random() - 0.5) * 1.8;
+          v.idleTimer = 3.5 + Math.random() * 2.5;
+        }
         continue;
       }
 
@@ -1096,10 +1462,10 @@ export class VillagerManager {
         v.hp = Math.min(v.maxHp, v.hp + healRate * dt);
       }
 
-      // Dedicated Guards & Soldiers ALWAYS engage nearby threats regardless of Town Task Board priority
-      const isDedicatedDefender = v.duty === 'guard' || v.duty === 'soldier';
+      // Dedicated Guards & Soldiers ALWAYS engage nearby threats regardless of Town Task Board priority (adults only!)
+      const isDedicatedDefender = v.lifeStage === 'adult' && (v.duty === 'guard' || v.duty === 'soldier');
       const raidActive = raidAlert?.phase === 'active';
-      if ((isDedicatedDefender || this.taskPriorities.guard !== 'off') && v.activity !== 'guard_fight') {
+      if (v.lifeStage === 'adult' && (isDedicatedDefender || this.taskPriorities.guard !== 'off') && v.activity !== 'guard_fight') {
         const threat = this.findTownThreat(v, enemies, raidActive, isDedicatedDefender);
         if (threat) {
           v.activity = 'guard_fight';
@@ -1237,7 +1603,7 @@ export class VillagerManager {
           }
           const chestTx = chest.scene === 'overworld' ? chest.tx : TOWN_CENTER_TX - 1.2;
           const chestTy = chest.scene === 'overworld' ? chest.ty + 0.5 : TOWN_CENTER_TY - 0.5;
-          const arrived = this.moveToward(v, chestTx, chestTy, 2.1, dt, resolveMove);
+          const arrived = moveOnRoad(v, chestTx, chestTy, 2.1);
           if (arrived) {
             const need = this.findMissingMaterialForBuilding(inst, buildings);
             if (!need) {
@@ -1275,7 +1641,7 @@ export class VillagerManager {
             break;
           }
           const approach = this.getBuildingApproachPoint(inst, buildings);
-          const arrived = this.moveToward(v, approach.tx, approach.ty, 2.0, dt, resolveMove);
+          const arrived = moveOnRoad(v, approach.tx, approach.ty, 2.0);
           if (arrived) {
             const carried = v.carryItem;
             v.carryItem = null;
@@ -1315,7 +1681,7 @@ export class VillagerManager {
             v.idleTimer = 0.5;
             break;
           }
-          const arrived = this.moveToward(v, plot.tileTx + 0.5, plot.tileTy + 0.5, 2.1, dt, resolveMove);
+          const arrived = moveOnRoad(v, plot.tileTx + 0.5, plot.tileTy + 0.5, 2.1);
           if (arrived) {
             v.workTimer -= dt;
             if (v.workTimer <= 0) {
@@ -1344,11 +1710,11 @@ export class VillagerManager {
             v.idleTimer = 0.5;
             break;
           }
-          const arrived = this.moveToward(v, plot.tileTx + 0.5, plot.tileTy + 0.5, 2.1, dt, resolveMove);
+          const arrived = moveOnRoad(v, plot.tileTx + 0.5, plot.tileTy + 0.5, 2.1);
           if (arrived) {
             v.workTimer -= dt;
             if (v.workTimer <= 0) {
-              const res = farm.harvestPlot(plot.tileTx, plot.tileTy);
+              const res = farm.harvestPlot(plot.tileTx, plot.tileTy, perkGranaryBonus);
               if (res.harvested && res.cropDef) {
                 v.roleSkills.farm += 10;
                 const overflowDrops: Array<{ itemId: ItemId; count: number }> = [];
@@ -1379,7 +1745,7 @@ export class VillagerManager {
         }
 
         case 'gather_work': {
-          const arrived = this.moveToward(v, v.targetTx, v.targetTy, 2.0, dt, resolveMove);
+          const arrived = moveOnRoad(v, v.targetTx, v.targetTy, 2.0);
           if (arrived) {
             v.workTimer -= dt;
             if (v.workTimer <= 0) {
@@ -1396,7 +1762,7 @@ export class VillagerManager {
         }
 
         case 'gather_return': {
-          const arrived = this.moveToward(v, v.targetTx, v.targetTy, 2.0, dt, resolveMove);
+          const arrived = moveOnRoad(v, v.targetTx, v.targetTy, 2.0);
           if (arrived) {
             const carried = v.carryItem;
             v.carryItem = null;
@@ -1434,7 +1800,7 @@ export class VillagerManager {
             v.idleTimer = 1.0;
             break;
           }
-          const arrived = this.moveToward(v, seam.entranceTx, seam.entranceTy, 2.35, dt, resolveMove);
+          const arrived = moveOnRoad(v, seam.entranceTx, seam.entranceTy, 2.35);
           if (arrived) {
             v.activity = 'cave_mine_inside';
             v.inCaveId = seam.caveId;
@@ -1473,7 +1839,7 @@ export class VillagerManager {
         }
 
         case 'cave_return': {
-          const arrived = this.moveToward(v, v.targetTx, v.targetTy, 2.2, dt, resolveMove);
+          const arrived = moveOnRoad(v, v.targetTx, v.targetTy, 2.2);
           if (arrived) {
             const carried = v.carryItem;
             const seam = this.claimedCaveSeams.find((s) => s.caveId === v.targetCaveId);
@@ -1543,7 +1909,15 @@ export class VillagerManager {
               }
               break;
             }
-            const assigned = this.pickNextTaskForVillager(v, buildings, farm, storage, enemies, raidActive);
+            const assigned = this.pickNextTaskForVillager(
+              v,
+              buildings,
+              farm,
+              storage,
+              enemies,
+              raidActive,
+              perkWorkMult,
+            );
             if (!assigned) {
               // Pick a cozy stroll spot around camp
               const spot = CAMP_IDLE_SPOTS[Math.floor(Math.random() * CAMP_IDLE_SPOTS.length)];
@@ -1568,6 +1942,7 @@ export class VillagerManager {
     storage: StorageManager,
     enemies: EnemyManager,
     raidActive = false,
+    perkWorkMult = 1.0,
   ): boolean {
     const tiers: TaskPriority[] = ['high', 'normal'];
     for (const tier of tiers) {
@@ -1622,7 +1997,7 @@ export class VillagerManager {
           if (ripe) {
             v.activity = 'farm_harvest';
             v.targetPlotKey = `${ripe.tileTx},${ripe.tileTy}`;
-            v.workTimer = 0.9 / this.getWorkSpeed(v, 'farm');
+            v.workTimer = 0.9 / this.getWorkSpeed(v, 'farm', perkWorkMult);
             v.taskLabel = 'Harvesting Crops';
             return true;
           }
@@ -1631,7 +2006,7 @@ export class VillagerManager {
           if (dry) {
             v.activity = 'farm_water';
             v.targetPlotKey = `${dry.tileTx},${dry.tileTy}`;
-            v.workTimer = 0.75 / this.getWorkSpeed(v, 'farm');
+            v.workTimer = 0.75 / this.getWorkSpeed(v, 'farm', perkWorkMult);
             v.taskLabel = 'Watering Farmland';
             return true;
           }
@@ -1651,7 +2026,7 @@ export class VillagerManager {
           v.targetTx = spot.tx;
           v.targetTy = spot.ty;
           v.carryItem = { itemId: spot.itemId, count: 0 };
-          v.workTimer = 3.0 / this.getWorkSpeed(v, 'gather');
+          v.workTimer = 3.0 / this.getWorkSpeed(v, 'gather', perkWorkMult);
           v.taskLabel = spot.itemId === 'timber_log' ? 'Gathering Timber' : 'Foraging Berries';
           return true;
         }
@@ -1764,6 +2139,9 @@ export class VillagerManager {
         tintHex: v.tintHex,
         duty: v.duty,
         equipment: { weapon: v.equipment.weapon, armor: v.equipment.armor },
+        spouseId: v.spouseId,
+        parentIds: v.parentIds ? [v.parentIds[0], v.parentIds[1]] : undefined,
+        ageSec: Math.round(v.ageSec),
         roleSkills: { ...v.roleSkills },
       })),
       taskPriorities: { ...this.taskPriorities },

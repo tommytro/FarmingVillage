@@ -10,7 +10,7 @@ import type { DroppedPackRecord } from '../sim/playerStats';
 import type { RaidManager } from '../sim/raids';
 import {
   isBanditLootChestId,
-  TOWN_BOUNDARY_RADIUS_TILES,
+  getTownBoundaryRadius,
   TOWN_CENTER_TX,
   TOWN_CENTER_TY,
   type StorageManager,
@@ -411,9 +411,10 @@ export class MapUi {
 
     // 4. Optional Town Boundary Ring (shows exact radius for Town-Boundary Storage Pulling!)
     if (this.showTownRing) {
+      const rTiles = getTownBoundaryRadius();
       const cScr = tileToScreen(TOWN_CENTER_TX, TOWN_CENTER_TY, 0);
-      const eScr = tileToScreen(TOWN_CENTER_TX + TOWN_BOUNDARY_RADIUS_TILES, TOWN_CENTER_TY - TOWN_BOUNDARY_RADIUS_TILES, 0);
-      const sScr = tileToScreen(TOWN_CENTER_TX + TOWN_BOUNDARY_RADIUS_TILES, TOWN_CENTER_TY + TOWN_BOUNDARY_RADIUS_TILES, 0);
+      const eScr = tileToScreen(TOWN_CENTER_TX + rTiles, TOWN_CENTER_TY - rTiles, 0);
+      const sScr = tileToScreen(TOWN_CENTER_TX + rTiles, TOWN_CENTER_TY + rTiles, 0);
       const cPt = this.worldToCanvas(cScr.x, cScr.y);
       const rx = Math.abs(this.worldToCanvas(eScr.x, eScr.y).x - cPt.x) * 0.72;
       const ry = Math.abs(this.worldToCanvas(sScr.x, sScr.y).y - cPt.y) * 0.72;
@@ -443,20 +444,29 @@ export class MapUi {
       const isDef = isDefenseBuilding(inst.defId);
       const isActiveFort =
         inst.defId === 'watchtower' || inst.defId === 'ballista_tower' || inst.defId === 'guard_post';
+      const isCivic = inst.defId === 'blacksmith_forge' || inst.defId === 'granary';
+      const isRoad = inst.defId === 'paved_road';
       const isDamaged = inst.state === 'damaged' || hp < maxHp;
+      if (isRoad && inst.state === 'active' && inst.tier >= 1) {
+        ctx.fillStyle = '#9E9C8E';
+        ctx.fillRect(x - 2, y - 2, 4, 4);
+        continue;
+      }
       ctx.fillStyle = '#1E2024';
       ctx.fillRect(x - 5, y - 5, 10, 10);
       ctx.fillStyle = isDamaged
         ? '#C24A44'
-        : isActiveFort
-          ? '#4678A8'
-          : isDef
-            ? '#9E9C8E'
-            : inst.state === 'active'
-              ? '#D6886E'
-              : '#EAB444';
+        : isCivic
+          ? '#EAB444'
+          : isActiveFort
+            ? '#4678A8'
+            : isDef
+              ? '#9E9C8E'
+              : inst.state === 'active'
+                ? '#D6886E'
+                : '#EAB444';
       ctx.fillRect(x - 4, y - 4, 8, 8);
-      ctx.fillStyle = isActiveFort ? '#F5F2E0' : isDef ? '#5C3C32' : '#F5F2E0';
+      ctx.fillStyle = isCivic ? '#3A2522' : isActiveFort ? '#F5F2E0' : isDef ? '#5C3C32' : '#F5F2E0';
       ctx.fillRect(x - 2, y - 2, 4, 3);
 
       this.hitTargets.push({

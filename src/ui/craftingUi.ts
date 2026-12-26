@@ -102,7 +102,11 @@ export class CraftingUi {
     if (!this.activeStation) return;
     const inTown = this.callbacks.isInTown();
     this.titleEl.textContent =
-      this.activeStation === 'campfire' ? 'Campfire Cooking & Coal Smelting' : "Craftsman's Workbench";
+      this.activeStation === 'campfire'
+        ? 'Campfire Cooking & Coal Smelting'
+        : this.activeStation === 'forge'
+          ? 'Blacksmith Forge — Bulk Smelting & Masterwork Gear'
+          : "Craftsman's Workbench";
     this.subEl.textContent = inTown
       ? 'Inside Town Boundary · Pulls materials from Pack + Town Storage Chests'
       : 'Outside Town Boundary · Using items carried in your Pack only';
@@ -163,7 +167,9 @@ export class CraftingUi {
           : check.ok
             ? this.activeStation === 'campfire'
               ? 'Cook / Smelt'
-              : 'Craft'
+              : this.activeStation === 'forge'
+                ? 'Forge'
+                : 'Craft'
             : 'Need Mats';
       craftBtn.addEventListener('click', () => {
         const res = executeCraftRecipe(recipe, this.inventory, this.storage, inTown);

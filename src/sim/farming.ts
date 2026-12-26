@@ -200,6 +200,7 @@ export class FarmManager {
   harvestPlot(
     tx: number,
     ty: number,
+    bonusProduce = 0,
   ): { harvested: boolean; cropDef?: CropDef; drops: Array<{ itemId: ItemId; count: number }> } {
     const plot = this.plots.get(this.key(tx, ty));
     if (!plot || !plot.cropId || plot.growthProgress < 1.0) {
@@ -209,7 +210,7 @@ export class FarmManager {
     const seedExtra = (Math.abs(tx * 7 + ty * 13) % 2 === 0) ? 1 : 0;
     const seedCount = Math.min(def.seedReturnMax, def.seedReturnMin + seedExtra);
     const drops: Array<{ itemId: ItemId; count: number }> = [
-      { itemId: def.harvestItemId, count: def.harvestCount },
+      { itemId: def.harvestItemId, count: def.harvestCount + Math.max(0, bonusProduce) },
       { itemId: def.seedItemId, count: seedCount },
     ];
     plot.cropId = null;
@@ -222,10 +223,11 @@ export class FarmManager {
    * Advances crop growth and soil moisture timers.
    * Returns `true` if any plot's wet/dry state or visual growth stage changed this tick.
    */
-  update(dt: number, season: Season, weather: SaveWeatherKind): boolean {
+  update(dt: number, season: Season, weather: SaveWeatherKind, growthSpeedMult = 1.0): boolean {
     let visualChanged = false;
     const isRaining = weather === 'rain';
     const isWinter = season === 'winter';
+    const clampedMult = Math.max(0.5, growthSpeedMult);
 
     for (const plot of this.plots.values()) {
       const wasWet = plot.wateredTimer > 0;
@@ -241,7 +243,7 @@ export class FarmManager {
       if (!isWinter && plot.cropId && plot.growthProgress < 1.0) {
         const prevStage = getCropStage(plot);
         const def = CROP_DEFS[plot.cropId];
-        const speedMult = isWetNow ? def.wateredSpeedMult : 1.0;
+        const speedMult = (isWetNow ? def.wateredSpeedMult : 1.0) * clampedMult;
         plot.growthProgress = Math.min(1.0, plot.growthProgress + (dt * speedMult) / def.dryGrowSeconds);
         if (getCropStage(plot) !== prevStage) {
           visualChanged = true;

@@ -18,10 +18,20 @@ export const CHEST_COLS = 6;
 export const CHEST_ROWS = 3;
 export const CHEST_SLOTS = CHEST_COLS * CHEST_ROWS; // 18 slots
 
-/** Center and current radius of the starter village boundary (expands as town grows later!) */
+/** Center and dynamic radius of the village boundary (expands as Settlement Tier advances!) */
 export const TOWN_CENTER_TX = 90;
 export const TOWN_CENTER_TY = 90;
 export const TOWN_BOUNDARY_RADIUS_TILES = 15.0;
+
+let activeTownBoundaryRadius = TOWN_BOUNDARY_RADIUS_TILES;
+
+export function getTownBoundaryRadius(): number {
+  return activeTownBoundaryRadius;
+}
+
+export function setTownBoundaryRadius(radius: number): void {
+  activeTownBoundaryRadius = Math.max(TOWN_BOUNDARY_RADIUS_TILES, Math.min(48, radius));
+}
 
 /** Fixed IDs & tile coordinates of the 4 Bandit Stronghold & Camp Treasure Chests around the 180x180 Valley */
 export const BANDIT_CHEST_ID = 'bandit-fortress-chest';
@@ -46,7 +56,7 @@ export function isBanditLootChestId(id: string): boolean {
 export function isInsideTownBoundary(tx: number, ty: number, scene: 'overworld' | 'interior' | 'cave'): boolean {
   if (scene === 'interior') return true;
   if (scene === 'cave') return false;
-  return Math.hypot(tx - TOWN_CENTER_TX, ty - TOWN_CENTER_TY) <= TOWN_BOUNDARY_RADIUS_TILES;
+  return Math.hypot(tx - TOWN_CENTER_TX, ty - TOWN_CENTER_TY) <= activeTownBoundaryRadius;
 }
 
 export interface StorageChest {

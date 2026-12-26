@@ -22,6 +22,7 @@ export interface DiplomacyUiCallbacks {
   onDeclareRivalry: (cityId: CityId) => void;
   onCallAlliedAid: (cityId: CityId) => void;
   onAmbushCaravan: (caravanId: string) => void;
+  getTradeDiscountBonus?: () => number;
   onToast: (message: string) => void;
 }
 
@@ -326,7 +327,7 @@ export class DiplomacyUi {
     for (const offer of CITY_TRADE_OFFERS[city.id]) {
       const giveDef = getItemDef(offer.giveItem);
       const recDef = getItemDef(offer.receiveItem);
-      const needCount = getEffectiveGiveCount(offer, stance);
+      const needCount = getEffectiveGiveCount(offer, stance, this.callbacks.getTradeDiscountBonus?.() ?? 0);
       const have = this.storage.getAvailableCount(offer.giveItem, this.inventory, inTown);
       const stanceOk = !offer.minStance || STANCE_RANK[stance] >= STANCE_RANK[offer.minStance];
       const canTrade = stance !== 'hostile' && stanceOk && have >= needCount;
@@ -357,7 +358,14 @@ export class DiplomacyUi {
       btn.disabled = !canTrade;
       btn.textContent = stance === 'hostile' ? 'Hostile' : !stanceOk ? 'Locked' : 'Trade';
       btn.addEventListener('click', () => {
-        const res = this.diplomacy.executeBarterTrade(city.id, offer.id, this.inventory, this.storage, inTown);
+        const res = this.diplomacy.executeBarterTrade(
+          city.id,
+          offer.id,
+          this.inventory,
+          this.storage,
+          inTown,
+          this.callbacks.getTradeDiscountBonus?.() ?? 0,
+        );
         this.callbacks.onTradeExecuted(res.message);
       });
       row.appendChild(btn);

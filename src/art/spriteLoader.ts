@@ -54,6 +54,7 @@ export const SPRITE_PATHS = {
   ballistaTower: '/assets/sprites/ballista_tower.png',
   spikeTrap: '/assets/sprites/spike_trap.png',
   guardPost: '/assets/sprites/guard_post.png',
+  blacksmithForge: '/assets/sprites/workshop_tier0.png',
   banditTreasureChest: '/assets/sprites/bandit_treasure_chest.png',
   // Enterable Procedural Caves, Ores, Torches & Monsters (Palette-Locked Clear-Sky Highland 40)
   caveEntranceMossy: '/assets/sprites/cave_entrance_mossy.png',

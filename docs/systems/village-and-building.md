@@ -5,7 +5,10 @@
 ## 1. Building Construction, Upgrades & Grid Placement (`src/sim/buildings.ts`, `src/world/map/placement.ts`)
 - **Starter Lineup**:
   - **Adventurer's Tent**: Stays a tent with **1 size upgrade** (`Tier 0 Adventurer's Tent` → `Tier 1 Large Expedition Tent`, expanding both exterior and separate interior scene).
-  - **Small House** (`3×3` tiles): Separate permanent starter home (`16` Timber + `12` Stone + `4` Iron Ore, `15` Hammer hits, `2` Villager Beds, cozy interior + built-in chest).
+  - **Small House** (`3×3` / `4×4` footprint, **`3` Beds**, `family_home`) → upgrades to **Family Homestead** (**`5` Beds**, `340 HP`, `20` Timber + `16` Stone + `4` Iron Ingot). Separate permanent home with cozy interior + built-in chest.
+  - **Timber Longhouse** (`4×4`, **`6` Beds**, `group_dwelling`, `24` Timber + `16` Stone + `4` Iron Ore; currently `TEMP` cool slate-tinted `cottage_tier1.png` pending dedicated sprite) → upgrades to **Highland Longhall** (**`10` Beds**, `420 HP`, `30` Timber + `24` Stone + `6` Iron Ingot). Shared dormitory for single settlers & guards.
+  - **Shop Worker Beds (`shop_quarters`)**: **Blacksmith Forge** includes **`1` worker loft bed**; **Village Granary** includes **`2` farmhand loft beds**.
+  - **Home-Gated Marriage, Children & Aging**: Single recruits prefer Shop Quarters & Group Dwellings so private Family Homes remain open. Villagers can **only marry** if an **available private Family Home** (`Small House` / `Family Homestead` without a married couple) exists, and can **only have children** if their shared Family Home has open bed capacity (`3` beds = `1` child; upgrading to `Family Homestead` `5` beds fits up to `3`). Children age automatically (`Baby → Child → Teenager → Adult`); only adults take `Guard`/`Soldier` duty or combat gear.
   - **Craftsman's Workbench** (`2×1` buildable station).
 - **3-Stage `Plan → Supply → Build` State Machine**:
   - States: `active | supplying | building | damaged`.
@@ -79,3 +82,14 @@
   - **Neutral (`-24..19`)**: standard barter rates; welcome passing caravans for `+4` standing; repelling bandit raids grants `+5` (`+8` Thornwatch).
   - **Hostile (`≤ -25`)**: trade locked; launches **`Rival City Warband`** raids from the city's compass direction via `RaidManager`; restore peace with **Gold/Iron/Timber Peace Reparations**.
 - **Physical Trade Caravans**: Travel along curved highways from non-hostile cities to the village edge (`~115s` interval), park for `45s` to trade (`[E]`), or can be **Ambushed** for their cargo loot at a `-45` standing penalty (instantly turns the city Hostile). Full standing/caravan/cooldown state persists in delta JSON Save/Load.
+
+## 6. Village-to-City Expansion & Settlement Milestones (`src/sim/settlement.ts`, `src/sim/buildings.ts`)
+  - **Blacksmith Forge** (`3×3`, `240 HP`, `12` hits, `12` Timber + `14` Stone + `4` Iron Ingot; uses `workshop_tier0.png`): unlocks **bulk smelting (`3` Ore → `2` Ingots)**, **`Highland Steel Sword` (`24 ATK`)**, and full forged arms/armor crafting (`[E]`).
+  - **Village Granary** (`3×3`, `240 HP`, `12` hits, `16` Timber + `10` Stone + `6` Wheat; currently `TEMP` warm-tinted `cottage_tier1.png` pending dedicated sprite after quota reset): built-in **18-slot Granary Vault**, **`+45%` crop growth speed** (stacks to `+90%` w/ 2 Granaries), and **`+1` bonus produce** on every crop harvest.
+  - **Paved Stone Road** (`2×2`, `2` hits, `4` Stone): **100% walkable** cobblestone segment baked smoothly into `'stones'` terrain tiles; grants **`+30%` move speed** to hero & villagers.
+  - **5-Tier Settlement Milestones (`Camp → Hamlet → Village → Town → City`)** tracked inside `Town [V]` and HUD badge:
+    - **Forest Camp**: `15`-tile Town Boundary, `+0` bonus beds, `1.0×` work speed, `0%` trade discount.
+    - **Highland Hamlet**: `19t` boundary, `+1` bed, `-5%` barter cost, `0.92×` caravan interval.
+    - **Frontier Village**: `24t` boundary, `+2` beds, `+8%` work speed, `-10%` barter cost, `0.82×` caravan interval.
+    - **Market Town**: `30t` boundary, `+4` beds, `+15%` work speed, `-15%` barter cost, `0.75×` caravan interval.
+    - **Highland City**: `38t` boundary, `+6` beds, `+25%` work speed, `-20%` barter cost, `0.68×` caravan interval.

@@ -89,8 +89,10 @@ export class VillagerRenderer {
       const texPair = this.textures[v.gender];
       const useNE = v.facing === 'NE' || v.facing === 'NW';
       const flipX = v.facing === 'SW' || v.facing === 'NW';
+      const stageScale =
+        v.lifeStage === 'baby' ? 0.58 : v.lifeStage === 'child' ? 0.72 : v.lifeStage === 'teenager' ? 0.86 : 1.0;
       vis.sprite.texture = useNE ? texPair.ne : texPair.se;
-      vis.sprite.scale.x = flipX ? -1 : 1;
+      vis.sprite.scale.set(flipX ? -stageScale : stageScale, stageScale);
 
       const drawTx = caveIdFilter !== null ? v.caveTx : v.tx;
       const drawTy = caveIdFilter !== null ? v.caveTy : v.ty;

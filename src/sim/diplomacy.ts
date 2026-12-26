@@ -101,10 +101,14 @@ export function getStanceFromStanding(standing: number): DiplomaticStance {
   return 'neutral';
 }
 
-export function getEffectiveGiveCount(offer: TradeOfferDef, stance: DiplomaticStance): number {
-  if (stance === 'allied') return Math.max(1, Math.round(offer.giveCount * 0.75));
-  if (stance === 'friendly') return Math.max(1, Math.round(offer.giveCount * 0.85));
-  return offer.giveCount;
+export function getEffectiveGiveCount(
+  offer: TradeOfferDef,
+  stance: DiplomaticStance,
+  settlementDiscountBonus = 0,
+): number {
+  const baseMult = stance === 'allied' ? 0.75 : stance === 'friendly' ? 0.85 : 1.0;
+  const finalMult = Math.max(0.55, baseMult - Math.max(0, settlementDiscountBonus));
+  return Math.max(1, Math.round(offer.giveCount * finalMult));
 }
 
 export const DIPLOMATIC_GIFTS: readonly DiplomaticGiftDef[] = [
@@ -377,6 +381,7 @@ export class DiplomacyManager {
     inventory: PlayerInventory,
     storage: StorageManager,
     inTown: boolean,
+    settlementDiscountBonus = 0,
   ): { ok: boolean; message: string; stanceChanged?: { oldStance: DiplomaticStance; newStance: DiplomaticStance } } {
     const spec = this.getCitySpec(cityId);
     const cityName = spec?.name ?? cityId;
@@ -392,7 +397,7 @@ export class DiplomacyManager {
       return { ok: false, message: `Requires ${offer.minStance.toUpperCase()} standing with ${cityName}.` };
     }
 
-    const giveCount = getEffectiveGiveCount(offer, stance);
+    const giveCount = getEffectiveGiveCount(offer, stance, settlementDiscountBonus);
     const have = storage.getAvailableCount(offer.giveItem, inventory, inTown);
     if (have < giveCount) {
       return {
@@ -573,7 +578,7 @@ export class DiplomacyManager {
     return caravan;
   }
 
-  update(dt: number, storage: StorageManager): DiplomacyEvent[] {
+  update(dt: number, storage: StorageManager, caravanIntervalMult = 1.0): DiplomacyEvent[] {
     const events: DiplomacyEvent[] = [];
 
     // 1. Allied cooldowns & periodic supply tributes
@@ -604,7 +609,7 @@ export class DiplomacyManager {
     if (this.caravans.length === 0 && this.citySpecs.length > 0) {
       this.caravanSpawnTimerSec -= dt;
       if (this.caravanSpawnTimerSec <= 0) {
-        this.caravanSpawnTimerSec = CARAVAN_SPAWN_INTERVAL_SEC;
+        this.caravanSpawnTimerSec = Math.max(45, CARAVAN_SPAWN_INTERVAL_SEC * Math.max(0.5, caravanIntervalMult));
         this.spawnCaravanNow();
       }
     }
