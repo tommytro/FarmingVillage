@@ -109,9 +109,33 @@ export class VillagerRenderer {
       vis.sprite.y = Math.round(pos.y - bob);
       vis.sprite.zIndex = isoDepth(drawTx, drawTy, 0, 18);
 
-      vis.sprite.tint = v.hitFlashTimer > 0 ? 0xff8a80 : v.tintHex;
+      vis.sprite.tint =
+        v.hitFlashTimer > 0
+          ? 0xff8a80
+          : v.tintHex !== 0xffffff
+            ? v.tintHex
+            : v.duty === 'soldier'
+              ? 0xf4e4dc
+              : v.duty === 'guard'
+                ? 0xe0ecf8
+                : 0xffffff;
 
       const headY = Math.round(pos.y - 48);
+
+      // 0. Duty Crest for Assigned Village Guards (Cobalt Shield) & Garrison Soldiers (Crimson/Amber Crest)
+      if (v.status === 'resident' && (v.duty === 'guard' || v.duty === 'soldier') && !v.carryItem) {
+        const cx = Math.round(pos.x);
+        const cy = headY - 6;
+        if (v.duty === 'soldier') {
+          this.overlayGfx.poly([cx, cy - 5, cx + 5, cy, cx, cy + 5, cx - 5, cy]).fill({ color: PALETTE.ink });
+          this.overlayGfx.poly([cx, cy - 3, cx + 3, cy, cx, cy + 3, cx - 3, cy]).fill({ color: 0xc24a44 });
+          this.overlayGfx.rect(cx - 1, cy - 1, 2, 2).fill({ color: PALETTE.amberBase });
+        } else {
+          this.overlayGfx.rect(cx - 4, cy - 4, 8, 8).fill({ color: PALETTE.ink });
+          this.overlayGfx.rect(cx - 3, cy - 3, 6, 6).fill({ color: 0x4678a8 });
+          this.overlayGfx.rect(cx - 1, cy - 2, 2, 2).fill({ color: PALETTE.ivory });
+        }
+      }
 
       // 1. Captive Rescue Beacon (pulsing amber `!` over Elara at NE Bandit Scout Camp)
       if (v.status === 'captive') {

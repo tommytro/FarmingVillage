@@ -34,6 +34,18 @@
   - **Woodcut & Gather** (gathers nearby timber & berries into Town Chests)
   - **Cave Mining** (villagers physically travel to claimed Permanent Ore Seams, enter the cave, mine rare ores underground, and haul them back to Town Chests)
   - **Village Guard** (patrols & defends against nearby enemies)
+- **Per-NPC Duty Assignments (`Civilian | Guard | Soldier`)**: Segmented toggle on every resident card in the Town Roster and inside the Talk modal (`src/sim/villagers.ts`), persisted across Save/Load. Duty strictly governs **behavior & stationing** — zero innate HP/defense/attack bonuses come from role assignment. All NPCs share **`100` Base Max HP** (`VILLAGER_BASE_MAX_HP`), augmented by **Traits** (`+0` to `+25` Max HP), **Guard Experience** (`+10` Max HP & `+2` ATK per rank), and **Equipped Gear** (Armor HP/DEF & Weapon ATK):
+  - **Civilian**: standard worker following Town Task Board priorities.
+  - **Guard**: overhead Frontier Cobalt shield crest; prioritizes stationing near **Watchtowers** & **Garrison Banner Posts** (`+manning` fire-rate/damage bonus).
+  - **Soldier**: overhead crimson/amber diamond crest; prioritizes stationing near **Heavy Ballistas** & **Garrison Banner Posts**.
+  - Dedicated Guards and Soldiers ignore Town Task Board `Village Guard: OFF` and engage threats within an expanded radius (`20` tiles peace / `28` tiles raid). Allied Vanguard reinforcements spawned by Diplomacy equip **`Tempered Iron Sword` + `Soldier Iron Mail`** (`100` base + `25` trait + `20` Journeyman XP + `45` armor = `190 HP`, `30%` DEF).
+- **NPC Equipment System (`src/sim/items.ts`, `src/sim/crafting.ts`, `src/sim/villagers.ts`)**:
+  - Two slots per resident (`weapon` & `armor`), managed in the **Talk Modal** pulling from Pack + Town Chests (fallen villagers drop equipped gear onto the ground).
+  - **Craftable Armor Tiers** (Workbench; `TEMP` reused icons pending image-generator quota reset):
+    - **Guard Leather Jerkin** (`guard_leather_armor`): `+20 Max HP`, `15% DEF` (`4` Wild Hide + `2` Timber).
+    - **Soldier Iron Mail** (`soldier_iron_armor`): `+45 Max HP`, `30% DEF` (`3` Iron Ingot + `3` Wild Hide).
+    - **Highland Plate Armor** (`knight_plate_armor`): `+70 Max HP`, `42% DEF` (`4` Iron Ingot + `2` Silver Ingot + `2` Wild Hide).
+  - **Weapon Slot**: accepts any sword (`Frontier Short Sword` craftable at Workbench, `Tempered Iron Sword`, `Silver-Edged Highland Sword`, `Highland Steel Sword`). Formula: `4 + weaponATK + guardRank*2 + (stalwart_heart ? 3 : 0)`.
 - **Traits & Learn-by-Doing Role XP**: Unique trait affinities (*Sturdy Mason*, *Green Thumb*, *Keen Forester*, *Gentle Hands*, *Stalwart Heart*) + ranks (`Novice → Apprentice → Journeyman → Master`) earned through work.
 - **Social Foundations**: Male & Female Adult villagers with **`E` Talk**, **Item Gifting**, **Friendship Hearts (`0–5 ♥`)**, Roster cards (gender, stage, trait, HP, role ranks, task), live World Map icons (`Mining Underground` when inside caves), and full Save/Load persistence.
 - **Planned Expansion**: Essential specialist roles (e.g., **Village Healer** — without one, sickness can kill), NPC & player **marriage/children**, aging across M/F **`Baby → Child → Teenager → Adult`** (immortal adults for now), and **physical escortable/ambushable trade caravans** between towns.
@@ -42,7 +54,12 @@
 - **Player-Built Fortifications** *(in `B` Build Menu, `category: 'defense'`, oriented `SE`/`SW` via `R` & flush tile-to-tile snapping)*:
   - **Timber Palisade Wall** (`3×1`, `140 HP`, `6` Timber + `2` Stone, `4` Hammer hits) & **Timber Palisade Gate** (`3×1`, `180 HP`, `8` Timber + `4` Stone + `2` Iron Ore, `6` Hammer hits).
   - **Highland Stone Wall** (`4×1`, `300 HP`, `10` Stone + `4` Timber + `2` Iron Ore, `8` Hammer hits) & **Stone Fortress Gate** (`4×1`, `360 HP`, `14` Stone + `4` Timber + `4` Iron Ore, `10` Hammer hits).
+  - **Timber Watchtower** (`2×2`, `220 HP`, `8` Hammer hits, dusk/night amber lantern glow) — auto-fires arrows (`range 10.5`, base `1.75s / 12 dmg`; manned within `3.0` tiles: `1.08s / 18 dmg` Guard, `1.32s / 18 dmg` Soldier).
+  - **Heavy Ballista** (`2×2`, `240 HP`, `10` Hammer hits) — fires siege bolts prioritizing raiders, `bandit_knight`, and `bandit_king` (`range 13.5`, base `2.9s / 32 dmg`; manned: `2.0s / 38 dmg` Soldier, `2.35s / 38 dmg` Guard).
+  - **Iron Spike Trap** (`1×1`, `80 HP`, `3` Hammer hits, **walkable — zero collider**, flush snapping) — deals `16 dmg` per `1.6s` per enemy with `10 HP` structural wear (repairable with Hammer).
+  - **Garrison Banner Post** (`1×1`, `130 HP`, `4` Hammer hits) — rallying post for Guards/Soldiers with faster HP regen within `5.5` tiles.
   - Press **`E`** on completed player gates to swing open / bar shut against raiders; friendly villagers pass through village gates freely. Built defenses can be demolished for a `50%` material refund.
+- **Active Fortification Combat (`src/sim/defenseCombat.ts`)**: Friendly arrows/bolts hit within `0.92` tiles (granting `50%` XP & full loot drops on kills) and stop on solid walls. Watchtowers, Heavy Ballistas, and Garrison Banner Posts display cobalt markers on the `M` World Map (crimson when damaged).
 - **Advance-Alarm Raids**:
   - Early-game safety: raids only unlock once `Lv. 2+`, `≥ 1` resident villager, a completed building, or an upgraded tent.
   - Every raid gives a **`40s` advance alarm** (top-center banner + pulsing `M` World Map warning diamond & approach line) naming the faction (**Wild Pack Stampede**, **Bandit Raiders**, **Ironclad Warband**), wave number, compass direction, and optional **`Start Now`** button.
@@ -50,7 +67,6 @@
   - Raiders ignore the camp sanctuary, attack the player, **permanently kill villagers** (recorded in Town Board Fallen Defenders memorial), **damage & breach** walls/gates/buildings (`damaged` state; `0 HP` breaches defenses & disables doorways), and **loot unprotected Town Chests** (stolen stacks drop back onto the field when the raider is slain).
   - Damaged structures show diegetic cracks + overhead HP bar and can be repaired via **Builder's Hammer**, **`Haul & Build` villagers**, or **Quick Repair** (`1` Timber / Stone in Building UI).
   - Victory awards player XP (`45 + wave × 20`) plus `+15` Guard XP & `+6` Friendship to surviving residents. Full raid/building HP/stolen-loot state persists in delta JSON Save/Load.
-- **Planned Defense Expansion**: Watchtowers, traps, and artillery.
 
 ## 5. Neighboring Cities, Trade Caravans & Diplomacy v1 (`src/sim/diplomacy.ts`, `src/sim/worldgen/cities.ts`, `src/ui/diplomacyUi.ts`)
 - **3 Seeded Neighboring Cities** (`WORLD_GEN_VERSION = 4`), connected by curved dirt **Caravan Highways**:

@@ -428,7 +428,7 @@ export class StorageManager {
       const s = inventory.slots[i];
       if (!s || !existingIds.has(s.itemId)) continue;
       const def = getItemDef(s.itemId);
-      if (i < QUICKBAR_SIZE && (def.category === 'tool' || def.category === 'weapon')) continue;
+      if (i < QUICKBAR_SIZE && (def.category === 'tool' || def.category === 'weapon' || def.category === 'armor')) continue;
       totalMoved += this.quickTransferToChest(chestId, i, inventory);
     }
     return totalMoved;
@@ -488,7 +488,7 @@ export class StorageManager {
       const s = chest.slots[i];
       if (!s || s.count <= 0) continue;
       const def = getItemDef(s.itemId);
-      if (def.category === 'tool' || def.category === 'weapon') continue;
+      if (def.category === 'tool' || def.category === 'weapon' || def.category === 'armor') continue;
       candidates.push(i);
     }
     if (candidates.length === 0) return null;

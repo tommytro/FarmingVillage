@@ -1,15 +1,18 @@
 import type { Season } from '../engine/palette';
 import { isDefenseBuilding, type BuildingManager } from '../sim/buildings';
 import type { PlayerInventory } from '../sim/inventory';
-import { getItemDef } from '../sim/items';
+import { getItemDef, type ItemId } from '../sim/items';
 import type { RaidManager } from '../sim/raids';
 import {
   getFriendshipHearts,
   getRoleLevel,
+  getVillagerCombatStats,
   TOWN_TASK_LIST,
+  VILLAGER_DUTY_META,
   VILLAGER_TRAITS,
   type TaskPriority,
   type TownTaskCategory,
+  type VillagerDuty,
   type VillagerManager,
   type VillagerRecord,
 } from '../sim/villagers';
@@ -20,6 +23,9 @@ export interface VillageUiCallbacks {
   onRecruitVillager: (villagerId: string) => void;
   onDeclineVisitor: (villagerId: string) => void;
   onGiftSelectedItem: (villagerId: string) => { ok: boolean; reaction: string };
+  onSetVillagerDuty?: (villagerId: string, duty: VillagerDuty) => void;
+  getAvailableEquipment?: (slot: 'weapon' | 'armor') => Array<{ itemId: ItemId; count: number }>;
+  onEquipVillagerItem?: (villagerId: string, slot: 'weapon' | 'armor', itemId: ItemId | null) => void;
   onToast: (msg: string) => void;
 }
 
@@ -188,8 +194,10 @@ export class VillageUi {
     const beds = this.villagers.getHousingBeds(this.buildings);
 
     const wallCount = this.buildings.getAll().filter((b) => isDefenseBuilding(b.defId) && b.tier >= 1).length;
-    const raidsNote = this.raids ? ` · Walls: ${wallCount} · Raids Repelled: ${this.raids.raidsDefended}` : '';
-    this.boardMetaEl.textContent = `Residents: ${residents.length} · Housing Beds: ${beds} (${Math.floor(beds / 2)} Small House${beds === 2 ? '' : 's'})${raidsNote}${visitors.length > 0 ? ` · ${visitors.length} Visitor Waiting!` : ''}`;
+    const duties = this.villagers.getDutyCounts();
+    const raidsNote = this.raids ? ` · Defenses: ${wallCount} · Raids Repelled: ${this.raids.raidsDefended}` : '';
+    const dutyNote = ` · Guards: ${duties.guards} · Soldiers: ${duties.soldiers}`;
+    this.boardMetaEl.textContent = `Residents: ${residents.length} · Beds: ${beds}${dutyNote}${raidsNote}${visitors.length > 0 ? ` · ${visitors.length} Visitor Waiting!` : ''}`;
 
     // Render Task Board Priority Rows
     this.taskListEl.innerHTML = '';
@@ -248,6 +256,9 @@ export class VillageUi {
         const gLvl = getRoleLevel(v.roleSkills.gather);
         const mLvl = getRoleLevel(v.roleSkills.mine);
         const grdLvl = getRoleLevel(v.roleSkills.guard);
+        const combat = getVillagerCombatStats(v);
+        const weaponName = v.equipment.weapon ? getItemDef(v.equipment.weapon).name : 'Unarmed';
+        const armorName = v.equipment.armor ? getItemDef(v.equipment.armor).name : 'Cloth Tunic';
         const card = document.createElement('div');
         card.className = `village-roster-card${v.status === 'visiting' ? ' is-visitor' : ''}`;
         card.innerHTML = `
@@ -261,8 +272,12 @@ export class VillageUi {
               </div>
               <div class="village-roster-sub">
                 ${this.renderHearts(v.friendship)}
-                <span>HP ${Math.round(v.hp)}/${v.maxHp}</span>
+                <span>HP ${Math.round(v.hp)}/${combat.maxHp} · DEF ${combat.defense}% · ATK ${combat.attackDamage}</span>
                 <span>· ${v.taskLabel}</span>
+              </div>
+              <div class="village-gear-mini">
+                <span>Wep: ${weaponName}</span>
+                <span>· Armor: ${armorName}</span>
               </div>
               <div class="village-skills-mini">
                 <span>Build: ${bLvl.rankName}</span>
@@ -271,10 +286,33 @@ export class VillageUi {
                 <span>Mine: ${mLvl.rankName}</span>
                 <span>Guard: ${grdLvl.rankName}</span>
               </div>
+              ${
+                v.status === 'resident' && v.temporaryAllyTimer === undefined
+                  ? `<div class="village-duty-bar" data-vid="${v.id}">
+                      ${(['civilian', 'guard', 'soldier'] as VillagerDuty[])
+                        .map(
+                          (d) =>
+                            `<button type="button" class="village-duty-btn duty-${d}${v.duty === d ? ' active' : ''}" data-duty="${d}" title="${VILLAGER_DUTY_META[d].description}">${VILLAGER_DUTY_META[d].label}</button>`,
+                        )
+                        .join('')}
+                    </div>`
+                  : ''
+              }
             </div>
             <button type="button" class="pixel-btn village-inspect-btn">${v.status === 'visiting' ? 'Greet' : 'Talk'}</button>
           </div>
         `;
+        card.querySelectorAll<HTMLButtonElement>('.village-duty-btn').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const duty = btn.dataset.duty as VillagerDuty;
+            if (this.callbacks.onSetVillagerDuty) {
+              this.callbacks.onSetVillagerDuty(v.id, duty);
+            } else {
+              this.villagers.setVillagerDuty(v.id, duty);
+            }
+          });
+        });
         (card.querySelector('.village-inspect-btn') as HTMLButtonElement).addEventListener('click', () => {
           this.openTalk(v.id);
         });
@@ -313,10 +351,53 @@ export class VillageUi {
     const { season, weather } = this.callbacks.getSeasonWeather();
     const dialogue = this.lastDialogueOverride ?? this.villagers.getDialogue(v, season, weather);
     const sel = this.inventory.getSelectedEntry();
-    const canGift = sel && sel.def.category !== 'tool' && sel.def.category !== 'weapon';
+    const canGift =
+      sel && sel.def.category !== 'tool' && sel.def.category !== 'weapon' && sel.def.category !== 'armor';
+    const combat = getVillagerCombatStats(v);
     const beds = this.villagers.getHousingBeds(this.buildings);
     const housedCount = this.villagers.getResidents().filter((r) => r.homeBuildingId !== null).length;
     const hasOpenBed = beds > housedCount;
+
+    const renderEquipSlotHtml = (slot: 'weapon' | 'armor'): string => {
+      const equippedId = v.equipment[slot];
+      const equippedDef = equippedId ? getItemDef(equippedId) : null;
+      const available = this.callbacks.getAvailableEquipment?.(slot) ?? [];
+      const slotLabel = slot === 'weapon' ? 'Weapon' : 'Armor';
+      const emptyLabel = slot === 'weapon' ? 'Unarmed (Base 4 ATK)' : 'Cloth Tunic (0% DEF)';
+      const statSummary = equippedDef
+        ? slot === 'weapon'
+          ? `ATK +${equippedDef.attackPower ?? 0}`
+          : `+${equippedDef.bonusMaxHp ?? 0} HP · ${equippedDef.defense ?? 0}% DEF`
+        : '';
+      const choiceButtons = available
+        .map((entry) => {
+          const def = getItemDef(entry.itemId);
+          const tag =
+            slot === 'weapon'
+              ? `+${def.attackPower ?? 0} ATK`
+              : `+${def.bonusMaxHp ?? 0} HP/${def.defense ?? 0}% DEF`;
+          return `<button type="button" class="villager-equip-chip" data-equip-slot="${slot}" data-equip-id="${entry.itemId}" title="${def.description}"><img src="${def.iconPath}" alt="" /><span>${def.name}</span><small>${tag} (×${entry.count})</small></button>`;
+        })
+        .join('');
+      return `
+        <div class="villager-equip-row">
+          <div class="villager-equip-slot">
+            <span class="villager-equip-label">${slotLabel}:</span>
+            ${
+              equippedDef
+                ? `<span class="villager-equip-current"><img src="${equippedDef.iconPath}" alt="" /><strong>${equippedDef.name}</strong> <small>${statSummary}</small></span>
+                   <button type="button" class="pixel-btn villager-unequip-btn" data-equip-slot="${slot}" data-equip-id="">Unequip</button>`
+                : `<span class="villager-equip-empty">${emptyLabel}</span>`
+            }
+          </div>
+          ${
+            choiceButtons
+              ? `<div class="villager-equip-choices">${choiceButtons}</div>`
+              : `<div class="villager-equip-none">No spare ${slotLabel.toLowerCase()} in Pack/Town Chests — craft at Workbench.</div>`
+          }
+        </div>
+      `;
+    };
 
     const skills: Array<[string, number]> = [
       ['Builder', v.roleSkills.build],
@@ -342,10 +423,27 @@ export class VillageUi {
           <div class="village-roster-name-row">
             <span class="village-trait-pill">${trait.name}</span>
             ${this.renderHearts(v.friendship)}
-            <span class="villager-hp-pill">HP ${Math.round(v.hp)} / ${v.maxHp}</span>
+            <span class="villager-hp-pill">HP ${Math.round(v.hp)}/${combat.maxHp} · DEF ${combat.defense}% · ATK ${combat.attackDamage}</span>
           </div>
           <div class="village-task-desc">${trait.description}</div>
           <div class="villager-current-job">Current Activity: <strong>${v.taskLabel}</strong></div>
+          ${
+            v.status === 'resident' && v.temporaryAllyTimer === undefined
+              ? `<div class="village-duty-bar talk-duty-bar">
+                  ${(['civilian', 'guard', 'soldier'] as VillagerDuty[])
+                    .map(
+                      (d) =>
+                        `<button type="button" class="village-duty-btn duty-${d}${v.duty === d ? ' active' : ''}" data-duty="${d}" title="${VILLAGER_DUTY_META[d].description}">${VILLAGER_DUTY_META[d].label}</button>`,
+                    )
+                    .join('')}
+                </div>
+                <div class="villager-equip-box">
+                  <div class="villager-equip-head">EQUIPMENT · ${combat.baseMaxHp} Base + ${combat.traitBonusMaxHp} Trait + ${combat.xpBonusMaxHp} XP + ${combat.equipmentBonusMaxHp} Gear HP</div>
+                  ${renderEquipSlotHtml('weapon')}
+                  ${renderEquipSlotHtml('armor')}
+                </div>`
+              : ''
+          }
           <div class="villager-skill-grid">
             ${skills
               .map(([label, xp]) => {
@@ -374,6 +472,30 @@ export class VillageUi {
         <button type="button" class="pixel-btn" id="villager-open-board-btn">Task Board [V]</button>
       </div>
     `;
+
+    this.talkBodyEl.querySelectorAll<HTMLButtonElement>('.village-duty-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const duty = btn.dataset.duty as VillagerDuty;
+        if (this.callbacks.onSetVillagerDuty) {
+          this.callbacks.onSetVillagerDuty(v.id, duty);
+        } else {
+          this.villagers.setVillagerDuty(v.id, duty);
+        }
+      });
+    });
+
+    this.talkBodyEl.querySelectorAll<HTMLButtonElement>('[data-equip-slot]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slot = btn.dataset.equipSlot as 'weapon' | 'armor';
+        const rawId = btn.dataset.equipId ?? '';
+        const itemId = rawId ? (rawId as ItemId) : null;
+        if (this.callbacks.onEquipVillagerItem) {
+          this.callbacks.onEquipVillagerItem(v.id, slot, itemId);
+        } else {
+          this.villagers.equipVillagerItem(v.id, slot, itemId);
+        }
+      });
+    });
 
     (this.talkBodyEl.querySelector('#villager-talk-close') as HTMLButtonElement).addEventListener('click', () =>
       this.close(),

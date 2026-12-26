@@ -20,7 +20,7 @@
 - **`src/sim/`** *(pure TS — zero PixiJS/DOM, multiplayer/headless ready)*:
   - `worldGen.ts` + `worldgen/{types,math,banditCamps,cavesAndDecor,cities}.ts` — seeded `180×180` blueprint generator.
   - `caveGen.ts` — continuous organic scalar-field cave generator (`sampleCaveFloorAt`, 4 size tiers, permanent seams, scenery).
-  - `buildings.ts`, `crafting.ts`, `diplomacy.ts`, `enemies.ts`, `farming.ts`, `inventory.ts`, `items.ts`, `playerStats.ts`, `raids.ts`, `saveSchema.ts`, `storage.ts`, `villagers.ts`, `worldMapState.ts`.
+  - `buildings.ts`, `crafting.ts`, `defenseCombat.ts`, `diplomacy.ts`, `enemies.ts`, `farming.ts`, `inventory.ts`, `items.ts`, `playerStats.ts`, `raids.ts`, `saveSchema.ts`, `storage.ts`, `villagers.ts`, `worldMapState.ts`.
 - **`src/world/`**:
   - `worldMap.ts` + `map/{types,collision,placement,overlays}.ts` — overworld rendering, interactions, props, occlusion & streaming.
   - `caveScene.ts` — organic cutaway cave renderer, rising stratified back walls, puddles/pebbles/scenery, live critters, curved wall-sliding.

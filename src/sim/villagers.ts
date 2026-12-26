@@ -3,7 +3,7 @@ import type { Season } from '../engine/palette';
 import { BUILDING_DEFS, type BuildingInstance, type BuildingManager } from './buildings';
 import type { EnemyInstance, EnemyManager } from './enemies';
 import { getCropStage, type FarmManager } from './farming';
-import { getItemDef, type ItemId } from './items';
+import { getItemDef, isVillagerArmor, isVillagerWeapon, type ItemId } from './items';
 import type { StorageManager } from './storage';
 import { TOWN_CENTER_TX, TOWN_CENTER_TY } from './storage';
 
@@ -24,8 +24,76 @@ export type VillagerLifeStage = 'baby' | 'child' | 'teenager' | 'adult';
 export type VillagerTraitId = 'sturdy_mason' | 'green_thumb' | 'keen_forester' | 'gentle_hands' | 'stalwart_heart';
 export type TownTaskCategory = 'build' | 'farm' | 'gather' | 'mine' | 'guard';
 export type VillagerRoleId = TownTaskCategory | 'healer';
+export type VillagerDuty = 'civilian' | 'guard' | 'soldier';
 export type TaskPriority = 'high' | 'normal' | 'off';
 export type VillagerStatus = 'captive' | 'visiting' | 'resident';
+
+export const VILLAGER_BASE_MAX_HP = 100;
+
+export interface VillagerEquipment {
+  weapon: ItemId | null;
+  armor: ItemId | null;
+}
+
+export interface VillagerCombatStats {
+  readonly baseMaxHp: number;
+  readonly traitBonusMaxHp: number;
+  readonly xpBonusMaxHp: number;
+  readonly equipmentBonusMaxHp: number;
+  readonly maxHp: number;
+  readonly defense: number;
+  readonly attackDamage: number;
+}
+
+export function getVillagerCombatStats(
+  v: Pick<VillagerRecord, 'equipment' | 'roleSkills' | 'trait'>,
+): VillagerCombatStats {
+  const armorId = v.equipment.armor;
+  const weaponId = v.equipment.weapon;
+  const armorDef = armorId && isVillagerArmor(armorId) ? getItemDef(armorId) : undefined;
+  const weaponDef = weaponId && isVillagerWeapon(weaponId) ? getItemDef(weaponId) : undefined;
+  const traitBonusMaxHp = VILLAGER_TRAITS[v.trait].bonusMaxHp;
+  const guardRank = getRoleLevel(v.roleSkills.guard).level;
+  const xpBonusMaxHp = (guardRank - 1) * 10;
+  const equipmentBonusMaxHp = armorDef?.bonusMaxHp ?? 0;
+  const defense = Math.max(0, Math.min(75, armorDef?.defense ?? 0));
+  const attackDamage = Math.round(
+    4 + (weaponDef?.attackPower ?? 0) + guardRank * 2 + (v.trait === 'stalwart_heart' ? 3 : 0),
+  );
+  return {
+    baseMaxHp: VILLAGER_BASE_MAX_HP,
+    traitBonusMaxHp,
+    xpBonusMaxHp,
+    equipmentBonusMaxHp,
+    maxHp: VILLAGER_BASE_MAX_HP + traitBonusMaxHp + xpBonusMaxHp + equipmentBonusMaxHp,
+    defense,
+    attackDamage,
+  };
+}
+
+export interface VillagerDutyDef {
+  readonly id: VillagerDuty;
+  readonly label: string;
+  readonly description: string;
+}
+
+export const VILLAGER_DUTY_META: Record<VillagerDuty, VillagerDutyDef> = {
+  civilian: {
+    id: 'civilian',
+    label: 'Civilian',
+    description: 'Works Town Task Board chores (Build, Farm, Gather, Mine). Stats come from traits, experience & equipped gear.',
+  },
+  guard: {
+    id: 'guard',
+    label: 'Guard',
+    description: 'Patrols Guard Posts & mans Watchtowers (+60% arrow rate, 18 dmg). Stats come from traits, experience & equipped gear.',
+  },
+  soldier: {
+    id: 'soldier',
+    label: 'Soldier',
+    description: 'Mans Heavy Ballistas (+45% reload) & holds the front line. Stats come from traits, experience & equipped gear.',
+  },
+};
 
 export type VillagerActivityKind =
   | 'captive'
@@ -201,12 +269,15 @@ export interface VillagerRecord {
   /** Subtle Clear-Sky Highland 40 tunic tint hex so individuals are visually distinct */
   tintHex: number;
   roleSkills: VillagerRoleSkills;
+  duty: VillagerDuty;
+  equipment: VillagerEquipment;
   // Transient runtime AI fields
   activity: VillagerActivityKind;
   taskLabel: string;
   targetTx: number;
   targetTy: number;
   targetBuildingId: string | null;
+  assignedDefenseId: string | null;
   targetChestId: string | null;
   targetPlotKey: string | null;
   targetEnemyId: string | null;
@@ -242,6 +313,8 @@ export interface VillagerSaveRecord {
   rescuedFromWild: boolean;
   tintHex: number;
   roleSkills: VillagerRoleSkills;
+  duty?: VillagerDuty;
+  equipment?: VillagerEquipment;
 }
 
 export interface VillagersSaveState {
@@ -400,7 +473,6 @@ export class VillagerManager {
     this.gatherSpotCursor = 0;
 
     // Unique-trait captive traveler Elara held at the seeded Bandit Scout Captive Outpost!
-    const elaraTrait = VILLAGER_TRAITS.gentle_hands;
     this.villagers.push(
       this.createRecord({
         id: 'villager-elara',
@@ -413,12 +485,13 @@ export class VillagerManager {
         tx: this.captiveSpawnTx,
         ty: this.captiveSpawnTy,
         facing: 'SW',
-        hp: 80 + elaraTrait.bonusMaxHp,
-        maxHp: 80 + elaraTrait.bonusMaxHp,
+        hp: VILLAGER_BASE_MAX_HP,
+        maxHp: VILLAGER_BASE_MAX_HP,
         friendship: 15,
         giftsReceived: 0,
         rescuedFromWild: true,
         tintHex: 0xffffff,
+        equipment: { weapon: null, armor: null },
         roleSkills: { build: 0, farm: 10, gather: 5, mine: 0, guard: 0, healer: 35 },
       }),
     );
@@ -426,26 +499,46 @@ export class VillagerManager {
   }
 
   private createRecord(s: VillagerSaveRecord): VillagerRecord {
+    const duty: VillagerDuty =
+      s.duty === 'guard' || s.duty === 'soldier' ? s.duty : 'civilian';
+    const equipment: VillagerEquipment = {
+      weapon: s.equipment?.weapon && isVillagerWeapon(s.equipment.weapon) ? s.equipment.weapon : null,
+      armor: s.equipment?.armor && isVillagerArmor(s.equipment.armor) ? s.equipment.armor : null,
+    };
+    const roleSkills: VillagerRoleSkills = {
+      build: s.roleSkills?.build ?? 0,
+      farm: s.roleSkills?.farm ?? 0,
+      gather: s.roleSkills?.gather ?? 0,
+      mine: s.roleSkills?.mine ?? 0,
+      guard: s.roleSkills?.guard ?? 0,
+      healer: s.roleSkills?.healer ?? 0,
+    };
+    const computedMax = getVillagerCombatStats({ equipment, roleSkills, trait: s.trait }).maxHp;
+    const prevMax = typeof s.maxHp === 'number' && s.maxHp > 0 ? s.maxHp : computedMax;
+    const ratio = prevMax > 0 ? Math.max(0, Math.min(1, s.hp / prevMax)) : 1;
+    const normalizedHp = Math.max(1, Math.min(computedMax, Math.round(ratio * computedMax)));
     return {
       ...s,
-      roleSkills: {
-        build: s.roleSkills?.build ?? 0,
-        farm: s.roleSkills?.farm ?? 0,
-        gather: s.roleSkills?.gather ?? 0,
-        mine: s.roleSkills?.mine ?? 0,
-        guard: s.roleSkills?.guard ?? 0,
-        healer: s.roleSkills?.healer ?? 0,
-      },
+      hp: normalizedHp,
+      maxHp: computedMax,
+      duty,
+      equipment,
+      roleSkills,
       activity: s.status === 'captive' ? 'captive' : s.status === 'visiting' ? 'visiting' : 'idle',
       taskLabel:
         s.status === 'captive'
           ? 'Bound Captive (Needs Rescue!)'
           : s.status === 'visiting'
             ? 'Wandering Traveler (At Campfire)'
-            : 'Resting at Camp',
+            : duty === 'soldier'
+              ? 'Garrison Soldier'
+              : duty === 'guard'
+                ? 'On Guard Patrol'
+                : 'Resting at Camp',
       targetTx: s.tx,
       targetTy: s.ty,
       targetBuildingId: null,
+      assignedDefenseId: null,
       targetChestId: null,
       targetPlotKey: null,
       targetEnemyId: null,
@@ -476,6 +569,82 @@ export class VillagerManager {
 
   getCaptives(): VillagerRecord[] {
     return this.villagers.filter((v) => v.status === 'captive');
+  }
+
+  getDutyCounts(): { civilians: number; guards: number; soldiers: number } {
+    let civilians = 0;
+    let guards = 0;
+    let soldiers = 0;
+    for (const v of this.getResidents()) {
+      if (v.duty === 'soldier') soldiers++;
+      else if (v.duty === 'guard') guards++;
+      else civilians++;
+    }
+    return { civilians, guards, soldiers };
+  }
+
+  /** Assigns a resident villager as a Civilian worker, Village Guard, or Garrison Soldier (stats come from equipped gear!). */
+  setVillagerDuty(villagerId: string, duty: VillagerDuty): boolean {
+    const v = this.villagers.find((r) => r.id === villagerId && r.status === 'resident');
+    if (!v || v.temporaryAllyTimer !== undefined) return false;
+    if (v.duty === duty) return false;
+
+    v.duty = duty;
+    v.assignedDefenseId = null;
+
+    if (duty === 'guard' || duty === 'soldier') {
+      if (v.activity !== 'guard_fight') {
+        v.activity = 'idle';
+        v.targetBuildingId = null;
+        v.targetChestId = null;
+        v.targetPlotKey = null;
+        v.targetCaveId = null;
+        v.inCaveId = null;
+        v.carryItem = null;
+        v.idleTimer = 0.2;
+      }
+      v.taskLabel = duty === 'soldier' ? 'Garrison Soldier' : 'On Guard Patrol';
+    } else if (v.activity === 'idle') {
+      v.taskLabel = 'Resting at Camp';
+      v.idleTimer = 0.2;
+    }
+
+    this.emit();
+    return true;
+  }
+
+  /** Equips or unequips a weapon or armor piece on a resident villager; scales HP proportionally to new Max HP. */
+  equipVillagerItem(
+    villagerId: string,
+    slot: 'weapon' | 'armor',
+    itemId: ItemId | null,
+  ): { ok: boolean; previousItemId: ItemId | null; reason?: string } {
+    const v = this.villagers.find((r) => r.id === villagerId && r.status === 'resident');
+    if (!v || v.temporaryAllyTimer !== undefined) {
+      return { ok: false, previousItemId: null, reason: 'Only village residents can change equipment.' };
+    }
+    if (itemId !== null) {
+      if (slot === 'weapon' && !isVillagerWeapon(itemId)) {
+        return { ok: false, previousItemId: null, reason: 'That item is not a weapon.' };
+      }
+      if (slot === 'armor' && !isVillagerArmor(itemId)) {
+        return { ok: false, previousItemId: null, reason: 'That item is not armor.' };
+      }
+    }
+
+    const previousItemId = v.equipment[slot];
+    if (previousItemId === itemId) {
+      return { ok: true, previousItemId: null };
+    }
+
+    const oldMax = v.maxHp;
+    const ratio = oldMax > 0 ? Math.max(0, Math.min(1, v.hp / oldMax)) : 1;
+    v.equipment[slot] = itemId;
+    const newMax = getVillagerCombatStats(v).maxHp;
+    v.maxHp = newMax;
+    v.hp = Math.max(1, Math.min(newMax, Math.round(ratio * newMax)));
+    this.emit();
+    return { ok: true, previousItemId };
   }
 
   /** Each completed permanent Small House provides 2 villager beds! */
@@ -577,10 +746,13 @@ export class VillagerManager {
       return { ok: false, reason: 'Rescue them first!', pointsGained: 0, newHearts: 0, reaction: '' };
     }
     const def = getItemDef(itemId);
-    if (def.category === 'tool' || def.category === 'weapon') {
+    if (def.category === 'tool' || def.category === 'weapon' || def.category === 'armor') {
       return {
         ok: false,
-        reason: 'Keep your tools & weapons — gift food, crops, or materials instead!',
+        reason:
+          def.category === 'tool'
+            ? 'Keep your tools — gift food, crops, or materials instead!'
+            : 'Equip weapons & armor on villagers directly instead of gifting them!',
         pointsGained: 0,
         newHearts: getFriendshipHearts(v.friendship),
         reaction: '',
@@ -710,30 +882,34 @@ export class VillagerManager {
     return dist <= 0.28;
   }
 
-  /** Applies lethal raid damage to a resident villager (permanent death at 0 HP). */
+  /** Applies lethal raid damage to a resident villager (permanent death at 0 HP; mitigated by equipped armor defense). */
   applyDamageToVillager(
     villagerId: string,
     amount: number,
-  ): { applied: number; killed: boolean; villager?: VillagerRecord } {
+  ): { applied: number; killed: boolean; villager?: VillagerRecord; droppedEquipment: ItemId[] } {
     const idx = this.villagers.findIndex((v) => v.id === villagerId);
-    if (idx < 0 || amount <= 0) return { applied: 0, killed: false };
+    if (idx < 0 || amount <= 0) return { applied: 0, killed: false, droppedEquipment: [] };
     const v = this.villagers[idx];
-    if (v.status === 'captive') return { applied: 0, killed: false };
-    const dmg = Math.max(1, Math.round(amount));
+    if (v.status === 'captive') return { applied: 0, killed: false, droppedEquipment: [] };
+    const { defense } = getVillagerCombatStats(v);
+    const dmg = Math.max(1, Math.round(amount * (1 - defense / 100)));
     const prev = v.hp;
     v.hp = Math.max(0, v.hp - dmg);
     v.hitFlashTimer = 0.22;
     const applied = prev - v.hp;
     if (v.hp <= 0) {
+      const droppedEquipment: ItemId[] = [];
+      if (v.equipment.weapon) droppedEquipment.push(v.equipment.weapon);
+      if (v.equipment.armor) droppedEquipment.push(v.equipment.armor);
       this.villagers.splice(idx, 1);
       this.emit();
-      return { applied, killed: true, villager: v };
+      return { applied, killed: true, villager: v, droppedEquipment };
     }
     this.emit();
-    return { applied, killed: false, villager: v };
+    return { applied, killed: false, villager: v, droppedEquipment: [] };
   }
 
-  /** Spawns 2 temporary Allied Vanguard Guards from an allied neighboring city to defend against raids. */
+  /** Spawns 2 temporary Allied Vanguard Guards equipped with Soldier Iron Mail & Tempered Iron Swords. */
   spawnAlliedReinforcements(
     cityName: string,
     bannerTintHex: number,
@@ -753,12 +929,14 @@ export class VillagerManager {
         tx: safe.tx,
         ty: safe.ty,
         facing: 'SE',
-        hp: 130,
-        maxHp: 130,
+        hp: VILLAGER_BASE_MAX_HP + (getItemDef('soldier_iron_armor').bonusMaxHp ?? 0),
+        maxHp: VILLAGER_BASE_MAX_HP + (getItemDef('soldier_iron_armor').bonusMaxHp ?? 0),
         friendship: 60,
         giftsReceived: 0,
         rescuedFromWild: false,
         tintHex: bannerTintHex,
+        duty: 'soldier',
+        equipment: { weapon: 'iron_sword', armor: 'soldier_iron_armor' },
         roleSkills: { build: 0, farm: 0, gather: 0, mine: 0, guard: 120, healer: 0 },
       });
       guard.temporaryAllyTimer = 95;
@@ -776,10 +954,21 @@ export class VillagerManager {
     for (const v of this.villagers) {
       if (v.status !== 'resident') continue;
       v.roleSkills.guard += 15;
+      this.syncVillagerMaxHpOnProgress(v);
       v.friendship = Math.min(100, v.friendship + 6);
       changed = true;
     }
     if (changed) this.emit();
+  }
+
+  /** Recomputes Max HP after combat XP gains and grants the newly unlocked HP delta. */
+  private syncVillagerMaxHpOnProgress(v: VillagerRecord): void {
+    const newMax = getVillagerCombatStats(v).maxHp;
+    if (newMax !== v.maxHp) {
+      const gained = Math.max(0, newMax - v.maxHp);
+      v.maxHp = newMax;
+      v.hp = Math.max(1, Math.min(newMax, v.hp + gained));
+    }
   }
 
   /** Main authoritative per-tick update for villager spawning, hauling, building, repairing, farming, gathering & guarding */
@@ -818,8 +1007,7 @@ export class VillagerManager {
       this.visitorArrivalTimer -= dt;
       if (this.visitorArrivalTimer <= 0) {
         const tpl = RECRUIT_POOL[this.nextRecruitIndex++];
-        const traitDef = VILLAGER_TRAITS[tpl.trait];
-        const maxHp = 80 + traitDef.bonusMaxHp;
+        const maxHp = VILLAGER_BASE_MAX_HP;
         const safeSpawn = findSafeSpawn ? findSafeSpawn(88.8, 93.8) : { tx: 88.8, ty: 93.8 };
         const safeTarget = findSafeSpawn ? findSafeSpawn(90.0, 89.6) : { tx: 90.0, ty: 89.6 };
         const visitor = this.createRecord({
@@ -839,6 +1027,7 @@ export class VillagerManager {
           giftsReceived: 0,
           rescuedFromWild: false,
           tintHex: tpl.tintHex,
+          equipment: { weapon: null, armor: null },
           roleSkills: {
             build: tpl.trait === 'sturdy_mason' ? 20 : 0,
             farm: tpl.trait === 'green_thumb' ? 20 : 0,
@@ -892,22 +1081,39 @@ export class VillagerManager {
         continue;
       }
 
-      // Passive camp HP recovery while healthy/resting
+      // Passive camp HP recovery while healthy/resting (boosted near a standing Garrison Banner Post!)
+      const nearGuardPost = buildings.getAll().some(
+        (b) =>
+          b.defId === 'guard_post' &&
+          b.tier >= 1 &&
+          b.state !== 'building' &&
+          buildings.getBuildingHp(b) > 0 &&
+          Math.hypot(b.tx + 0.5 - v.tx, b.ty + 0.5 - v.ty) <= 5.5,
+      );
       if (v.hp < v.maxHp && v.activity === 'idle') {
-        const healRate = v.trait === 'gentle_hands' ? 3.5 : 1.8;
+        const baseHeal = v.trait === 'gentle_hands' ? 3.5 : 1.8;
+        const healRate = nearGuardPost ? baseHeal + 2.7 : baseHeal;
         v.hp = Math.min(v.maxHp, v.hp + healRate * dt);
       }
 
-      // Check immediate Guard interrupt if enabled and an enemy is threatening camp!
+      // Dedicated Guards & Soldiers ALWAYS engage nearby threats regardless of Town Task Board priority
+      const isDedicatedDefender = v.duty === 'guard' || v.duty === 'soldier';
       const raidActive = raidAlert?.phase === 'active';
-      if (this.taskPriorities.guard !== 'off' && v.activity !== 'guard_fight') {
-        const threat = this.findTownThreat(v, enemies, raidActive);
+      if ((isDedicatedDefender || this.taskPriorities.guard !== 'off') && v.activity !== 'guard_fight') {
+        const threat = this.findTownThreat(v, enemies, raidActive, isDedicatedDefender);
         if (threat) {
           v.activity = 'guard_fight';
           v.targetEnemyId = threat.id;
-          v.taskLabel = threat.isRaider ? 'Repelling Raider!' : 'Defending Camp!';
+          v.taskLabel =
+            v.duty === 'soldier'
+              ? threat.isRaider
+                ? 'Engaging Raider!'
+                : 'Soldier Intercepting!'
+              : threat.isRaider
+                ? 'Repelling Raider!'
+                : 'Defending Camp!';
         }
-      } else if (raidActive && this.taskPriorities.guard === 'off' && v.activity !== 'idle') {
+      } else if (raidActive && !isDedicatedDefender && this.taskPriorities.guard === 'off' && v.activity !== 'idle') {
         // Non-combatant residents pull back to camp center during active raids
         v.activity = 'idle';
         v.targetTx = TOWN_CENTER_TX + (Math.random() - 0.5) * 2.5;
@@ -918,25 +1124,25 @@ export class VillagerManager {
       switch (v.activity) {
         case 'guard_fight': {
           const enemy = enemies.enemies.find((e) => e.id === v.targetEnemyId && e.state !== 'dead');
-          const maxPursuit = raidActive ? 26 : 16;
+          const maxPursuit = raidActive ? 28 : isDedicatedDefender ? 22 : 16;
           if (!enemy || Math.hypot(enemy.tx - TOWN_CENTER_TX, enemy.ty - TOWN_CENTER_TY) > maxPursuit) {
             v.activity = 'idle';
             v.targetEnemyId = null;
-            v.taskLabel = 'Camp Clear';
+            v.taskLabel = v.duty === 'soldier' ? 'Garrison Ready' : v.duty === 'guard' ? 'Camp Clear' : 'Resting at Camp';
             v.idleTimer = 0.8;
             break;
           }
           const dist = Math.hypot(enemy.tx - v.tx, enemy.ty - v.ty);
           if (dist > 1.35) {
-            this.moveToward(v, enemy.tx, enemy.ty, 2.55, dt, resolveMove);
+            this.moveToward(v, enemy.tx, enemy.ty, v.duty === 'soldier' ? 2.75 : 2.55, dt, resolveMove);
           } else if (v.attackCooldown <= 0) {
             v.facing = facingFromDelta(enemy.tx - v.tx, enemy.ty - v.ty);
-            const rank = getRoleLevel(v.roleSkills.guard).level;
-            const dmg = 6 + rank * 2 + (v.trait === 'stalwart_heart' ? 3 : 0);
+            const { attackDamage: dmg } = getVillagerCombatStats(v);
             const res = enemies.applyDirectDamage(enemy.id, dmg, v.tx, v.ty);
-            v.attackCooldown = 1.15 / this.getWorkSpeed(v, 'guard');
+            v.attackCooldown = (v.duty === 'guard' ? 0.98 : v.duty === 'soldier' ? 1.04 : 1.15) / this.getWorkSpeed(v, 'guard');
             if (res.hit) {
               v.roleSkills.guard += res.killed ? 16 : 6;
+              this.syncVillagerMaxHpOnProgress(v);
               events.push({
                 type: res.killed ? 'guard_kill' : 'guard_hit',
                 villagerId: v.id,
@@ -1307,7 +1513,7 @@ export class VillagerManager {
           if (v.idleTimer <= 0) {
             if (
               raidAlert?.phase === 'warning' &&
-              this.taskPriorities.guard === 'high' &&
+              (isDedicatedDefender || this.taskPriorities.guard === 'high') &&
               raidAlert.rallyTx !== undefined &&
               raidAlert.rallyTy !== undefined
             ) {
@@ -1316,8 +1522,25 @@ export class VillagerManager {
               const rlen = Math.max(0.01, Math.hypot(rdx, rdy));
               v.targetTx = TOWN_CENTER_TX + (rdx / rlen) * 7;
               v.targetTy = TOWN_CENTER_TY + (rdy / rlen) * 7;
-              v.taskLabel = 'Rallying to Defend!';
+              v.taskLabel = v.duty === 'soldier' ? 'Holding Front Line!' : 'Rallying to Defend!';
               v.idleTimer = 2.0;
+              break;
+            }
+            if (isDedicatedDefender) {
+              const station = this.pickDefenseStationFor(v, buildings);
+              if (station) {
+                v.assignedDefenseId = station.id;
+                v.targetTx = station.tx;
+                v.targetTy = station.ty;
+                v.taskLabel = station.label;
+                v.idleTimer = 4.0;
+              } else {
+                const spot = CAMP_IDLE_SPOTS[Math.floor(Math.random() * CAMP_IDLE_SPOTS.length)];
+                v.targetTx = spot.tx + (Math.random() - 0.5) * 4.5;
+                v.targetTy = spot.ty + (Math.random() - 0.5) * 4.5;
+                v.taskLabel = v.duty === 'soldier' ? 'Patrolling Perimeter' : 'On Guard Patrol';
+                v.idleTimer = 3.0;
+              }
               break;
             }
             const assigned = this.pickNextTaskForVillager(v, buildings, farm, storage, enemies, raidActive);
@@ -1437,10 +1660,48 @@ export class VillagerManager {
     return false;
   }
 
-  private findTownThreat(v: VillagerRecord, enemies: EnemyManager, raidActive = false): EnemyInstance | null {
+  private pickDefenseStationFor(
+    v: VillagerRecord,
+    buildings: BuildingManager,
+  ): { id: string; tx: number; ty: number; label: string } | null {
+    const preferredOrder: ReadonlyArray<BuildingInstance['defId']> =
+      v.duty === 'soldier'
+        ? ['ballista_tower', 'guard_post', 'watchtower']
+        : ['watchtower', 'guard_post', 'ballista_tower'];
+
+    for (const defId of preferredOrder) {
+      const candidates = buildings
+        .getAll()
+        .filter((b) => b.defId === defId && b.tier >= 1 && b.state !== 'building' && buildings.getBuildingHp(b) > 0);
+      if (candidates.length === 0) continue;
+      // Prefer stations not yet claimed by another defender
+      const claimedIds = new Set(
+        this.villagers.filter((o) => o.id !== v.id && o.assignedDefenseId).map((o) => o.assignedDefenseId!),
+      );
+      const chosen = candidates.find((c) => !claimedIds.has(c.id)) ?? candidates[0];
+      const tier = buildings.getCurrentTierDef(chosen);
+      const cx = chosen.tx + tier.footprintTiles.w * 0.5;
+      const cy = chosen.ty + tier.footprintTiles.h + 0.55;
+      const label =
+        defId === 'watchtower'
+          ? 'Manning Watchtower'
+          : defId === 'ballista_tower'
+            ? 'Manning Heavy Ballista'
+            : 'Guard Post Duty';
+      return { id: chosen.id, tx: cx, ty: cy, label };
+    }
+    return null;
+  }
+
+  private findTownThreat(
+    v: VillagerRecord,
+    enemies: EnemyManager,
+    raidActive = false,
+    isDedicatedDefender = false,
+  ): EnemyInstance | null {
     let best: EnemyInstance | null = null;
     let bestScore = Infinity;
-    const townRadius = raidActive ? 24.0 : 12.5;
+    const townRadius = raidActive ? (isDedicatedDefender ? 28.0 : 24.0) : isDedicatedDefender ? 20.0 : 12.5;
     for (const e of enemies.enemies) {
       if (e.state === 'dead') continue;
       const dTown = Math.hypot(e.tx - TOWN_CENTER_TX, e.ty - TOWN_CENTER_TY);
@@ -1501,6 +1762,8 @@ export class VillagerManager {
         giftsReceived: v.giftsReceived,
         rescuedFromWild: v.rescuedFromWild,
         tintHex: v.tintHex,
+        duty: v.duty,
+        equipment: { weapon: v.equipment.weapon, armor: v.equipment.armor },
         roleSkills: { ...v.roleSkills },
       })),
       taskPriorities: { ...this.taskPriorities },

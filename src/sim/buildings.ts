@@ -22,7 +22,11 @@ export type BuildingDefId =
   | 'palisade_wall'
   | 'palisade_gate'
   | 'stone_wall'
-  | 'stone_gate';
+  | 'stone_gate'
+  | 'watchtower'
+  | 'ballista_tower'
+  | 'spike_trap'
+  | 'guard_post';
 export type BuildingLifecycleState = 'active' | 'supplying' | 'building' | 'damaged';
 /** 2 front-facing isometric doorway orientations (always clearly visible in 2:1 isometric view!) */
 export type BuildingFacing = 'SE' | 'SW';
@@ -46,7 +50,11 @@ export interface BuildingTierDef {
     | 'palisadeWall'
     | 'banditGateClosed'
     | 'stoneFortWall'
-    | 'stoneGateClosed';
+    | 'stoneGateClosed'
+    | 'watchtower'
+    | 'ballistaTower'
+    | 'spikeTrap'
+    | 'guardPost';
   readonly interiorId?: 'camp-tent' | 'large-tent' | 'small-house';
   readonly perks: readonly string[];
   /** Materials needed to construct / upgrade INTO this tier */
@@ -308,6 +316,144 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
       },
     ],
   },
+  watchtower: {
+    id: 'watchtower',
+    category: 'defense',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: 'Timber Watchtower Plan',
+        description: 'Staked foundation for an elevated wooden lookout & archer tower.',
+        footprintTiles: { w: 2, h: 2 },
+        exteriorPropKind: 'watchtower',
+        perks: ['Auto-fires arrows at approaching enemies once built'],
+      },
+      {
+        tier: 1,
+        name: 'Timber Watchtower',
+        description:
+          'Tall timber lookout tower with warm lantern & railed archer deck. Fires arrows automatically — assign a Village Guard to boost fire rate & damage!',
+        footprintTiles: { w: 2, h: 2 },
+        exteriorPropKind: 'watchtower',
+        maxHp: 220,
+        upgradeCost: [
+          { itemId: 'timber_log', count: 12 },
+          { itemId: 'rough_stone', count: 6 },
+          { itemId: 'iron_ore', count: 2 },
+        ],
+        buildWorkRequired: 8,
+        perks: [
+          '220 HP lookout tower · Auto-fires arrows (10.5 tiles)',
+          'Manned by Guard: +60% fire rate & 18 arrow damage',
+          'Casts warm dusk/night amber lantern glow',
+        ],
+      },
+    ],
+  },
+  ballista_tower: {
+    id: 'ballista_tower',
+    category: 'defense',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: 'Heavy Ballista Plan',
+        description: 'Staked masonry base for a heavy rotating siege crossbow emplacement.',
+        footprintTiles: { w: 2, h: 2 },
+        exteriorPropKind: 'ballistaTower',
+        perks: ['Launches heavy iron bolts at armored raiders & bosses'],
+      },
+      {
+        tier: 1,
+        name: 'Heavy Ballista',
+        description:
+          'Heavy iron-and-timber siege turret firing armor-piercing bolts across the clearing. Assign a Garrison Soldier to reload 45% faster!',
+        footprintTiles: { w: 2, h: 2 },
+        exteriorPropKind: 'ballistaTower',
+        maxHp: 240,
+        upgradeCost: [
+          { itemId: 'timber_log', count: 10 },
+          { itemId: 'rough_stone', count: 10 },
+          { itemId: 'iron_ingot', count: 4 },
+        ],
+        buildWorkRequired: 10,
+        perks: [
+          '240 HP siege artillery · 32 bolt dmg (13.5 tiles)',
+          'Prioritizes Heavy Knights, Bosses & Raiders',
+          'Manned by Soldier: +45% reload speed',
+        ],
+      },
+    ],
+  },
+  spike_trap: {
+    id: 'spike_trap',
+    category: 'defense',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: 'Iron Spike Trap Plan',
+        description: 'Marked kill-zone spot for a low barricade of iron-tipped stakes.',
+        footprintTiles: { w: 1, h: 1 },
+        exteriorPropKind: 'spikeTrap',
+        perks: ['Walkable for hero & villagers; impales enemies'],
+      },
+      {
+        tier: 1,
+        name: 'Iron Spike Trap',
+        description:
+          'Low iron-tipped wooden stake cluster laid along wall approaches. Walkable for allies; damages and knocks back enemies stepping across it.',
+        footprintTiles: { w: 1, h: 1 },
+        exteriorPropKind: 'spikeTrap',
+        maxHp: 80,
+        upgradeCost: [
+          { itemId: 'timber_log', count: 4 },
+          { itemId: 'iron_ore', count: 2 },
+        ],
+        buildWorkRequired: 3,
+        perks: [
+          '80 HP walkable trap · 16 dmg + stagger on contact',
+          'Snaps flush beside walls, gates & chokepoints',
+          'Takes 10 wear/trigger — repair with Hammer',
+        ],
+      },
+    ],
+  },
+  guard_post: {
+    id: 'guard_post',
+    category: 'defense',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: 'Garrison Banner Plan',
+        description: 'Staked rally point for Village Guards and Garrison Soldiers.',
+        footprintTiles: { w: 1, h: 1 },
+        exteriorPropKind: 'guardPost',
+        perks: ['Sets patrol & rally station for defenders'],
+      },
+      {
+        tier: 1,
+        name: 'Garrison Banner Post',
+        description:
+          'Frontier Cobalt rally banner & shield post. Guards and Soldiers patrol here between raids and recover HP faster nearby.',
+        footprintTiles: { w: 1, h: 1 },
+        exteriorPropKind: 'guardPost',
+        maxHp: 130,
+        upgradeCost: [
+          { itemId: 'timber_log', count: 6 },
+          { itemId: 'rough_stone', count: 4 },
+        ],
+        buildWorkRequired: 4,
+        perks: [
+          '130 HP patrol & rally anchor for Guards/Soldiers',
+          'Boosts defender HP recovery within 5.5 tiles',
+          'Assign duties per villager in Town Board [V]',
+        ],
+      },
+    ],
+  },
 };
 
 export function isDefenseBuilding(defId: BuildingDefId): boolean {
@@ -318,13 +464,26 @@ export function isGateBuilding(defId: BuildingDefId): boolean {
   return defId === 'palisade_gate' || defId === 'stone_gate';
 }
 
-/** Returns tile footprint rotated for defense walls/gates (`SE` runs along +X, `SW` runs along +Y) */
+export function isWallOrGateBuilding(defId: BuildingDefId): boolean {
+  return (
+    defId === 'palisade_wall' ||
+    defId === 'palisade_gate' ||
+    defId === 'stone_wall' ||
+    defId === 'stone_gate'
+  );
+}
+
+export function isWalkableTrap(defId: BuildingDefId): boolean {
+  return defId === 'spike_trap';
+}
+
+/** Returns tile footprint rotated for linear walls/gates (`SE` runs along +X, `SW` runs along +Y) */
 export function getOrientedFootprint(
   defId: BuildingDefId,
   tierDef: BuildingTierDef,
   facing: BuildingFacing,
 ): { w: number; h: number } {
-  if (isDefenseBuilding(defId) && facing === 'SW') {
+  if (isWallOrGateBuilding(defId) && facing === 'SW') {
     return { w: tierDef.footprintTiles.h, h: tierDef.footprintTiles.w };
   }
   return { w: tierDef.footprintTiles.w, h: tierDef.footprintTiles.h };

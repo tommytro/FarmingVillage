@@ -14,11 +14,12 @@ import {
   type BuildingDefId,
   type BuildingFacing,
 } from './sim/buildings';
+import { DefenseCombatSystem } from './sim/defenseCombat';
 import { DiplomacyManager } from './sim/diplomacy';
 import { EnemyManager, type RaidCombatContext } from './sim/enemies';
 import { FarmManager, isCropSeedItem, WATERING_CAN_MAX_CHARGES } from './sim/farming';
 import { PlayerInventory, QUICKBAR_SIZE } from './sim/inventory';
-import { getItemDef } from './sim/items';
+import { getItemDef, ITEM_DEFS, type ItemId } from './sim/items';
 import { PlayerStats, type DroppedPackRecord } from './sim/playerStats';
 import { RaidManager } from './sim/raids';
 import {
@@ -129,6 +130,7 @@ async function bootstrap(): Promise<void> {
   const diplomacy = new DiplomacyManager(currentBlueprint.neighborCities);
   const diplomacyRenderer = new DiplomacyRenderer(atlas, world.objectLayer);
   const raids = new RaidManager();
+  const defenseCombat = new DefenseCombatSystem();
   let droppedPacks: DroppedPackRecord[] = [];
   let nextDroppedPackId = 1;
   const buildings = new BuildingManager();
@@ -647,6 +649,56 @@ async function bootstrap(): Promise<void> {
       inventoryUi.showToast(`Gifted ${sel.def.name}! (+${res.pointsGained} Friendship · ${res.newHearts}♥)`);
       return { ok: true, reaction: res.reaction };
     },
+    onSetVillagerDuty: (villagerId, duty) => {
+      const v = villagers.villagers.find((rec) => rec.id === villagerId);
+      if (villagers.setVillagerDuty(villagerId, duty)) {
+        saveWorldToSlot('autosave');
+        const label = duty === 'soldier' ? 'Soldier' : duty === 'guard' ? 'Guard' : 'Civilian';
+        inventoryUi.showToast(`${v?.name ?? 'Villager'} assigned to ${label} duty!`);
+      }
+    },
+    getAvailableEquipment: (slot) => {
+      const inTown = isInsideTownBoundary(player.tx, player.ty, activeScene);
+      const list: Array<{ itemId: ItemId; count: number }> = [];
+      for (const def of Object.values(ITEM_DEFS)) {
+        if (def.category !== slot) continue;
+        const count = storage.getAvailableCount(def.id, inventory, inTown);
+        if (count > 0) list.push({ itemId: def.id, count });
+      }
+      return list;
+    },
+    onEquipVillagerItem: (villagerId, slot, itemId) => {
+      const v = villagers.getById(villagerId);
+      if (!v) return;
+      const inTown = isInsideTownBoundary(player.tx, player.ty, activeScene);
+      if (itemId !== null) {
+        if (storage.getAvailableCount(itemId, inventory, inTown) <= 0) {
+          inventoryUi.showToast(`No ${getItemDef(itemId).name} available in Pack or Town Chests.`);
+          return;
+        }
+        storage.consumeAvailable(itemId, 1, inventory, inTown);
+      }
+      const res = villagers.equipVillagerItem(villagerId, slot, itemId);
+      if (!res.ok) {
+        if (itemId !== null) {
+          const left = inventory.addItem(itemId, 1);
+          if (left > 0) storage.addItemToTownChests(itemId, left);
+        }
+        if (res.reason) inventoryUi.showToast(res.reason);
+        return;
+      }
+      if (res.previousItemId) {
+        const left = inventory.addItem(res.previousItemId, 1);
+        const chestLeft = left > 0 ? storage.addItemToTownChests(res.previousItemId, left) : 0;
+        if (chestLeft > 0) pickups.spawnDrop(res.previousItemId, chestLeft, player.tx, player.ty);
+      }
+      saveWorldToSlot('autosave');
+      if (itemId) {
+        inventoryUi.showToast(`Equipped ${getItemDef(itemId).name} on ${v.name}!`);
+      } else if (res.previousItemId) {
+        inventoryUi.showToast(`Unequipped ${getItemDef(res.previousItemId).name} from ${v.name}.`);
+      }
+    },
     onToast: (msg) => inventoryUi.showToast(msg),
   }, raids);
 
@@ -775,6 +827,7 @@ async function bootstrap(): Promise<void> {
     diplomacy,
     diplomacyRenderer,
     raids,
+    defenseCombat,
     buildings,
     farm,
     storage,
@@ -1370,6 +1423,9 @@ async function bootstrap(): Promise<void> {
             player.spawnWorldNumber(vPos.x, vPos.y - 34, `-${vRes.applied}`, 0xc24a44);
           }
           if (vRes.killed && vRes.villager) {
+            for (const eqId of vRes.droppedEquipment) {
+              pickups.spawnDrop(eqId, 1, vRes.villager.tx, vRes.villager.ty);
+            }
             const rSnap = raids.getHudSnapshot(enemies);
             raids.recordFallenVillager({
               id: vRes.villager.id,
@@ -1506,6 +1562,37 @@ async function bootstrap(): Promise<void> {
           }
         }
       }
+
+      const defEvents = defenseCombat.update(dt, buildings, villagers, enemies, (tx, ty) =>
+        world.resolveMovement(tx, ty),
+      );
+      for (const ev of defEvents) {
+        const evPos = tileToScreen(ev.tx, ev.ty, 0);
+        if (ev.trapBreached) {
+          const trapInst = buildings.get(ev.buildingId);
+          if (trapInst) {
+            world.syncBuildingVisual(trapInst, buildings);
+          }
+        }
+        if (activeScene === 'overworld' && ev.damage > 0) {
+          player.spawnWorldNumber(
+            evPos.x,
+            evPos.y - (ev.type === 'trap_hit' ? 22 : 34),
+            `-${ev.damage}`,
+            ev.type === 'trap_hit' ? 0xeab444 : 0x92c8c8,
+          );
+        }
+        if (ev.type === 'defense_kill') {
+          if (activeScene === 'overworld') {
+            player.spawnBuildBurst(evPos.x, evPos.y - 8, false);
+          }
+          for (const d of ev.drops) pickups.spawnDrop(d.itemId, d.count, ev.tx, ev.ty);
+          const leveledUp = ev.xpReward > 0 ? playerStats.addXp(ev.xpReward) : false;
+          if (leveledUp) {
+            inventoryUi.showToast(`Level Up! You are now Level ${playerStats.level}!`);
+          }
+        }
+      }
     }
 
     if (activeScene === 'overworld') {
@@ -1515,7 +1602,13 @@ async function bootstrap(): Promise<void> {
         inventoryUi.showToast(`Discovered: ${poi.name}! (Press M to view on World Map)`);
       }
 
-      enemyRenderer.sync(enemies.enemies, elapsedSec, world.showDebugHitboxes, enemies.projectiles);
+      enemyRenderer.sync(
+        enemies.enemies,
+        elapsedSec,
+        world.showDebugHitboxes,
+        enemies.projectiles,
+        defenseCombat.projectiles,
+      );
       villagerRenderer.sync(villagers.villagers, elapsedSec, world.showDebugHitboxes);
       diplomacyRenderer.sync(currentBlueprint.neighborCities, diplomacy, elapsedSec, world.showDebugHitboxes);
 

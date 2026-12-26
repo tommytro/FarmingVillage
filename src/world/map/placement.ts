@@ -7,6 +7,7 @@ import {
   BUILDING_DEFS,
   getOrientedFootprint,
   isDefenseBuilding,
+  isWalkableTrap,
   type BuildingDefId,
   type BuildingFacing,
   type BuildingManager,
@@ -81,8 +82,11 @@ export function validatePlanPlacementOnMap(
     const { w: bw, h: bh } = getOrientedFootprint(inst.defId, bTier, inst.facing);
     const bx0 = bDef.placeableOnGrid ? inst.tx : inst.tx - bw / 2;
     const by0 = bDef.placeableOnGrid ? inst.ty : inst.ty - bh / 2;
-    // Allow player-built walls & gates to snap flush tile-to-tile with zero gap!
-    const margin = candidateIsDef && isDefenseBuilding(inst.defId) ? -0.02 : 0.3;
+    // Allow player-built walls, gates & spike traps to snap flush tile-to-tile with zero gap!
+    const margin =
+      (candidateIsDef && isDefenseBuilding(inst.defId)) || isWalkableTrap(defId) || isWalkableTrap(inst.defId)
+        ? -0.02
+        : 0.3;
     if (gridTx < bx0 + bw + margin && gridTx + w + margin > bx0 && gridTy < by0 + bh + margin && gridTy + h + margin > by0) {
       return fail('Blocked by Building');
     }
@@ -213,6 +217,7 @@ export function updatePlacementPreviewOnMap(
 
   const ghostTex = ctx.envTextures[tTarget.exteriorPropKind];
   const centerPos = tileToScreen(check.centerTx, check.centerTy, 0);
+  const gAnchorX = tTarget.exteriorPropKind === 'guardPost' ? 0.31 : 0.5;
   const gAnchorY =
     tTarget.exteriorPropKind === 'smallHouse'
       ? 0.86
@@ -224,10 +229,21 @@ export function updatePlacementPreviewOnMap(
             ? 0.795
             : tTarget.exteriorPropKind === 'stoneGateClosed'
               ? 0.828
-              : 0.92;
+              : tTarget.exteriorPropKind === 'watchtower'
+                ? 0.89
+                : tTarget.exteriorPropKind === 'ballistaTower'
+                  ? 0.86
+                  : tTarget.exteriorPropKind === 'spikeTrap'
+                    ? 0.82
+                    : tTarget.exteriorPropKind === 'guardPost'
+                      ? 0.91
+                      : 0.92;
   ctx.placementGhostSprite.texture = ghostTex;
-  ctx.placementGhostSprite.anchor.set(0.5, gAnchorY);
-  ctx.placementGhostSprite.scale.set(facing === 'SW' ? -1 : 1, 1);
+  ctx.placementGhostSprite.anchor.set(gAnchorX, gAnchorY);
+  ctx.placementGhostSprite.scale.set(
+    facing === 'SW' && tTarget.exteriorPropKind !== 'guardPost' ? -1 : 1,
+    1,
+  );
   ctx.placementGhostSprite.x = Math.round(centerPos.x);
   ctx.placementGhostSprite.y = Math.round(centerPos.y);
   ctx.placementGhostSprite.tint = check.valid ? 0xd8f8c4 : 0xff9a8a;

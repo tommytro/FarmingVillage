@@ -2,6 +2,7 @@ import { Container, Graphics, Sprite, type Texture } from 'pixi.js';
 import { buildSpriteTextureFromImage, type RawImageAtlas } from '../art/spriteLoader';
 import { isoDepth, tileToScreen } from '../engine/iso';
 import { PALETTE } from '../engine/palette';
+import type { FriendlyProjectile } from '../sim/defenseCombat';
 import { ENEMY_DEFS, type EnemyInstance, type EnemyKind, type EnemyProjectile } from '../sim/enemies';
 
 interface EnemyVisual {
@@ -127,6 +128,7 @@ export class EnemyRenderer {
     timeSec: number,
     showDebugHitboxes: boolean,
     projectiles: readonly EnemyProjectile[] = [],
+    friendlyProjectiles: readonly FriendlyProjectile[] = [],
   ): void {
     this.overlayGfx.clear();
 
@@ -283,6 +285,25 @@ export class EnemyRenderer {
         .stroke({ color: p.isBolt ? 0x8ea0b2 : 0xc09266, width: p.isBolt ? 2 : 1.5 });
       this.overlayGfx.rect(hx - 1, hy - 1, 3, 3).fill({ color: PALETTE.ivory });
       this.overlayGfx.rect(tx - 1, ty - 1, 2, 2).fill({ color: p.isBolt ? PALETTE.amberBase : 0xc24a44 });
+    }
+
+    // 6. Render Friendly Watchtower Arrows & Heavy Ballista Siege Bolts!
+    for (const p of friendlyProjectiles) {
+      const trailScale = p.isBolt ? 0.05 : 0.065;
+      const head = tileToScreen(p.tx, p.ty, 0);
+      const tail = tileToScreen(p.tx - p.vx * trailScale, p.ty - p.vy * trailScale, 0);
+      const hx = Math.round(head.x);
+      const hy = Math.round(head.y - 22);
+      const tx = Math.round(tail.x);
+      const ty = Math.round(tail.y - 22);
+      this.overlayGfx.ellipse(hx, Math.round(head.y), 3, 1.5).fill({ color: PALETTE.ink, alpha: 0.3 });
+      this.overlayGfx.moveTo(tx, ty).lineTo(hx, hy).stroke({ color: PALETTE.ink, width: p.isBolt ? 4.5 : 3.5 });
+      this.overlayGfx
+        .moveTo(tx, ty)
+        .lineTo(hx, hy)
+        .stroke({ color: p.isBolt ? 0x92c8c8 : PALETTE.amberBase, width: p.isBolt ? 2.2 : 1.6 });
+      this.overlayGfx.rect(hx - 1, hy - 1, 3, 3).fill({ color: PALETTE.ivory });
+      this.overlayGfx.rect(tx - 1, ty - 1, 2, 2).fill({ color: 0x4678a8 });
     }
   }
 }

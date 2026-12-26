@@ -3,6 +3,7 @@ import type { PixelCamera } from '../engine/camera';
 import type { Season } from '../engine/palette';
 import type { SaveStorage } from '../engine/saveStorage';
 import type { BuildingManager } from '../sim/buildings';
+import type { DefenseCombatSystem } from '../sim/defenseCombat';
 import type { DiplomacyManager } from '../sim/diplomacy';
 import type { EnemyManager } from '../sim/enemies';
 import type { FarmManager } from '../sim/farming';
@@ -59,6 +60,7 @@ export interface SaveControllerDeps {
   diplomacy: DiplomacyManager;
   diplomacyRenderer: DiplomacyRenderer;
   raids: RaidManager;
+  defenseCombat: DefenseCombatSystem;
   buildings: BuildingManager;
   farm: FarmManager;
   storage: StorageManager;
@@ -290,6 +292,7 @@ export function createSaveController(deps: SaveControllerDeps) {
       deps.diplomacy.deserialize(data.world.diplomacy);
       deps.raids.deserialize(data.world.raids);
     }
+    deps.defenseCombat.clear();
     deps.hud()?.updateRaidBanner(deps.raids.getHudSnapshot(deps.enemies));
     const nextPacks = (data.world.droppedPacks ?? []).map((dp) => ({
       id: dp.id,
@@ -448,6 +451,7 @@ export function createSaveController(deps: SaveControllerDeps) {
     deps.villagers.reset(bp.captiveSpawn);
     deps.diplomacy.reset(bp.neighborCities);
     deps.raids.reset();
+    deps.defenseCombat.clear();
     deps.hud()?.updateRaidBanner(deps.raids.getHudSnapshot(deps.enemies));
     deps.setDroppedPacks([]);
     deps.setNextDroppedPackId(1);

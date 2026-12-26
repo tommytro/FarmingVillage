@@ -2237,3 +2237,155 @@ body {
   background: #4678a8;
   border-color: #dce8f8;
 }
+
+/* Per-Villager Guard / Soldier Duty Assignment Buttons */
+.village-duty-bar {
+  display: flex;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.village-duty-btn {
+  appearance: none;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  background: #23262c;
+  border: 1px solid var(--slate-mid);
+  color: var(--parchment-dim);
+}
+
+.village-duty-btn:hover {
+  background: #343840;
+  color: var(--ivory);
+}
+
+.village-duty-btn.duty-civilian.active {
+  background: #4e7b3c;
+  border-color: #b0d676;
+  color: #f5f2e0;
+}
+
+.village-duty-btn.duty-guard.active {
+  background: #2a4c72;
+  border-color: #6ca0d6;
+  color: #f5f2e0;
+}
+
+.village-duty-btn.duty-soldier.active {
+  background: #842c2c;
+  border-color: #f08878;
+  color: #f5f2e0;
+}
+
+/* Villager Equipment Panel (Unified 100 Base HP + Gear-Augmented Stats) */
+.village-gear-mini {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 9.5px;
+  color: #d8cca4;
+  margin-top: 2px;
+}
+
+.villager-equip-box {
+  margin-top: 7px;
+  padding: 6px 8px;
+  background: rgba(24, 26, 30, 0.92);
+  border: 1px solid var(--slate-mid);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.villager-equip-head {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--amber);
+}
+
+.villager-equip-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.villager-equip-slot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 10px;
+}
+
+.villager-equip-label {
+  color: var(--parchment-dim);
+  min-width: 48px;
+  font-weight: 700;
+}
+
+.villager-equip-current {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ivory);
+}
+
+.villager-equip-current img,
+.villager-equip-chip img {
+  width: 14px;
+  height: 14px;
+  image-rendering: pixelated;
+}
+
+.villager-equip-current small {
+  color: #92c8c8;
+  font-size: 9px;
+}
+
+.villager-equip-empty,
+.villager-equip-none {
+  color: var(--slate-light);
+  font-size: 9.5px;
+}
+
+.villager-unequip-btn {
+  font-size: 9px;
+  padding: 1px 6px;
+}
+
+.villager-equip-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.villager-equip-chip {
+  appearance: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: inherit;
+  font-size: 9.5px;
+  padding: 2px 6px;
+  background: #2c3036;
+  border: 1px solid var(--slate-light);
+  color: var(--parchment);
+}
+
+.villager-equip-chip:hover {
+  background: #2a4c72;
+  border-color: #92c8c8;
+  color: var(--ivory);
+}
+
+.villager-equip-chip small {
+  color: #f6d878;
+  font-size: 8.5px;
+}

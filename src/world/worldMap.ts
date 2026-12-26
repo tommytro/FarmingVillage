@@ -12,6 +12,7 @@ import {
   getOrientedFootprint,
   isDefenseBuilding,
   isGateBuilding,
+  isWallOrGateBuilding,
   type BuildingDefId,
   type BuildingFacing,
   type BuildingInstance,
@@ -667,6 +668,8 @@ export class WorldMap implements WalkableWorld {
         glowSprite = new Sprite(this.envTextures.largeTentGlow);
       } else if (def.kind === 'smallHouse') {
         glowSprite = new Sprite(this.envTextures.smallHouseGlow);
+      } else if (def.kind === 'watchtower') {
+        glowSprite = new Sprite(this.envTextures.watchtowerGlow);
       }
 
       if (glowSprite) {
@@ -1145,7 +1148,7 @@ export class WorldMap implements WalkableWorld {
   rebuildPlayerWallRects(buildings: BuildingManager): void {
     const next: PlayerWallColliderRect[] = [];
     for (const inst of buildings.getAll()) {
-      if (!isDefenseBuilding(inst.defId) || inst.tier < 1 || inst.state === 'building' || inst.state === 'supplying') {
+      if (!isWallOrGateBuilding(inst.defId) || inst.tier < 1 || inst.state === 'building' || inst.state === 'supplying') {
         continue;
       }
       if (buildings.getBuildingHp(inst) <= 0) continue;
@@ -1965,12 +1968,38 @@ export class WorldMap implements WalkableWorld {
       growthTimer: 0,
       removed: false,
     };
+    if (
+      def.kind === 'campTent' ||
+      def.kind === 'largeTent' ||
+      def.kind === 'smallHouse' ||
+      def.kind === 'watchtower'
+    ) {
+      const gTex =
+        def.kind === 'smallHouse'
+          ? this.envTextures.smallHouseGlow
+          : def.kind === 'watchtower'
+            ? this.envTextures.watchtowerGlow
+            : def.kind === 'largeTent'
+              ? this.envTextures.largeTentGlow
+              : this.envTextures.campTentGlow;
+      const g = new Sprite(gTex);
+      g.anchor.set(def.anchorX, def.anchorY);
+      if (def.flipX) g.scale.x = -1;
+      g.x = bx;
+      g.y = by;
+      g.blendMode = 'add';
+      g.alpha = 0;
+      this.glowLayer.addChild(g);
+      sp.glowSprite = g;
+    }
     this.syncPropCollider(sp);
     if (sp.colRy > 0) {
       const footTile = screenToTile(sp.colX, sp.colY, 0);
       spr.zIndex = isoDepth(footTile.x, footTile.y, 0, def.depthBias ?? 0);
     }
-    this.attachPropGrassFringe(sp, Math.round(bx * 5 + by));
+    if (def.kind !== 'spikeTrap') {
+      this.attachPropGrassFringe(sp, Math.round(bx * 5 + by));
+    }
     this.spawnedProps.push(sp);
     return sp;
   }
@@ -2025,29 +2054,42 @@ export class WorldMap implements WalkableWorld {
             : 'banditGateClosed';
     }
     const wantFlipX =
-      (desiredKind === 'smallHouse' || desiredKind === 'workbench' || isDefenseBuilding(inst.defId)) &&
+      desiredKind !== 'guardPost' &&
+      (desiredKind === 'smallHouse' || desiredKind === 'workbench' || isWallOrGateBuilding(inst.defId)) &&
       inst.facing === 'SW';
-    const wantAnchorX = desiredKind === 'campTent' ? 0.48 : 0.5;
+    const wantAnchorX = desiredKind === 'guardPost' ? 0.31 : desiredKind === 'campTent' ? 0.48 : 0.5;
     const wantAnchorY =
       desiredKind === 'smallHouse'
         ? 0.86
-        : desiredKind === 'palisadeWall'
-          ? 0.804
-          : desiredKind === 'banditGateClosed' || desiredKind === 'banditGateOpen'
-            ? 0.809
-            : desiredKind === 'stoneFortWall'
-              ? 0.795
-              : desiredKind === 'stoneGateClosed' || desiredKind === 'stoneGateOpen'
-                ? 0.828
-                : 0.92;
+        : desiredKind === 'watchtower'
+          ? 0.89
+          : desiredKind === 'ballistaTower'
+            ? 0.86
+            : desiredKind === 'spikeTrap'
+              ? 0.82
+              : desiredKind === 'guardPost'
+                ? 0.91
+                : desiredKind === 'palisadeWall'
+                  ? 0.804
+                  : desiredKind === 'banditGateClosed' || desiredKind === 'banditGateOpen'
+                    ? 0.809
+                    : desiredKind === 'stoneFortWall'
+                      ? 0.795
+                      : desiredKind === 'stoneGateClosed' || desiredKind === 'stoneGateOpen'
+                        ? 0.828
+                        : 0.92;
     const wantDepthBias =
       desiredKind === 'smallHouse'
         ? 140
-        : isGateBuilding(inst.defId)
-          ? 18
-          : isDefenseBuilding(inst.defId)
-            ? 10
-            : 110;
+        : desiredKind === 'spikeTrap'
+          ? -12
+          : desiredKind === 'watchtower' || desiredKind === 'ballistaTower'
+            ? 28
+            : desiredKind === 'guardPost' || isGateBuilding(inst.defId)
+              ? 18
+              : isWallOrGateBuilding(inst.defId)
+                ? 10
+                : 110;
 
     let sp = this.spawnedProps.find((p) => p.def.id === inst.id);
     if (!sp) {
@@ -2064,19 +2106,21 @@ export class WorldMap implements WalkableWorld {
         anchorY: wantAnchorY,
         flipX: wantFlipX,
         depthBias: wantDepthBias,
-        occluder: desiredKind !== 'constructionScaffolding',
+        occluder: desiredKind !== 'constructionScaffolding' && desiredKind !== 'spikeTrap',
         occludeBox:
           desiredKind === 'smallHouse'
             ? { dx: -136, dy: -224, w: 272, h: 175 }
-            : desiredKind === 'largeTent'
-              ? { dx: -102, dy: -160, w: 204, h: 126 }
-              : desiredKind === 'campTent'
-                ? { dx: -80, dy: -118, w: 160, h: 96 }
-                : desiredKind === 'stoneGateClosed' || desiredKind === 'stoneGateOpen'
-                  ? { dx: -94, dy: -214, w: 188, h: 162 }
-                  : desiredKind === 'banditGateClosed' || desiredKind === 'banditGateOpen'
-                    ? { dx: -76, dy: -136, w: 152, h: 100 }
-                    : undefined,
+            : desiredKind === 'watchtower'
+              ? { dx: -48, dy: -162, w: 96, h: 120 }
+              : desiredKind === 'largeTent'
+                ? { dx: -102, dy: -160, w: 204, h: 126 }
+                : desiredKind === 'campTent'
+                  ? { dx: -80, dy: -118, w: 160, h: 96 }
+                  : desiredKind === 'stoneGateClosed' || desiredKind === 'stoneGateOpen'
+                    ? { dx: -94, dy: -214, w: 188, h: 162 }
+                    : desiredKind === 'banditGateClosed' || desiredKind === 'banditGateOpen'
+                      ? { dx: -76, dy: -136, w: 152, h: 100 }
+                      : undefined,
       });
     }
 
@@ -2092,19 +2136,21 @@ export class WorldMap implements WalkableWorld {
       sp.def.anchorY = wantAnchorY;
       sp.def.flipX = wantFlipX;
       sp.def.depthBias = wantDepthBias;
-      sp.def.occluder = desiredKind !== 'constructionScaffolding';
+      sp.def.occluder = desiredKind !== 'constructionScaffolding' && desiredKind !== 'spikeTrap';
       sp.def.occludeBox =
         desiredKind === 'smallHouse'
           ? { dx: -136, dy: -224, w: 272, h: 175 }
-          : desiredKind === 'largeTent'
-            ? { dx: -102, dy: -160, w: 204, h: 126 }
-            : desiredKind === 'campTent'
-              ? { dx: -80, dy: -118, w: 160, h: 96 }
-              : desiredKind === 'stoneGateClosed' || desiredKind === 'stoneGateOpen'
-                ? { dx: -94, dy: -214, w: 188, h: 162 }
-                : desiredKind === 'banditGateClosed' || desiredKind === 'banditGateOpen'
-                  ? { dx: -76, dy: -136, w: 152, h: 100 }
-                  : undefined;
+          : desiredKind === 'watchtower'
+            ? { dx: -48, dy: -162, w: 96, h: 120 }
+            : desiredKind === 'largeTent'
+              ? { dx: -102, dy: -160, w: 204, h: 126 }
+              : desiredKind === 'campTent'
+                ? { dx: -80, dy: -118, w: 160, h: 96 }
+                : desiredKind === 'stoneGateClosed' || desiredKind === 'stoneGateOpen'
+                  ? { dx: -94, dy: -214, w: 188, h: 162 }
+                  : desiredKind === 'banditGateClosed' || desiredKind === 'banditGateOpen'
+                    ? { dx: -76, dy: -136, w: 152, h: 100 }
+                    : undefined;
 
       sp.sprite.texture = this.envTextures[desiredKind];
       sp.sprite.anchor.set(sp.def.anchorX, sp.def.anchorY);
@@ -2114,13 +2160,20 @@ export class WorldMap implements WalkableWorld {
         this.glowLayer.removeChild(sp.glowSprite);
         sp.glowSprite = undefined;
       }
-      if (desiredKind === 'campTent' || desiredKind === 'largeTent' || desiredKind === 'smallHouse') {
+      if (
+        desiredKind === 'campTent' ||
+        desiredKind === 'largeTent' ||
+        desiredKind === 'smallHouse' ||
+        desiredKind === 'watchtower'
+      ) {
         const gTex =
           desiredKind === 'smallHouse'
             ? this.envTextures.smallHouseGlow
-            : desiredKind === 'largeTent'
-              ? this.envTextures.largeTentGlow
-              : this.envTextures.campTentGlow;
+            : desiredKind === 'watchtower'
+              ? this.envTextures.watchtowerGlow
+              : desiredKind === 'largeTent'
+                ? this.envTextures.largeTentGlow
+                : this.envTextures.campTentGlow;
         const g = new Sprite(gTex);
         g.anchor.set(sp.def.anchorX, sp.def.anchorY);
         g.scale.x = wantFlipX ? -1 : 1;
@@ -2151,7 +2204,9 @@ export class WorldMap implements WalkableWorld {
       this.syncPropCollider(sp);
       const footTile = screenToTile(sp.colX, sp.colY, 0);
       sp.sprite.zIndex = isoDepth(footTile.x, footTile.y, 0, sp.def.depthBias ?? 0);
-      this.attachPropGrassFringe(sp, Math.round(sp.baseX * 5 + sp.baseY));
+      if (desiredKind !== 'spikeTrap') {
+        this.attachPropGrassFringe(sp, Math.round(sp.baseX * 5 + sp.baseY));
+      }
     }
 
     // Visual structural wear & breach tint (clear instant readability during raids!)
@@ -2521,7 +2576,7 @@ export class WorldMap implements WalkableWorld {
       if (!sp.glowSprite) continue;
       if (sp.def.kind === 'campfire') {
         sp.glowSprite.alpha = Math.min(1, (0.28 + emissiveStrength * 0.72) * flicker);
-      } else if (sp.def.kind === 'largeTent') {
+      } else if (sp.def.kind === 'largeTent' || sp.def.kind === 'watchtower') {
         // Hanging lantern glows gently even at dusk & warmly at night
         sp.glowSprite.alpha = Math.min(1, (0.14 + emissiveStrength * 0.86) * flicker);
       } else {

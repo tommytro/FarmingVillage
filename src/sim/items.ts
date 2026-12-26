@@ -3,7 +3,7 @@
  * Every item icon originates from our palette-locked Clear-Sky Highland 40 PNG sprite pipeline.
  */
 
-export type ItemCategory = 'tool' | 'weapon' | 'resource' | 'consumable' | 'seed' | 'placeable' | 'upgrade';
+export type ItemCategory = 'tool' | 'weapon' | 'armor' | 'resource' | 'consumable' | 'seed' | 'placeable' | 'upgrade';
 export type ToolKind = 'axe' | 'pickaxe' | 'hammer' | 'sword' | 'hoe' | 'watering_can';
 
 export interface ItemDef {
@@ -18,6 +18,8 @@ export interface ItemDef {
   readonly minePower?: number;
   readonly buildPower?: number;
   readonly attackPower?: number;
+  readonly bonusMaxHp?: number;
+  readonly defense?: number;
   readonly healAmount?: number;
 }
 
@@ -34,6 +36,9 @@ export type ItemId =
   | 'iron_sword'
   | 'steel_sword'
   | 'silver_sword'
+  | 'guard_leather_armor'
+  | 'soldier_iron_armor'
+  | 'knight_plate_armor'
   | 'timber_log'
   | 'rough_stone'
   | 'iron_ore'
@@ -180,6 +185,36 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     iconPath: '/assets/icons/icon_silver_sword.png',
     description: 'Gleaming forged silver blade inlaid with a cavern crystal pommel. Slices cleanly through cave monsters.',
     attackPower: 20,
+  },
+  guard_leather_armor: {
+    id: 'guard_leather_armor',
+    name: 'Guard Leather Jerkin',
+    category: 'armor',
+    maxStack: 1,
+    iconPath: '/assets/icons/icon_wild_hide.png', // TEMP: pending image-generator quota reset
+    description: 'Quilted walnut leather armor with brass buckles. Light protection for Village Guards.',
+    bonusMaxHp: 20,
+    defense: 15,
+  },
+  soldier_iron_armor: {
+    id: 'soldier_iron_armor',
+    name: 'Soldier Iron Mail',
+    category: 'armor',
+    maxStack: 1,
+    iconPath: '/assets/icons/icon_iron_ingot.png', // TEMP: pending image-generator quota reset
+    description: 'Sturdy slate iron chainmail with shoulder pauldrons. Reliable frontline armor for Soldiers.',
+    bonusMaxHp: 45,
+    defense: 30,
+  },
+  knight_plate_armor: {
+    id: 'knight_plate_armor',
+    name: 'Highland Plate Armor',
+    category: 'armor',
+    maxStack: 1,
+    iconPath: '/assets/icons/icon_silver_ingot.png', // TEMP: pending image-generator quota reset
+    description: 'Masterwork silver-steel cuirass trimmed with gold rivets and cobalt tabard. Heavy battlefield protection.',
+    bonusMaxHp: 70,
+    defense: 42,
   },
   timber_log: {
     id: 'timber_log',
@@ -408,4 +443,12 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
 
 export function getItemDef(id: ItemId): ItemDef {
   return ITEM_DEFS[id];
+}
+
+export function isVillagerWeapon(id: ItemId): boolean {
+  return id in ITEM_DEFS && ITEM_DEFS[id].category === 'weapon';
+}
+
+export function isVillagerArmor(id: ItemId): boolean {
+  return id in ITEM_DEFS && ITEM_DEFS[id].category === 'armor';
 }

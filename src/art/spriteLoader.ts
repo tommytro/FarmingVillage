@@ -50,6 +50,10 @@ export const SPRITE_PATHS = {
   stoneFortWall: '/assets/sprites/stone_fort_wall.png',
   stoneGateClosed: '/assets/sprites/stone_gate_closed.png',
   stoneGateOpen: '/assets/sprites/stone_gate_open.png',
+  watchtower: '/assets/sprites/watchtower.png',
+  ballistaTower: '/assets/sprites/ballista_tower.png',
+  spikeTrap: '/assets/sprites/spike_trap.png',
+  guardPost: '/assets/sprites/guard_post.png',
   banditTreasureChest: '/assets/sprites/bandit_treasure_chest.png',
   // Enterable Procedural Caves, Ores, Torches & Monsters (Palette-Locked Clear-Sky Highland 40)
   caveEntranceMossy: '/assets/sprites/cave_entrance_mossy.png',

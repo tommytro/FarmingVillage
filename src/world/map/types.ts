@@ -54,6 +54,10 @@ export interface PropDef {
     | 'stoneFortWall'
     | 'stoneGateClosed'
     | 'stoneGateOpen'
+    | 'watchtower'
+    | 'ballistaTower'
+    | 'spikeTrap'
+    | 'guardPost'
     | 'banditTreasureChest'
     | 'caveEntranceMossy'
     | 'caveEntranceCrag'
@@ -97,6 +101,9 @@ export const SPRITE_COLLIDERS: Partial<Record<PropDef['kind'], RawColliderSpec>>
   storageChest: { cx: 16, cy: 23, rx: 14, ry: 7 },
   workbench: { cx: 42, cy: 51, rx: 38, ry: 17 },
   townTaskBoard: { cx: 29, cy: 65, rx: 24, ry: 11 },
+  watchtower: { cx: 54, cy: 158, rx: 38, ry: 18 },
+  ballistaTower: { cx: 46, cy: 76, rx: 32, ry: 15 },
+  guardPost: { cx: 13, cy: 80, rx: 10, ry: 5 },
   captivePost: { cx: 11.5, cy: 38, rx: 10, ry: 5 },
   banditTreasureChest: { cx: 17, cy: 25, rx: 16, ry: 8 },
   caveEntranceMossy: { cx: 84, cy: 120, rx: 52, ry: 22 },

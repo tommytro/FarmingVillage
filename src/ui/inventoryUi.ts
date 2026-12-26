@@ -303,6 +303,8 @@ export class InventoryUi {
     if (def.minePower) statBits.push(`Mining +${def.minePower}`);
     if (def.buildPower) statBits.push(`Build Speed +${def.buildPower}/hit`);
     if (def.attackPower) statBits.push(`Damage ${def.attackPower}`);
+    if (def.bonusMaxHp) statBits.push(`Max HP +${def.bonusMaxHp}`);
+    if (def.defense) statBits.push(`Defense ${def.defense}%`);
     if (def.healAmount) statBits.push(`Heals +${def.healAmount} HP · Right-Click to Eat`);
     const statLine = statBits.length > 0 ? `<div class="inv-tooltip-stats">${statBits.join(' · ')}</div>` : '';
 

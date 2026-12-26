@@ -15,6 +15,10 @@ const BLUEPRINT_THUMBNAILS: Partial<Record<BuildingDefId, string>> = {
   palisade_gate: '/assets/sprites/bandit_gate_closed.png',
   stone_wall: '/assets/sprites/stone_fort_wall.png',
   stone_gate: '/assets/sprites/stone_gate_closed.png',
+  watchtower: '/assets/sprites/watchtower.png',
+  ballista_tower: '/assets/sprites/ballista_tower.png',
+  spike_trap: '/assets/sprites/spike_trap.png',
+  guard_post: '/assets/sprites/guard_post.png',
 };
 
 /**
@@ -108,7 +112,7 @@ export class BuildMenuUi {
     const soonNote = document.createElement('div');
     soonNote.className = 'bld-soon-note';
     soonNote.textContent =
-      'Upcoming Village Blueprints: Blacksmith Forge · Healer’s Infirmary · Watchtower · Granary · Paved Roads';
+      'Upcoming Village Blueprints: Blacksmith Forge · Healer’s Infirmary · Granary · Paved Roads';
 
     card.append(header, listEl, soonNote);
     this.backdropEl.appendChild(card);

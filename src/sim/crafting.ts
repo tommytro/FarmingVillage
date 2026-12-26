@@ -142,6 +142,17 @@ export const CRAFTING_RECIPES: readonly CraftingRecipe[] = [
     summary: 'Refine raw cave gold ore into a solid Gold Ingot.',
   },
   {
+    id: 'craft_rustic_sword',
+    station: 'workbench',
+    outputItemId: 'rustic_sword',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'timber_log', count: 3 },
+      { itemId: 'iron_ingot', count: 1 },
+    ],
+    summary: 'Reliable starter blade (8 Attack Power) to arm Village Guards or Soldiers.',
+  },
+  {
     id: 'craft_iron_sword',
     station: 'workbench',
     outputItemId: 'iron_sword',
@@ -164,6 +175,40 @@ export const CRAFTING_RECIPES: readonly CraftingRecipe[] = [
       { itemId: 'spider_silk', count: 2 },
     ],
     summary: 'Silver-edged crystal-pommel blade (20 Attack Power — forged from rare cave spoils!).',
+  },
+  {
+    id: 'craft_guard_leather_armor',
+    station: 'workbench',
+    outputItemId: 'guard_leather_armor',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'wild_hide', count: 4 },
+      { itemId: 'timber_log', count: 2 },
+    ],
+    summary: 'Light quilted leather armor (+20 Max HP, 15% Defense) for Village Guards.',
+  },
+  {
+    id: 'craft_soldier_iron_armor',
+    station: 'workbench',
+    outputItemId: 'soldier_iron_armor',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'iron_ingot', count: 3 },
+      { itemId: 'wild_hide', count: 3 },
+    ],
+    summary: 'Iron chainmail & pauldrons (+45 Max HP, 30% Defense) for frontline Soldiers.',
+  },
+  {
+    id: 'craft_knight_plate_armor',
+    station: 'workbench',
+    outputItemId: 'knight_plate_armor',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'iron_ingot', count: 4 },
+      { itemId: 'silver_ingot', count: 2 },
+      { itemId: 'wild_hide', count: 2 },
+    ],
+    summary: 'Masterwork steel cuirass (+70 Max HP, 42% Defense) for elite village defenders.',
   },
   {
     id: 'craft_iron_hammer',

@@ -27,6 +27,10 @@ export type EnvPropKind =
   | 'stoneFortWall'
   | 'stoneGateClosed'
   | 'stoneGateOpen'
+  | 'watchtower'
+  | 'ballistaTower'
+  | 'spikeTrap'
+  | 'guardPost'
   | 'banditTreasureChest'
   | 'caveEntranceMossy'
   | 'caveEntranceCrag'
@@ -71,6 +75,11 @@ export interface EnvTextureSet {
   stoneFortWall: Texture;
   stoneGateClosed: Texture;
   stoneGateOpen: Texture;
+  watchtower: Texture;
+  watchtowerGlow: Texture;
+  ballistaTower: Texture;
+  spikeTrap: Texture;
+  guardPost: Texture;
   banditTreasureChest: Texture;
   caveEntranceMossy: Texture;
   caveEntranceCrag: Texture;
@@ -122,6 +131,24 @@ function buildSmallHouseGlow(w: number, h: number): Texture {
         const col = d < 0.28 ? PALETTE.ivory : PALETTE.amberBase;
         glow.px(x, y, col, Math.pow(1 - d, 1.7) * 0.72);
       }
+    }
+  }
+  return glow.toTexture();
+}
+
+/** Smooth radial warm glow for Timber Watchtower hanging lantern (`watchtower.png`, 104x178, socket at 30, 67) */
+function buildWatchtowerGlow(w: number, h: number): Texture {
+  const glow = new PixelBuffer(w, h);
+  const cx = 30;
+  const cy = 67;
+  const rx = 28;
+  const ry = 28;
+  for (let y = Math.max(0, cy - ry); y <= Math.min(h - 1, cy + ry); y++) {
+    for (let x = Math.max(0, cx - rx); x <= Math.min(w - 1, cx + rx); x++) {
+      const d = Math.hypot((x - cx) / rx, (y - cy) / ry);
+      if (d >= 1) continue;
+      const col = d < 0.25 ? PALETTE.ivory : PALETTE.amberBase;
+      glow.px(x, y, col, Math.pow(1 - d, 1.75) * 0.8);
     }
   }
   return glow.toTexture();
@@ -290,6 +317,26 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
   });
 
   const stoneGateOpen = buildSpriteTextureFromImage(atlas.stoneGateOpen, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
+  const watchtower = buildSpriteTextureFromImage(atlas.watchtower, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
+  const ballistaTower = buildSpriteTextureFromImage(atlas.ballistaTower, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
+  const spikeTrap = buildSpriteTextureFromImage(atlas.spikeTrap, {
+    winterRoofSnow: isWinter,
+    groundContactAO: false,
+  });
+
+  const guardPost = buildSpriteTextureFromImage(atlas.guardPost, {
     winterRoofSnow: isWinter,
     groundContactAO: true,
   });
@@ -806,6 +853,34 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
       maxCastHeight: 122,
       southShadowDepth: 10,
     }),
+    watchtower: buildGroundShadowAsset(atlas.watchtower, 0.5, 0.89, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.2,
+      maxCastHeight: 158,
+      southShadowDepth: 11,
+    }),
+    ballistaTower: buildGroundShadowAsset(atlas.ballistaTower, 0.5, 0.86, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.2,
+      maxCastHeight: 74,
+      southShadowDepth: 9,
+    }),
+    spikeTrap: buildGroundShadowAsset(atlas.spikeTrap, 0.5, 0.82, {
+      mode: 'grounded',
+      sunDx: 0.22,
+      sunDy: 0.14,
+      maxCastHeight: 8,
+      southShadowDepth: 2,
+    }),
+    guardPost: buildGroundShadowAsset(atlas.guardPost, 0.31, 0.91, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.2,
+      maxCastHeight: 78,
+      southShadowDepth: 6,
+    }),
     banditTreasureChest: buildGroundShadowAsset(atlas.banditTreasureChest, 0.5, 0.88, {
       mode: 'grounded',
       sunDx: 0.34,
@@ -879,6 +954,11 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     stoneFortWall,
     stoneGateClosed,
     stoneGateOpen,
+    watchtower,
+    watchtowerGlow: buildWatchtowerGlow(watchtower.width, watchtower.height),
+    ballistaTower,
+    spikeTrap,
+    guardPost,
     banditTreasureChest,
     caveEntranceMossy,
     caveEntranceCrag,

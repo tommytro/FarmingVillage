@@ -441,18 +441,22 @@ export class MapUi {
       const hp = snap.buildings.getBuildingHp(inst);
       const maxHp = snap.buildings.getBuildingMaxHp(inst);
       const isDef = isDefenseBuilding(inst.defId);
+      const isActiveFort =
+        inst.defId === 'watchtower' || inst.defId === 'ballista_tower' || inst.defId === 'guard_post';
       const isDamaged = inst.state === 'damaged' || hp < maxHp;
       ctx.fillStyle = '#1E2024';
       ctx.fillRect(x - 5, y - 5, 10, 10);
       ctx.fillStyle = isDamaged
         ? '#C24A44'
-        : isDef
-          ? '#9E9C8E'
-          : inst.state === 'active'
-            ? '#D6886E'
-            : '#EAB444';
+        : isActiveFort
+          ? '#4678A8'
+          : isDef
+            ? '#9E9C8E'
+            : inst.state === 'active'
+              ? '#D6886E'
+              : '#EAB444';
       ctx.fillRect(x - 4, y - 4, 8, 8);
-      ctx.fillStyle = isDef ? '#5C3C32' : '#F5F2E0';
+      ctx.fillStyle = isActiveFort ? '#F5F2E0' : isDef ? '#5C3C32' : '#F5F2E0';
       ctx.fillRect(x - 2, y - 2, 4, 3);
 
       this.hitTargets.push({

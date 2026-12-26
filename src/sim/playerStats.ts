@@ -167,7 +167,7 @@ export function extractDroppableResourcesOnDefeat(inventory: PlayerInventory): I
     if (!stack || stack.count <= 0) continue;
     const def = getItemDef(stack.itemId);
     // Tools, weapons, and permanent upgrades are ALWAYS kept safely on defeat!
-    if (def.category === 'tool' || def.category === 'weapon' || def.category === 'upgrade') {
+    if (def.category === 'tool' || def.category === 'weapon' || def.category === 'armor' || def.category === 'upgrade') {
       continue;
     }
     const existing = dropped.find((d) => d.itemId === stack.itemId);
