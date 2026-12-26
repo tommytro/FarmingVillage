@@ -232,7 +232,10 @@ export function updatePlacementPreviewOnMap(
     tTarget.exteriorPropKind === 'smallHouse' ||
     tTarget.exteriorPropKind === 'timberLonghouse' ||
     tTarget.exteriorPropKind === 'blacksmithForge' ||
-    tTarget.exteriorPropKind === 'granary'
+    tTarget.exteriorPropKind === 'granary' ||
+    tTarget.exteriorPropKind === 'chickenCoop' ||
+    tTarget.exteriorPropKind === 'livestockBarn' ||
+    tTarget.exteriorPropKind === 'horseStable'
       ? 0.86
       : tTarget.exteriorPropKind === 'palisadeWall'
         ? 0.804
@@ -250,7 +253,11 @@ export function updatePlacementPreviewOnMap(
                     ? 0.82
                     : tTarget.exteriorPropKind === 'guardPost'
                       ? 0.91
-                      : 0.92;
+                      : tTarget.exteriorPropKind === 'marketChest'
+                        ? 0.84
+                        : tTarget.exteriorPropKind === 'tradeCart'
+                          ? 0.82
+                          : 0.92;
   ctx.placementGhostSprite.texture = ghostTex;
   ctx.placementGhostSprite.anchor.set(gAnchorX, gAnchorY);
   ctx.placementGhostSprite.scale.set(

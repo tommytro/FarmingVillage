@@ -1,9 +1,11 @@
 import type { FacingDir } from '../art/playerSprites';
 import type { Season } from '../engine/palette';
-import { BUILDING_DEFS, getBuildingBedInfo, type BuildingInstance, type BuildingManager } from './buildings';
+import { BUILDING_DEFS, getActiveMarketBuildings, getBuildingBedInfo, getMarketChestId, type BuildingInstance, type BuildingManager } from './buildings';
+import type { DiplomacyManager } from './diplomacy';
 import type { EnemyInstance, EnemyManager } from './enemies';
 import { getCropStage, type FarmManager } from './farming';
 import { getItemDef, isVillagerArmor, isVillagerWeapon, type ItemId } from './items';
+import { LIVESTOCK_DEFS, type LivestockManager } from './livestock';
 import type { StorageManager } from './storage';
 import { TOWN_CENTER_TX, TOWN_CENTER_TY } from './storage';
 
@@ -22,9 +24,9 @@ import { TOWN_CENTER_TX, TOWN_CENTER_TY } from './storage';
 export type VillagerGender = 'female' | 'male';
 export type VillagerLifeStage = 'baby' | 'child' | 'teenager' | 'adult';
 export type VillagerTraitId = 'sturdy_mason' | 'green_thumb' | 'keen_forester' | 'gentle_hands' | 'stalwart_heart';
-export type TownTaskCategory = 'build' | 'farm' | 'gather' | 'mine' | 'guard';
+export type TownTaskCategory = 'build' | 'farm' | 'livestock' | 'trade' | 'gather' | 'mine' | 'guard';
 export type VillagerRoleId = TownTaskCategory | 'healer';
-export type VillagerDuty = 'civilian' | 'guard' | 'soldier';
+export type VillagerDuty = 'civilian' | 'rancher' | 'trader' | 'guard' | 'soldier';
 export type TaskPriority = 'high' | 'normal' | 'off';
 export type VillagerStatus = 'captive' | 'visiting' | 'resident';
 
@@ -81,7 +83,17 @@ export const VILLAGER_DUTY_META: Record<VillagerDuty, VillagerDutyDef> = {
   civilian: {
     id: 'civilian',
     label: 'Civilian',
-    description: 'Works Town Task Board chores (Build, Farm, Gather, Mine). Stats come from traits, experience & equipped gear.',
+    description: 'Works Town Task Board chores (Build, Farm, Livestock, Gather, Mine). Stats come from traits, experience & equipped gear.',
+  },
+  rancher: {
+    id: 'rancher',
+    label: 'Rancher',
+    description: 'Prioritizes caring for livestock: collects eggs/wool/milk, feeds hungry herds from Town Storage & grooms animals.',
+  },
+  trader: {
+    id: 'trader',
+    label: 'Trader',
+    description: 'Stocks the Market Chest from Town Chests, loads Trade Carts & leads/pushes caravans to fulfill city requests.',
   },
   guard: {
     id: 'guard',
@@ -104,6 +116,15 @@ export type VillagerActivityKind =
   | 'build_hammer'
   | 'farm_water'
   | 'farm_harvest'
+  | 'livestock_collect'
+  | 'livestock_feed'
+  | 'livestock_tend'
+  | 'market_stock_pickup'
+  | 'market_stock_deliver'
+  | 'trade_fetch_cart'
+  | 'trade_hitch_animals'
+  | 'trade_load_cart'
+  | 'trade_caravan'
   | 'gather_work'
   | 'gather_return'
   | 'cave_travel_to'
@@ -148,9 +169,9 @@ export const VILLAGER_TRAITS: Record<VillagerTraitId, VillagerTraitDef> = {
   gentle_hands: {
     id: 'gentle_hands',
     name: 'Gentle Hands',
-    description: 'Natural Village Healer affinity (+50% self-recovery & future Infirmary specialist).',
+    description: 'Natural Rancher & Healer affinity (+50% Livestock care & self-recovery).',
     bonusRole: 'healer',
-    workSpeedMultiplier: 1.25,
+    workSpeedMultiplier: 1.5,
     bonusMaxHp: 10,
   },
   stalwart_heart: {
@@ -182,6 +203,18 @@ export const TOWN_TASK_LIST: readonly TownTaskMeta[] = [
     name: 'Farm & Water',
     shortName: 'Farm',
     description: 'Water dry farmland plots & harvest ripe crops into Town Storage Chests.',
+  },
+  {
+    id: 'livestock',
+    name: 'Tend Livestock',
+    shortName: 'Herd',
+    description: 'Collect eggs/wool/milk into Town Chests, feed hungry animals & groom herds.',
+  },
+  {
+    id: 'trade',
+    name: 'Market & Trade',
+    shortName: 'Trade',
+    description: 'Haul surplus into your Market Chest, load built Trade Carts & lead/push caravans to fulfill City Requests.',
   },
   {
     id: 'gather',
@@ -228,6 +261,8 @@ export function getFriendshipHearts(friendship: number): number {
 export interface VillagerRoleSkills {
   build: number;
   farm: number;
+  livestock: number;
+  trade: number;
   gather: number;
   mine: number;
   guard: number;
@@ -284,11 +319,14 @@ export interface VillagerRecord {
   assignedDefenseId: string | null;
   targetChestId: string | null;
   targetPlotKey: string | null;
+  targetAnimalId: string | null;
   targetEnemyId: string | null;
   targetCaveId: string | null;
   inCaveId: string | null;
   caveTx: number;
   caveTy: number;
+  activeTradeOrderId: string | null;
+  activeCaravanId: string | null;
   carryItem: VillagerCarryStack | null;
   workTimer: number;
   idleTimer: number;
@@ -341,6 +379,8 @@ export interface VillagerWorldEvent {
     | 'building_repaired'
     | 'farm_watered'
     | 'farm_harvested'
+    | 'livestock_collected'
+    | 'livestock_fed'
     | 'gathered_resource'
     | 'guard_hit'
     | 'guard_kill'
@@ -459,6 +499,8 @@ export class VillagerManager {
   taskPriorities: Record<TownTaskCategory, TaskPriority> = {
     build: 'high',
     farm: 'normal',
+    livestock: 'normal',
+    trade: 'normal',
     gather: 'normal',
     mine: 'high',
     guard: 'normal',
@@ -519,6 +561,8 @@ export class VillagerManager {
     this.taskPriorities = {
       build: 'high',
       farm: 'normal',
+      livestock: 'normal',
+      trade: 'normal',
       gather: 'normal',
       mine: 'high',
       guard: 'normal',
@@ -549,7 +593,7 @@ export class VillagerManager {
         rescuedFromWild: true,
         tintHex: 0xffffff,
         equipment: { weapon: null, armor: null },
-        roleSkills: { build: 0, farm: 10, gather: 5, mine: 0, guard: 0, healer: 35 },
+        roleSkills: { build: 0, farm: 10, livestock: 10, trade: 0, gather: 5, mine: 0, guard: 0, healer: 35 },
       }),
     );
     this.emit();
@@ -557,7 +601,7 @@ export class VillagerManager {
 
   private createRecord(s: VillagerSaveRecord): VillagerRecord {
     const duty: VillagerDuty =
-      s.duty === 'guard' || s.duty === 'soldier' ? s.duty : 'civilian';
+      s.duty === 'guard' || s.duty === 'soldier' || s.duty === 'rancher' || s.duty === 'trader' ? s.duty : 'civilian';
     const equipment: VillagerEquipment = {
       weapon: s.equipment?.weapon && isVillagerWeapon(s.equipment.weapon) ? s.equipment.weapon : null,
       armor: s.equipment?.armor && isVillagerArmor(s.equipment.armor) ? s.equipment.armor : null,
@@ -565,6 +609,8 @@ export class VillagerManager {
     const roleSkills: VillagerRoleSkills = {
       build: s.roleSkills?.build ?? 0,
       farm: s.roleSkills?.farm ?? 0,
+      livestock: s.roleSkills?.livestock ?? 0,
+      trade: s.roleSkills?.trade ?? 0,
       gather: s.roleSkills?.gather ?? 0,
       mine: s.roleSkills?.mine ?? 0,
       guard: s.roleSkills?.guard ?? 0,
@@ -595,18 +641,25 @@ export class VillagerManager {
               ? 'Garrison Soldier'
               : duty === 'guard'
                 ? 'On Guard Patrol'
-                : 'Resting at Camp',
+                : duty === 'rancher'
+                  ? 'Tending Livestock'
+                  : duty === 'trader'
+                    ? 'Market & Caravan Duty'
+                    : 'Resting at Camp',
       targetTx: s.tx,
       targetTy: s.ty,
       targetBuildingId: null,
       assignedDefenseId: null,
       targetChestId: null,
       targetPlotKey: null,
+      targetAnimalId: null,
       targetEnemyId: null,
       targetCaveId: null,
       inCaveId: null,
       caveTx: 0,
       caveTy: 0,
+      activeTradeOrderId: null,
+      activeCaravanId: null,
       carryItem: null,
       workTimer: 0,
       idleTimer: 1.5,
@@ -632,16 +685,20 @@ export class VillagerManager {
     return this.villagers.filter((v) => v.status === 'captive');
   }
 
-  getDutyCounts(): { civilians: number; guards: number; soldiers: number } {
+  getDutyCounts(): { civilians: number; ranchers: number; traders: number; guards: number; soldiers: number } {
     let civilians = 0;
+    let ranchers = 0;
+    let traders = 0;
     let guards = 0;
     let soldiers = 0;
     for (const v of this.getResidents()) {
       if (v.duty === 'soldier') soldiers++;
       else if (v.duty === 'guard') guards++;
+      else if (v.duty === 'rancher') ranchers++;
+      else if (v.duty === 'trader') traders++;
       else civilians++;
     }
-    return { civilians, guards, soldiers };
+    return { civilians, ranchers, traders, guards, soldiers };
   }
 
   /** Assigns a resident villager as a Civilian worker, Village Guard, or Garrison Soldier (stats come from equipped gear!). */
@@ -666,6 +723,18 @@ export class VillagerManager {
         v.idleTimer = 0.2;
       }
       v.taskLabel = duty === 'soldier' ? 'Garrison Soldier' : 'On Guard Patrol';
+    } else if (duty === 'rancher') {
+      v.activity = 'idle';
+      v.targetAnimalId = null;
+      v.taskLabel = 'Tending Livestock';
+      v.idleTimer = 0.2;
+    } else if (duty === 'trader') {
+      if (v.activity !== 'trade_caravan') {
+        v.activity = 'idle';
+        v.activeTradeOrderId = null;
+        v.taskLabel = 'Market & Caravan Duty';
+        v.idleTimer = 0.2;
+      }
     } else if (v.activity === 'idle') {
       v.taskLabel = 'Resting at Camp';
       v.idleTimer = 0.2;
@@ -903,7 +972,7 @@ export class VillagerManager {
       spouseId: null,
       parentIds: [a.id, b.id],
       ageSec: 0,
-      roleSkills: { build: 0, farm: 0, gather: 0, mine: 0, guard: 0, healer: 0 },
+      roleSkills: { build: 0, farm: 0, livestock: 0, trade: 0, gather: 0, mine: 0, guard: 0, healer: 0 },
     });
     child.taskLabel = 'Infant at Home';
     this.villagers.push(child);
@@ -1080,7 +1149,9 @@ export class VillagerManager {
 
   private getWorkSpeed(v: VillagerRecord, role: VillagerRoleId, settlementMult = 1.0): number {
     const trait = VILLAGER_TRAITS[v.trait];
-    const traitMult = trait.bonusRole === role ? trait.workSpeedMultiplier : 1.0;
+    const traitMatch =
+      trait.bonusRole === role || (role === 'livestock' && v.trait === 'gentle_hands');
+    const traitMult = traitMatch ? trait.workSpeedMultiplier : 1.0;
     const rank = getRoleLevel(v.roleSkills[role]).level;
     return traitMult * (1 + (rank - 1) * 0.2) * Math.max(1.0, settlementMult);
   }
@@ -1193,7 +1264,7 @@ export class VillagerManager {
         tintHex: bannerTintHex,
         duty: 'soldier',
         equipment: { weapon: 'iron_sword', armor: 'soldier_iron_armor' },
-        roleSkills: { build: 0, farm: 0, gather: 0, mine: 0, guard: 120, healer: 0 },
+        roleSkills: { build: 0, farm: 0, livestock: 0, trade: 0, gather: 0, mine: 0, guard: 120, healer: 0 },
       });
       guard.temporaryAllyTimer = 95;
       guard.taskLabel = `Allied Vanguard (${cityName})`;
@@ -1238,10 +1309,13 @@ export class VillagerManager {
     findSafeSpawn?: (tx: number, ty: number) => { tx: number; ty: number },
     raidAlert?: VillagerRaidAlert,
     settlementPerks?: VillagerSettlementPerks,
+    livestock?: LivestockManager,
+    diplomacy?: DiplomacyManager,
   ): VillagerWorldEvent[] {
     const events: VillagerWorldEvent[] = [];
     const perkWorkMult = settlementPerks?.workSpeedMult ?? 1.0;
     const perkGranaryBonus = settlementPerks?.granaryBonusProduce ?? 0;
+    const donkeyHaulBonus = livestock?.getTownHaulBonus() ?? 0;
     const moveOnRoad = (
       v: VillagerRecord,
       tx: number,
@@ -1337,6 +1411,8 @@ export class VillagerManager {
           roleSkills: {
             build: tpl.trait === 'sturdy_mason' ? 20 : 0,
             farm: tpl.trait === 'green_thumb' ? 20 : 0,
+            livestock: tpl.trait === 'gentle_hands' ? 20 : 0,
+            trade: 0,
             gather: tpl.trait === 'keen_forester' ? 20 : 0,
             mine: 0,
             guard: tpl.trait === 'stalwart_heart' ? 20 : 0,
@@ -1460,6 +1536,41 @@ export class VillagerManager {
         const baseHeal = v.trait === 'gentle_hands' ? 3.5 : 1.8;
         const healRate = nearGuardPost ? baseHeal + 2.7 : baseHeal;
         v.hp = Math.min(v.maxHp, v.hp + healRate * dt);
+      }
+
+      // Re-link any villager whose active caravan was restored from Save/Load so they never duplicate at camp!
+      if (diplomacy && v.activity !== 'trade_caravan') {
+        const driving = diplomacy.caravans.find((c) => c.driverVillagerId === v.id);
+        if (driving) {
+          v.activity = 'trade_caravan';
+          v.activeCaravanId = driving.id;
+        }
+      }
+
+      // Sync villagers actively leading/pushing an outgoing trade caravan (safe from local town interrupts!)
+      if (v.activity === 'trade_caravan') {
+        const caravan = diplomacy && v.activeCaravanId ? diplomacy.getCaravanById(v.activeCaravanId) : undefined;
+        if (caravan) {
+          v.tx = caravan.tx;
+          v.ty = caravan.ty;
+          v.facing = caravan.facing;
+          v.taskLabel = caravan.handPushed
+            ? `Pushing Cart → ${caravan.cityName}`
+            : `Leading Caravan → ${caravan.cityName}`;
+        } else {
+          // Caravan returned home! Release villager beside the Market Chest or Camp Center.
+          const mkt = getActiveMarketBuildings(buildings)[0];
+          v.tx = mkt ? mkt.tx + 1.0 : TOWN_CENTER_TX + 2.0;
+          v.ty = mkt ? mkt.ty + 2.5 : TOWN_CENTER_TY + 2.0;
+          v.activeCaravanId = null;
+          v.activeTradeOrderId = null;
+          v.activity = 'idle';
+          v.roleSkills.trade += 14;
+          v.taskLabel = 'Caravan Returned!';
+          v.idleTimer = 1.5;
+          this.emit();
+        }
+        continue;
       }
 
       // Dedicated Guards & Soldiers ALWAYS engage nearby threats regardless of Town Task Board priority (adults only!)
@@ -1612,7 +1723,7 @@ export class VillagerManager {
               v.targetChestId = null;
               break;
             }
-            const takeAmt = Math.min(3, need.remaining);
+            const takeAmt = Math.min(3 + donkeyHaulBonus, need.remaining);
             const taken = storage.removeItemFromChest(chest.id, need.itemId, takeAmt);
             if (taken > 0) {
               v.carryItem = { itemId: need.itemId, count: taken };
@@ -1744,6 +1855,112 @@ export class VillagerManager {
           break;
         }
 
+        case 'livestock_collect': {
+          const animal = v.targetAnimalId ? livestock?.getById(v.targetAnimalId) : undefined;
+          if (!livestock || !animal || !animal.owned || animal.inTransitCaravanId || !animal.produceReady) {
+            v.activity = 'idle';
+            v.targetAnimalId = null;
+            v.idleTimer = 0.6;
+            break;
+          }
+          const arrived = moveOnRoad(v, animal.tx, animal.ty, 2.25);
+          if (arrived) {
+            v.workTimer -= dt;
+            if (v.workTimer <= 0) {
+              const masterBonus = getRoleLevel(v.roleSkills.livestock).level >= 4 ? 1 : 0;
+              const got = livestock.collectProduce(animal.id, masterBonus);
+              if (got) {
+                v.roleSkills.livestock += 10;
+                const left = storage.addItemToTownChests(got.itemId, got.count);
+                events.push({
+                  type: 'livestock_collected',
+                  villagerId: v.id,
+                  villagerName: v.name,
+                  tx: animal.tx,
+                  ty: animal.ty,
+                  itemId: got.itemId,
+                  count: got.count,
+                  drops: left > 0 ? [{ itemId: got.itemId, count: left }] : [],
+                  message: `${v.name} collected ${got.count}× ${getItemDef(got.itemId).name} from ${animal.name}!`,
+                });
+              }
+              v.activity = 'idle';
+              v.targetAnimalId = null;
+              v.idleTimer = 0.5;
+              this.emit();
+            }
+          }
+          break;
+        }
+
+        case 'livestock_feed': {
+          const animal = v.targetAnimalId ? livestock?.getById(v.targetAnimalId) : undefined;
+          if (!livestock || !animal || !animal.owned || animal.inTransitCaravanId || animal.hunger >= 75) {
+            v.activity = 'idle';
+            v.targetAnimalId = null;
+            v.idleTimer = 0.6;
+            break;
+          }
+          const arrived = moveOnRoad(v, animal.tx, animal.ty, 2.2);
+          if (arrived) {
+            v.workTimer -= dt;
+            if (v.workTimer <= 0) {
+              const feeds = LIVESTOCK_DEFS[animal.species].feeds;
+              let fedItem: ItemId | null = null;
+              for (const fid of feeds) {
+                const chest = storage.findChestWithItem(fid);
+                if (chest && storage.removeItemFromChest(chest.id, fid, 1) > 0) {
+                  fedItem = fid;
+                  break;
+                }
+              }
+              if (fedItem) {
+                livestock.feedAnimal(animal.id, 18);
+                v.roleSkills.livestock += 8;
+                events.push({
+                  type: 'livestock_fed',
+                  villagerId: v.id,
+                  villagerName: v.name,
+                  tx: animal.tx,
+                  ty: animal.ty,
+                  itemId: fedItem,
+                  count: 1,
+                });
+              }
+              v.activity = 'idle';
+              v.targetAnimalId = null;
+              v.idleTimer = 0.6;
+              this.emit();
+            }
+          }
+          break;
+        }
+
+        case 'livestock_tend': {
+          const animal = v.targetAnimalId ? livestock?.getById(v.targetAnimalId) : undefined;
+          if (!livestock || !animal || !animal.owned || animal.inTransitCaravanId) {
+            v.activity = 'idle';
+            v.targetAnimalId = null;
+            v.idleTimer = 0.6;
+            break;
+          }
+          const arrived = moveOnRoad(v, animal.tx, animal.ty, 2.1);
+          if (arrived) {
+            v.workTimer -= dt;
+            if (v.workTimer <= 0) {
+              animal.happiness = Math.min(100, animal.happiness + 12);
+              animal.breedCooldownSec = Math.max(0, animal.breedCooldownSec - 12);
+              animal.heartFlashTimer = 1.2;
+              v.roleSkills.livestock += 5;
+              v.activity = 'idle';
+              v.targetAnimalId = null;
+              v.idleTimer = 1.2;
+              this.emit();
+            }
+          }
+          break;
+        }
+
         case 'gather_work': {
           const arrived = moveOnRoad(v, v.targetTx, v.targetTy, 2.0);
           if (arrived) {
@@ -1827,7 +2044,7 @@ export class VillagerManager {
             v.tx = seam.entranceTx;
             v.ty = seam.entranceTy;
             v.inCaveId = null;
-            v.carryItem = { itemId: seam.oreItemId, count: 3 };
+            v.carryItem = { itemId: seam.oreItemId, count: 3 + donkeyHaulBonus };
             v.activity = 'cave_return';
             v.taskLabel = `Hauling ${seam.oreLabel} to Town`;
             const dropChest = storage.getOverworldChests()[0];
@@ -1863,6 +2080,250 @@ export class VillagerManager {
             v.activity = 'idle';
             v.taskLabel = 'Resting at Camp';
             v.idleTimer = 3.5;
+            this.emit();
+          }
+          break;
+        }
+
+        case 'trade_fetch_cart': {
+          if (!diplomacy || !livestock || !v.activeTradeOrderId) {
+            livestock?.clearHitchFollowersForVillager(v.id);
+            v.activity = 'idle';
+            v.activeTradeOrderId = null;
+            v.idleTimer = 0.6;
+            break;
+          }
+          const order = diplomacy.pendingPlayerOrders.find((o) => o.id === v.activeTradeOrderId);
+          if (!order) {
+            livestock.clearHitchFollowersForVillager(v.id);
+            v.activeTradeOrderId = null;
+            v.targetBuildingId = null;
+            v.activity = 'idle';
+            v.idleTimer = 0.8;
+            break;
+          }
+          const cartBld = (v.targetBuildingId ? buildings.get(v.targetBuildingId) : undefined)
+            ?? (order.stagedCartIds?.[0] ? buildings.get(order.stagedCartIds[0]) : undefined);
+          if (!cartBld) {
+            diplomacy.cancelPlayerTradeOrder(order.id, livestock);
+            v.activeTradeOrderId = null;
+            v.targetBuildingId = null;
+            v.activity = 'idle';
+            v.idleTimer = 0.8;
+            break;
+          }
+          const arrived = moveOnRoad(v, cartBld.tx + 1.0, cartBld.ty + 1.4, 2.25);
+          if (arrived) {
+            diplomacy.markOrderCartsFetched(order.id);
+            const firstAnimal = order.stagedAnimalIds?.[0];
+            if (firstAnimal) {
+              v.activity = 'trade_hitch_animals';
+              v.targetAnimalId = firstAnimal;
+              v.targetBuildingId = null;
+              v.taskLabel = 'Hitching Draft Animals';
+            } else {
+              const mkt = getActiveMarketBuildings(buildings)[0];
+              v.activity = 'trade_load_cart';
+              v.targetBuildingId = mkt?.id ?? null;
+              v.targetAnimalId = null;
+              v.workTimer = 1.1;
+              v.taskLabel = 'Pushing Cart to Market';
+            }
+            this.emit();
+          }
+          break;
+        }
+
+        case 'trade_hitch_animals': {
+          if (!diplomacy || !livestock || !v.activeTradeOrderId) {
+            livestock?.clearHitchFollowersForVillager(v.id);
+            v.activity = 'idle';
+            v.activeTradeOrderId = null;
+            v.targetAnimalId = null;
+            v.idleTimer = 0.6;
+            break;
+          }
+          const order = diplomacy.pendingPlayerOrders.find((o) => o.id === v.activeTradeOrderId);
+          if (!order) {
+            livestock.clearHitchFollowersForVillager(v.id);
+            v.activeTradeOrderId = null;
+            v.targetAnimalId = null;
+            v.activity = 'idle';
+            v.idleTimer = 0.8;
+            break;
+          }
+          const animal = v.targetAnimalId ? livestock.getById(v.targetAnimalId) : undefined;
+          if (!animal || !animal.owned || animal.inTransitCaravanId) {
+            const nextId = (order.stagedAnimalIds ?? []).find(
+              (id) => !(order.stagedHitchedIds ?? []).includes(id) && id !== v.targetAnimalId,
+            );
+            if (nextId) {
+              v.targetAnimalId = nextId;
+            } else {
+              const mkt = getActiveMarketBuildings(buildings)[0];
+              v.activity = 'trade_load_cart';
+              v.targetBuildingId = mkt?.id ?? null;
+              v.targetAnimalId = null;
+              v.workTimer = 1.2;
+              v.taskLabel = 'Leading Team to Market';
+            }
+            break;
+          }
+          const dist = Math.hypot(animal.tx - v.tx, animal.ty - v.ty);
+          if (dist > 1.35) {
+            moveOnRoad(v, animal.tx, animal.ty, 2.35);
+          } else {
+            const nextAnimal = diplomacy.markOrderAnimalHitched(order.id, animal.id, v.id, livestock);
+            if (nextAnimal) {
+              v.targetAnimalId = nextAnimal;
+              v.taskLabel = 'Hitching Next Animal';
+            } else {
+              const mkt = getActiveMarketBuildings(buildings)[0];
+              v.activity = 'trade_load_cart';
+              v.targetBuildingId = mkt?.id ?? null;
+              v.targetAnimalId = null;
+              v.workTimer = 1.2;
+              v.taskLabel = 'Leading Team to Market';
+            }
+            this.emit();
+          }
+          break;
+        }
+
+        case 'trade_load_cart': {
+          if (!diplomacy || !livestock || !v.activeTradeOrderId) {
+            livestock?.clearHitchFollowersForVillager(v.id);
+            v.activity = 'idle';
+            v.activeTradeOrderId = null;
+            v.idleTimer = 0.8;
+            break;
+          }
+          const order = diplomacy.pendingPlayerOrders.find((o) => o.id === v.activeTradeOrderId);
+          if (!order) {
+            livestock.clearHitchFollowersForVillager(v.id);
+            v.activeTradeOrderId = null;
+            v.targetBuildingId = null;
+            v.activity = 'idle';
+            v.idleTimer = 0.8;
+            break;
+          }
+          const mkt = (v.targetBuildingId ? buildings.get(v.targetBuildingId) : undefined) ?? getActiveMarketBuildings(buildings)[0];
+          if (!mkt) {
+            diplomacy.cancelPlayerTradeOrder(order.id, livestock);
+            v.activeTradeOrderId = null;
+            v.activity = 'idle';
+            v.idleTimer = 1.0;
+            break;
+          }
+          const pushSpd = order.handPushed ? 1.8 : 2.2;
+          const arrived = moveOnRoad(v, mkt.tx + 1.0, mkt.ty + 2.3, pushSpd);
+          if (arrived) {
+            v.workTimer -= dt;
+            v.taskLabel = order.handPushed ? 'Loading Boxes onto Cart…' : 'Loading Cargo into Cart…';
+            if (v.workTimer > 0) break;
+            const res = diplomacy.launchNpcTradeCaravan(
+              v.activeTradeOrderId,
+              { id: v.id, name: v.name, gender: v.gender, tintHex: v.tintHex },
+              buildings,
+              storage,
+              livestock,
+              0,
+              v.tx,
+              v.ty,
+            );
+            v.activeTradeOrderId = null;
+            v.targetBuildingId = null;
+            if (res.ok && res.caravan) {
+              v.activity = 'trade_caravan';
+              v.activeCaravanId = res.caravan.id;
+              const cargoSummary = res.caravan.cargo.map((it) => `${it.count}× ${getItemDef(it.itemId).name}`).join(', ');
+              v.taskLabel = res.caravan.handPushed
+                ? `Pushing Cart → ${res.caravan.cityName}`
+                : `Leading Caravan → ${res.caravan.cityName}`;
+              events.push({
+                type: 'hauled_material',
+                villagerId: v.id,
+                villagerName: v.name,
+                tx: v.tx,
+                ty: v.ty,
+                message: `${v.name} launched a Caravan (${cargoSummary}) to ${res.caravan.cityName}${res.caravan.handPushed ? ' — pushing cart by hand!' : ` (${res.caravan.packDonkeys ?? 0} Donkeys, ${res.caravan.draftHorses ?? 0} Horses)`}!`,
+              });
+              this.emit();
+            } else {
+              livestock.clearHitchFollowersForVillager(v.id);
+              v.activity = 'idle';
+              v.taskLabel = res.reason ?? 'Resting at Camp';
+              v.idleTimer = 1.5;
+            }
+          }
+          break;
+        }
+
+        case 'market_stock_pickup': {
+          const chest = v.targetChestId ? storage.getChest(v.targetChestId) : undefined;
+          const mkt = v.targetBuildingId ? buildings.get(v.targetBuildingId) : undefined;
+          if (!chest || !mkt || !diplomacy || !v.carryItem) {
+            v.carryItem = null;
+            v.targetChestId = null;
+            v.targetBuildingId = null;
+            v.activity = 'idle';
+            v.idleTimer = 0.8;
+            break;
+          }
+          const chestTx = chest.scene === 'overworld' ? chest.tx : TOWN_CENTER_TX - 1.2;
+          const chestTy = chest.scene === 'overworld' ? chest.ty + 0.5 : TOWN_CENTER_TY - 0.5;
+          const arrived = moveOnRoad(v, chestTx, chestTy, 2.15);
+          if (arrived) {
+            const rule = diplomacy.getMarketStockRules().find((r) => r.itemId === v.carryItem!.itemId && r.enabled);
+            if (!rule) {
+              v.carryItem = null;
+              v.activity = 'idle';
+              break;
+            }
+            const totalInTown = storage.getTownChestItemCount(rule.itemId);
+            const excess = Math.max(0, totalInTown - rule.keepInTown);
+            const cap = 6 + donkeyHaulBonus;
+            const taken = excess > 0 ? storage.removeItemFromChest(chest.id, rule.itemId, Math.min(cap, excess)) : 0;
+            if (taken > 0) {
+              v.carryItem = { itemId: rule.itemId, count: taken };
+              v.activity = 'market_stock_deliver';
+              v.taskLabel = `Stocking ${taken}× ${getItemDef(rule.itemId).name}`;
+            } else {
+              v.carryItem = null;
+              v.targetChestId = null;
+              v.targetBuildingId = null;
+              v.activity = 'idle';
+              v.idleTimer = 1.0;
+            }
+          }
+          break;
+        }
+
+        case 'market_stock_deliver': {
+          const mkt = v.targetBuildingId ? buildings.get(v.targetBuildingId) : undefined;
+          if (!mkt || !v.carryItem) {
+            if (v.carryItem) storage.addItemToTownChests(v.carryItem.itemId, v.carryItem.count);
+            v.carryItem = null;
+            v.targetBuildingId = null;
+            v.targetChestId = null;
+            v.activity = 'idle';
+            v.idleTimer = 0.8;
+            break;
+          }
+          const arrived = moveOnRoad(v, mkt.tx + 1.0, mkt.ty + 2.3, 2.15);
+          if (arrived) {
+            const carried = v.carryItem;
+            v.carryItem = null;
+            v.targetBuildingId = null;
+            v.targetChestId = null;
+            const chestId = getMarketChestId(mkt.id);
+            storage.ensureBuiltInChest(chestId, 'Market Depot Chest', mkt.tx + 1.0, mkt.ty + 1.0);
+            const left = storage.addItemToChest(chestId, carried.itemId, carried.count);
+            if (left > 0) storage.addItemToTownChests(carried.itemId, left);
+            v.roleSkills.trade += 5;
+            v.activity = 'idle';
+            v.taskLabel = 'Market Stocked';
+            v.idleTimer = 1.2;
             this.emit();
           }
           break;
@@ -1909,6 +2370,12 @@ export class VillagerManager {
               }
               break;
             }
+            if (v.duty === 'rancher' && livestock && this.assignLivestockTask(v, livestock, storage, perkWorkMult)) {
+              break;
+            }
+            if (v.duty === 'trader' && diplomacy && this.assignTradeTask(v, buildings, storage, diplomacy, livestock)) {
+              break;
+            }
             const assigned = this.pickNextTaskForVillager(
               v,
               buildings,
@@ -1917,6 +2384,8 @@ export class VillagerManager {
               enemies,
               raidActive,
               perkWorkMult,
+              livestock,
+              diplomacy,
             );
             if (!assigned) {
               // Pick a cozy stroll spot around camp
@@ -1935,6 +2404,99 @@ export class VillagerManager {
     return events;
   }
 
+  private assignLivestockTask(
+    v: VillagerRecord,
+    livestock: LivestockManager,
+    storage: StorageManager,
+    perkWorkMult: number,
+  ): boolean {
+    const owned = livestock.getOwnedAnimals().filter((a) => !a.inTransitCaravanId);
+    if (owned.length === 0) return false;
+    // 1. Collect ready eggs / wool / milk
+    const ready = owned.find((a) => a.produceReady);
+    if (ready) {
+      v.activity = 'livestock_collect';
+      v.targetAnimalId = ready.id;
+      v.workTimer = 0.8 / this.getWorkSpeed(v, 'livestock', perkWorkMult);
+      v.taskLabel = `Collecting from ${ready.name}`;
+      return true;
+    }
+    // 2. Feed hungry animals using Town Storage feed/crops
+    const hungry = owned.find((a) => a.hunger < 55);
+    if (hungry) {
+      const hasFeed = LIVESTOCK_DEFS[hungry.species].feeds.some((fid) => storage.findChestWithItem(fid));
+      if (hasFeed) {
+        v.activity = 'livestock_feed';
+        v.targetAnimalId = hungry.id;
+        v.workTimer = 0.85 / this.getWorkSpeed(v, 'livestock', perkWorkMult);
+        v.taskLabel = `Feeding ${hungry.name}`;
+        return true;
+      }
+    }
+    // 3. Groom/tend animals below 85 happiness
+    const unhappy = owned.find((a) => a.happiness < 85);
+    if (unhappy) {
+      v.activity = 'livestock_tend';
+      v.targetAnimalId = unhappy.id;
+      v.workTimer = 1.0 / this.getWorkSpeed(v, 'livestock', perkWorkMult);
+      v.taskLabel = `Grooming ${unhappy.name}`;
+      return true;
+    }
+    return false;
+  }
+
+  private assignTradeTask(
+    v: VillagerRecord,
+    buildings: BuildingManager,
+    storage: StorageManager,
+    diplomacy: DiplomacyManager,
+    livestock?: LivestockManager,
+  ): boolean {
+    const markets = getActiveMarketBuildings(buildings);
+    if (markets.length === 0) return false;
+    const mkt = markets[0];
+
+    // 1. Queued City Request trade orders -> physically fetch Trade Cart bay -> hitch Horses/Donkeys -> load at Market Chest!
+    const order = diplomacy.getClaimablePlayerOrder(v.id);
+    if (order && livestock) {
+      const staged = diplomacy.beginOrderStaging(order.id, v.id, buildings, storage, livestock);
+      if (staged.ok) {
+        v.activeTradeOrderId = order.id;
+        v.targetBuildingId = staged.cartIds[0] ?? mkt.id;
+        v.targetAnimalId = null;
+        v.activity = 'trade_fetch_cart';
+        v.taskLabel = staged.handPushed ? 'Fetching Cart (Hand-Push)' : 'Fetching Trade Cart';
+        return true;
+      }
+    }
+
+    // 2. Market Chest NPC stocking rules -> haul excess from Town Chests into Market Chest!
+    for (const rule of diplomacy.getMarketStockRules()) {
+      if (!rule.enabled) continue;
+      const inTown = storage.getTownChestItemCount(rule.itemId);
+      if (inTown <= rule.keepInTown) continue;
+      const srcChest = storage.findChestWithItem(rule.itemId);
+      if (!srcChest) continue;
+      const mktChest = storage.ensureBuiltInChest(
+        getMarketChestId(mkt.id),
+        'Market Depot Chest',
+        mkt.tx + 1.0,
+        mkt.ty + 1.0,
+      );
+      const hasRoom = mktChest.slots.some(
+        (s) => s === null || (s.itemId === rule.itemId && s.count < getItemDef(rule.itemId).maxStack),
+      );
+      if (!hasRoom) continue;
+      v.activity = 'market_stock_pickup';
+      v.targetChestId = srcChest.id;
+      v.targetBuildingId = mkt.id;
+      v.carryItem = { itemId: rule.itemId, count: 0 };
+      v.taskLabel = `Fetching ${getItemDef(rule.itemId).name} for Market`;
+      return true;
+    }
+    return false;
+  }
+
   private pickNextTaskForVillager(
     v: VillagerRecord,
     buildings: BuildingManager,
@@ -1943,12 +2505,22 @@ export class VillagerManager {
     enemies: EnemyManager,
     raidActive = false,
     perkWorkMult = 1.0,
+    livestock?: LivestockManager,
+    diplomacy?: DiplomacyManager,
   ): boolean {
     const tiers: TaskPriority[] = ['high', 'normal'];
     for (const tier of tiers) {
-      for (const cat of ['guard', 'build', 'mine', 'farm', 'gather'] as TownTaskCategory[]) {
+      for (const cat of ['guard', 'build', 'trade', 'mine', 'livestock', 'farm', 'gather'] as TownTaskCategory[]) {
         if (this.taskPriorities[cat] !== tier) continue;
-        if (cat === 'guard') {
+        if (cat === 'trade') {
+          if (diplomacy && this.assignTradeTask(v, buildings, storage, diplomacy, livestock)) {
+            return true;
+          }
+        } else if (cat === 'livestock') {
+          if (livestock && this.assignLivestockTask(v, livestock, storage, perkWorkMult)) {
+            return true;
+          }
+        } else if (cat === 'guard') {
           const threat = this.findTownThreat(v, enemies, raidActive);
           if (threat) {
             v.activity = 'guard_fight';
@@ -2163,6 +2735,8 @@ export class VillagerManager {
     this.taskPriorities = {
       build: saved.taskPriorities?.build ?? 'high',
       farm: saved.taskPriorities?.farm ?? 'normal',
+      livestock: saved.taskPriorities?.livestock ?? 'normal',
+      trade: saved.taskPriorities?.trade ?? 'normal',
       gather: saved.taskPriorities?.gather ?? 'normal',
       mine: saved.taskPriorities?.mine ?? 'high',
       guard: saved.taskPriorities?.guard ?? 'normal',

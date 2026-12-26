@@ -7,6 +7,7 @@ import {
   generateResourceAndWildlifeZones,
 } from './worldgen/cavesAndDecor';
 import { generateNeighboringCities } from './worldgen/cities';
+import { generateWildLivestockGlades } from './worldgen/livestock';
 import {
   compassLabelFromScreen,
   hashSeedString,
@@ -209,6 +210,7 @@ export function generateWorldBlueprint(
   ];
   const treeExclusionBoxes: ExclusionBox[] = [];
   const enemySpawns: EnemySpawnSpec[] = [];
+  const wildAnimalSpawns: import('./worldgen/types').WildAnimalSpawnSpec[] = [];
   const lootChests: LootChestSpec[] = [];
   const caveEntrances: CaveEntranceSpec[] = [];
   const neighborCities: NeighborCitySpec[] = [];
@@ -236,6 +238,7 @@ export function generateWorldBlueprint(
     treeExclusionCircles,
     treeExclusionBoxes,
     enemySpawns,
+    wildAnimalSpawns,
     lootChests,
     caveEntrances,
     neighborCities,
@@ -254,6 +257,7 @@ export function generateWorldBlueprint(
   );
   const zones = generateResourceAndWildlifeZones(ctx, ironRidge, timberGlade);
   generateCavesAndMountainRidges(ctx);
+  generateWildLivestockGlades(ctx);
   const { sanitizedEnemySpawns, safeCaptive } = generateDecorAndSanitizeSpawns(
     ctx,
     ironRidge,
@@ -288,6 +292,7 @@ export function generateWorldBlueprint(
     structureProps,
     decorProps,
     enemySpawns: sanitizedEnemySpawns,
+    wildAnimalSpawns,
     lootChests,
     captiveSpawn: { id: 'villager-elara', name: 'Elara', tx: safeCaptive.tx, ty: safeCaptive.ty },
     caveEntrances,

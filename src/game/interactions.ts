@@ -6,11 +6,15 @@ import {
   BUILDING_DEFS,
   getActiveGranaryCount,
   getGranaryChestId,
+  getMarketChestId,
+  isLivestockShelter,
   type BuildingManager,
 } from '../sim/buildings';
 import type { DiplomacyManager } from '../sim/diplomacy';
 import { isCropSeedItem, WATERING_CAN_MAX_CHARGES, type FarmManager } from '../sim/farming';
 import type { PlayerInventory } from '../sim/inventory';
+import { getItemDef } from '../sim/items';
+import { isFeedItemForSpecies, LIVESTOCK_DEFS, type LivestockManager } from '../sim/livestock';
 import type { DroppedPackRecord, PlayerStats } from '../sim/playerStats';
 import type { StorageManager } from '../sim/storage';
 import type { VillagerManager } from '../sim/villagers';
@@ -43,6 +47,7 @@ export interface InteractionControllerDeps {
   storage: StorageManager;
   villagers: VillagerManager;
   diplomacy: DiplomacyManager;
+  livestock?: LivestockManager;
   pickups: PickupSystem;
   scenes: SceneController;
   inventoryUi: InventoryUi;
@@ -53,6 +58,7 @@ export interface InteractionControllerDeps {
   saveMenuUi: () => SaveMenuUi;
   villageUi: VillageUi;
   diplomacyUi: DiplomacyUi;
+  livestockUi?: { isOpen: boolean; open: () => void };
   eatItemFromSlot: (slotIdx: number) => boolean;
   equipArmorFromSlot?: (slotIdx: number) => boolean;
   recoverDroppedPack: (pack: DroppedPackRecord) => void;
@@ -107,7 +113,8 @@ export function createInteractionController(deps: InteractionControllerDeps) {
       deps.mapUi.isOpen ||
       deps.saveMenuUi().isOpen ||
       deps.villageUi.isOpen ||
-      deps.diplomacyUi.isOpen
+      deps.diplomacyUi.isOpen ||
+      deps.livestockUi?.isOpen
     ) {
       return;
     }
@@ -148,6 +155,63 @@ export function createInteractionController(deps: InteractionControllerDeps) {
           return;
         }
         deps.villageUi.openTalk(nearVillager.id);
+        return;
+      }
+      const nearAnimal = deps.livestock?.findNearbyAnimal(deps.player.tx, deps.player.ty);
+      if (nearAnimal && deps.livestock) {
+        const def = LIVESTOCK_DEFS[nearAnimal.species];
+        const sel = deps.inventory.getSelectedEntry();
+        if (nearAnimal.isWild) {
+          if (sel && isFeedItemForSpecies(sel.stack.itemId, nearAnimal.species)) {
+            const res = deps.livestock.tameWildAnimal(nearAnimal.id, sel.stack.itemId, deps.buildings, deps.storage);
+            if (res.ok) {
+              deps.inventory.removeFromSlot(deps.inventory.selectedQuickbarIndex, 1);
+              const aPos = tileToScreen(nearAnimal.tx, nearAnimal.ty, 0);
+              deps.player.spawnFarmBurst(aPos.x, aPos.y - 8, 'harvest');
+              deps.saveAutosave();
+            }
+            deps.inventoryUi.showToast(res.message);
+          } else {
+            const feedNames = def.feeds.map((fid) => getItemDef(fid).name).join(' / ');
+            deps.inventoryUi.showToast(`Select ${feedNames} on your Quickbar to tame this ${def.label}!`);
+          }
+          return;
+        }
+        if (nearAnimal.produceReady && def.produceItem) {
+          const got = deps.livestock.collectProduce(nearAnimal.id);
+          if (got) {
+            const left = deps.inventory.addItem(got.itemId, got.count);
+            if (left > 0) deps.pickups.spawnDrop(got.itemId, left, nearAnimal.tx, nearAnimal.ty);
+            const aPos = tileToScreen(nearAnimal.tx, nearAnimal.ty, 0);
+            deps.player.spawnFarmBurst(aPos.x, aPos.y - 8, 'harvest');
+            deps.inventoryUi.showToast(`Collected ${got.count}× ${getItemDef(got.itemId).name} from ${nearAnimal.name}!`);
+            return;
+          }
+        }
+        if (sel && isFeedItemForSpecies(sel.stack.itemId, nearAnimal.species)) {
+          deps.inventory.removeFromSlot(deps.inventory.selectedQuickbarIndex, 1);
+          deps.livestock.feedAnimal(nearAnimal.id, 20);
+          deps.inventoryUi.showToast(`Fed ${nearAnimal.name} with ${sel.def.name}! (+Happiness)`);
+          return;
+        }
+        if (nearAnimal.species === 'donkey' && def.hasSaddlebag) {
+          const bagId = deps.livestock.ensureSaddlebagChest(nearAnimal, deps.storage);
+          if (bagId) {
+            deps.storageUi.openFor(bagId);
+            return;
+          }
+        }
+        if (def.canRide && nearAnimal.lifeStage === 'adult') {
+          const res = deps.livestock.mountHorse(nearAnimal.id);
+          if (res.ok) {
+            deps.player.mounted = true;
+            deps.inventoryUi.showToast(`Mounted ${nearAnimal.name}! Press Q to dismount.`);
+          } else if (res.reason) {
+            deps.inventoryUi.showToast(res.reason);
+          }
+          return;
+        }
+        deps.livestockUi?.open();
         return;
       }
       const nearGate = deps.world.findNearbyBanditGate(deps.player.tx, deps.player.ty);
@@ -207,6 +271,26 @@ export function createInteractionController(deps: InteractionControllerDeps) {
             inst.ty + 1.5,
           );
           deps.storageUi.openFor(chest.id);
+          return;
+        }
+        if (inst?.defId === 'market_chest' && inst.state === 'active' && inst.tier >= 1) {
+          const chest = deps.storage.ensureBuiltInChest(
+            getMarketChestId(inst.id),
+            'Market Depot Chest',
+            inst.tx + 1.0,
+            inst.ty + 1.0,
+          );
+          deps.storageUi.openFor(chest.id);
+          return;
+        }
+        if (inst?.defId === 'trade_cart' && inst.state === 'active' && inst.tier >= 1) {
+          if (deps.diplomacy.isCartInUse(inst.id)) {
+            deps.inventoryUi.showToast('This Trade Cart is currently out on a Trade Route!');
+            return;
+          }
+        }
+        if (inst && isLivestockShelter(inst.defId) && inst.state === 'active' && inst.tier >= 1 && deps.livestockUi) {
+          deps.livestockUi.open();
           return;
         }
         deps.buildingUi.openFor(nearBld.id);

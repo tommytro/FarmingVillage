@@ -63,6 +63,39 @@ export const CRAFTING_RECIPES: readonly CraftingRecipe[] = [
     summary: 'Sear fresh wild meat over oak coals (+45 HP when eaten!).',
   },
   {
+    id: 'cook_highland_omelet',
+    station: 'campfire',
+    outputItemId: 'highland_omelet',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'fresh_egg', count: 2 },
+      { itemId: 'red_mushroom', count: 1 },
+    ],
+    summary: 'Fold fresh farm eggs with mushrooms over oak embers (+40 HP when eaten).',
+  },
+  {
+    id: 'cook_highland_cheese',
+    station: 'campfire',
+    outputItemId: 'highland_cheese',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'fresh_milk', count: 2 },
+      { itemId: 'timber_log', count: 1 },
+    ],
+    summary: 'Warm and press fresh milk into aged golden cheese (+55 HP · high barter value!).',
+  },
+  {
+    id: 'craft_animal_feed_campfire',
+    station: 'campfire',
+    outputItemId: 'animal_feed',
+    outputCount: 3,
+    ingredients: [
+      { itemId: 'wheat', count: 1 },
+      { itemId: 'turnip', count: 1 },
+    ],
+    summary: 'Mix wheat and turnips into 3× Animal Feed for taming & feeding livestock.',
+  },
+  {
     id: 'smelt_iron_campfire',
     station: 'campfire',
     outputItemId: 'iron_ingot',
@@ -254,6 +287,30 @@ export const CRAFTING_RECIPES: readonly CraftingRecipe[] = [
       { itemId: 'iron_ingot', count: 2 },
     ],
     summary: 'Immediately unlocks the next locked Backpack row (+9 permanent inventory slots)!',
+    specialAction: 'upgrade_backpack',
+  },
+  {
+    id: 'craft_animal_feed_workbench',
+    station: 'workbench',
+    outputItemId: 'animal_feed',
+    outputCount: 4,
+    ingredients: [
+      { itemId: 'wheat', count: 1 },
+      { itemId: 'carrot', count: 1 },
+    ],
+    summary: 'Prepares 4× balanced Animal Feed from wheat & carrots for taming and raising herds.',
+  },
+  {
+    id: 'craft_wool_satchel',
+    station: 'workbench',
+    outputItemId: 'pack_satchel',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'wool_fleece', count: 4 },
+      { itemId: 'wild_hide', count: 2 },
+      { itemId: 'iron_ingot', count: 2 },
+    ],
+    summary: 'Soft wool-lined Travel Satchel unlocking the next Backpack row (+9 permanent slots)!',
     specialAction: 'upgrade_backpack',
   },
 

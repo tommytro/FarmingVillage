@@ -30,11 +30,17 @@ export type BuildingDefId =
   | 'guard_post'
   | 'blacksmith_forge'
   | 'granary'
-  | 'paved_road';
+  | 'market_chest'
+  | 'trade_cart'
+  | 'paved_road'
+  | 'chicken_coop'
+  | 'livestock_barn'
+  | 'horse_stable';
 export type BuildingLifecycleState = 'active' | 'supplying' | 'building' | 'damaged';
 /** 2 front-facing isometric doorway orientations (always clearly visible in 2:1 isometric view!) */
 export type BuildingFacing = 'SE' | 'SW';
 export type HousingKind = 'family_home' | 'group_dwelling' | 'shop_quarters';
+export type ShelterKind = 'coop' | 'barn' | 'stable';
 
 export interface ResourceRequirement {
   readonly itemId: ItemId;
@@ -63,7 +69,12 @@ export interface BuildingTierDef {
     | 'guardPost'
     | 'blacksmithForge'
     | 'granary'
-    | 'pavedRoad';
+    | 'marketChest'
+    | 'tradeCart'
+    | 'pavedRoad'
+    | 'chickenCoop'
+    | 'livestockBarn'
+    | 'horseStable';
   readonly interiorId?: 'camp-tent' | 'large-tent' | 'small-house';
   readonly perks: readonly string[];
   /** Materials needed to construct / upgrade INTO this tier */
@@ -76,11 +87,14 @@ export interface BuildingTierDef {
   readonly bedCapacity?: number;
   /** Housing role: private family home (allows marriage/kids), group dwelling, or shop worker loft */
   readonly housingKind?: HousingKind;
+  /** Livestock shelter type and animal capacity */
+  readonly shelterKind?: ShelterKind;
+  readonly animalCapacity?: number;
 }
 
 export interface BuildingDef {
   readonly id: BuildingDefId;
-  readonly category: 'camp' | 'housing' | 'workstation' | 'economy' | 'infrastructure' | 'defense';
+  readonly category: 'camp' | 'housing' | 'workstation' | 'economy' | 'livestock' | 'infrastructure' | 'defense';
   /** Whether this building can be placed as a new plan via the isometric Grid Placement system */
   readonly placeableOnGrid: boolean;
   readonly tiers: readonly BuildingTierDef[];
@@ -625,6 +639,76 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
       },
     ],
   },
+  market_chest: {
+    id: 'market_chest',
+    category: 'economy',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: 'Market Depot Chest Plan',
+        description: 'Staked foundation for a dedicated trade chest isolated from town crafting storage.',
+        footprintTiles: { w: 2, h: 2 },
+        exteriorPropKind: 'marketChest',
+        perks: ['Enables buying from cities & fulfilling City Requests'],
+      },
+      {
+        tier: 1,
+        name: 'Market Depot Chest',
+        description:
+          'Dedicated 18-slot trading chest kept separate from crafting/building chests. Store goods here for cities to request, or tell NPCs what surplus to haul in.',
+        footprintTiles: { w: 2, h: 2 },
+        exteriorPropKind: 'marketChest',
+        maxHp: 180,
+        upgradeCost: [
+          { itemId: 'timber_log', count: 12 },
+          { itemId: 'rough_stone', count: 6 },
+          { itemId: 'iron_ingot', count: 2 },
+        ],
+        buildWorkRequired: 8,
+        perks: [
+          '18-slot dedicated Market Chest (isolated from crafting pulls)',
+          'Required to receive goods requested from neighboring cities',
+          'NPCs load outgoing Trade Carts directly from this chest',
+        ],
+      },
+    ],
+  },
+  trade_cart: {
+    id: 'trade_cart',
+    category: 'economy',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: 'Wooden Trade Cart Plan',
+        description: 'Staked bay awaiting timber, forged iron axle fittings, and leather harness straps.',
+        footprintTiles: { w: 2, h: 1 },
+        exteriorPropKind: 'tradeCart',
+        perks: ['Provides 1 physical Trade Cart for NPC caravans'],
+      },
+      {
+        tier: 1,
+        name: 'Wooden Trade Cart',
+        description:
+          'Sturdy oak cargo cart hitched to your Horses (20 cap, 1.5× speed) or Donkeys (30 cap, 1.15× speed) — or hand-pushed by an NPC (10 cap, 0.72× speed) when no draft animals are free.',
+        footprintTiles: { w: 2, h: 1 },
+        exteriorPropKind: 'tradeCart',
+        maxHp: 120,
+        upgradeCost: [
+          { itemId: 'timber_log', count: 10 },
+          { itemId: 'iron_ingot', count: 2 },
+          { itemId: 'wild_hide', count: 2 },
+        ],
+        buildWorkRequired: 6,
+        perks: [
+          '1 physical cart per structure for outgoing trade routes',
+          'NPCs hitch only the right number of Horses / Donkeys needed',
+          'Can be pushed by hand (10 cap) if no animals are available',
+        ],
+      },
+    ],
+  },
   paved_road: {
     id: 'paved_road',
     category: 'infrastructure',
@@ -656,7 +740,163 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
       },
     ],
   },
+  chicken_coop: {
+    id: 'chicken_coop',
+    category: 'livestock',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: 'Chicken Coop Plan',
+        description: 'Staked foundation for a cozy timber poultry coop with nest boxes.',
+        footprintTiles: { w: 3, h: 2 },
+        exteriorPropKind: 'chickenCoop',
+        perks: ['Shelters up to 4 Highland Chickens for eggs & breeding'],
+      },
+      {
+        tier: 1,
+        name: 'Wooden Chicken Coop',
+        description:
+          'Cozy weathered timber coop sheltering up to 4 Highland Chickens. Happy hens lay Fresh Farm Eggs & hatch chicks automatically!',
+        footprintTiles: { w: 3, h: 2 },
+        exteriorPropKind: 'chickenCoop',
+        maxHp: 160,
+        shelterKind: 'coop',
+        animalCapacity: 4,
+        upgradeCost: [
+          { itemId: 'timber_log', count: 10 },
+          { itemId: 'rough_stone', count: 4 },
+        ],
+        buildWorkRequired: 6,
+        perks: [
+          'Shelters up to 4 Highland Chickens',
+          'Boosts egg production & enables hatching',
+          'Press E to open the Barn & Livestock Manager [L]',
+        ],
+      },
+    ],
+  },
+  livestock_barn: {
+    id: 'livestock_barn',
+    category: 'livestock',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: 'Livestock Barn Plan',
+        description: 'Staked foundation for a sturdy timber barn housing Highland Sheep and Cows.',
+        footprintTiles: { w: 4, h: 3 },
+        exteriorPropKind: 'livestockBarn',
+        perks: ['Shelters 4–8 Sheep & Cows + includes Rancher loft beds'],
+      },
+      {
+        tier: 1,
+        name: 'Timber Livestock Barn',
+        description:
+          'Sturdy Highland barn with stone foundation and hay loft. Shelters up to 4 Sheep or Cows and includes 1 Rancher worker bed.',
+        footprintTiles: { w: 4, h: 3 },
+        exteriorPropKind: 'livestockBarn',
+        maxHp: 260,
+        bedCapacity: 1,
+        housingKind: 'shop_quarters',
+        shelterKind: 'barn',
+        animalCapacity: 4,
+        upgradeCost: [
+          { itemId: 'timber_log', count: 18 },
+          { itemId: 'rough_stone', count: 12 },
+          { itemId: 'wheat', count: 4 },
+        ],
+        buildWorkRequired: 12,
+        perks: [
+          'Shelters up to 4 Highland Sheep or Cows',
+          'Includes 1 Shop Worker Bed (Rancher loft)',
+          'Upgrades to Highland Grand Barn (8 Animals, 2 Beds)',
+        ],
+      },
+      {
+        tier: 2,
+        name: 'Highland Grand Barn',
+        description:
+          'Expanded iron-braced Highland barn housing up to 8 Sheep & Cows with a full hay loft for 2 Ranchers.',
+        footprintTiles: { w: 4, h: 3 },
+        exteriorPropKind: 'livestockBarn',
+        maxHp: 360,
+        bedCapacity: 2,
+        housingKind: 'shop_quarters',
+        shelterKind: 'barn',
+        animalCapacity: 8,
+        upgradeCost: [
+          { itemId: 'timber_log', count: 22 },
+          { itemId: 'rough_stone', count: 16 },
+          { itemId: 'iron_ingot', count: 4 },
+        ],
+        buildWorkRequired: 16,
+        perks: [
+          'Shelters up to 8 Highland Sheep or Cows',
+          'Includes 2 Shop Worker Beds (Rancher loft)',
+          'Reinforced 360 HP stone-and-timber structure',
+        ],
+      },
+    ],
+  },
+  horse_stable: {
+    id: 'horse_stable',
+    category: 'livestock',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: 'Horse Stable Plan',
+        description: 'Staked foundation for a timber stable housing Pack Donkeys and Highland Horses.',
+        footprintTiles: { w: 4, h: 3 },
+        exteriorPropKind: 'horseStable',
+        perks: ['Shelters up to 4 Pack Donkeys & Highland Horses'],
+      },
+      {
+        tier: 1,
+        name: 'Highland Horse Stable',
+        description:
+          'Shaded timber stable with wide stalls and trough. Shelters up to 4 Pack Donkeys or Riding Horses and includes 1 Stablehand bed.',
+        footprintTiles: { w: 4, h: 3 },
+        exteriorPropKind: 'horseStable',
+        maxHp: 260,
+        bedCapacity: 1,
+        housingKind: 'shop_quarters',
+        shelterKind: 'stable',
+        animalCapacity: 4,
+        upgradeCost: [
+          { itemId: 'timber_log', count: 18 },
+          { itemId: 'rough_stone', count: 10 },
+          { itemId: 'iron_ore', count: 4 },
+        ],
+        buildWorkRequired: 12,
+        perks: [
+          'Shelters up to 4 Pack Donkeys or Highland Horses',
+          'Includes 1 Shop Worker Bed (Stablehand loft)',
+          'Assign animals to Town Hauling or Trade Routes',
+        ],
+      },
+    ],
+  },
 };
+
+export function isLivestockShelter(defId: BuildingDefId): boolean {
+  return BUILDING_DEFS[defId].category === 'livestock';
+}
+
+export function getBuildingShelterInfo(
+  inst: BuildingInstance,
+  buildings: BuildingManager,
+): { shelterKind: ShelterKind | null; animalCapacity: number } {
+  if (inst.tier < 1 || inst.state === 'building' || inst.state === 'supplying') {
+    return { shelterKind: null, animalCapacity: 0 };
+  }
+  const tier = buildings.getCurrentTierDef(inst);
+  return {
+    shelterKind: tier.shelterKind ?? null,
+    animalCapacity: tier.animalCapacity ?? 0,
+  };
+}
 
 export function isDefenseBuilding(defId: BuildingDefId): boolean {
   return BUILDING_DEFS[defId].category === 'defense';
@@ -699,6 +939,32 @@ export function getBuildingBedInfo(
 
 export function getGranaryChestId(buildingId: string): string {
   return `granary-chest-${buildingId}`;
+}
+
+export function getMarketChestId(buildingId: string): string {
+  return `market-chest-${buildingId}`;
+}
+
+export function isMarketChestId(chestId: string): boolean {
+  return chestId.startsWith('market-chest-');
+}
+
+export function getActiveMarketBuildings(buildings: BuildingManager): BuildingInstance[] {
+  const list: BuildingInstance[] = [];
+  for (const b of buildings.getAll()) {
+    if (b.defId !== 'market_chest' || b.tier < 1 || b.state === 'building' || b.state === 'supplying') continue;
+    if (buildings.getBuildingHp(b) > 0) list.push(b);
+  }
+  return list;
+}
+
+export function getActiveTradeCartBuildings(buildings: BuildingManager): BuildingInstance[] {
+  const list: BuildingInstance[] = [];
+  for (const b of buildings.getAll()) {
+    if (b.defId !== 'trade_cart' || b.tier < 1 || b.state === 'building' || b.state === 'supplying') continue;
+    if (buildings.getBuildingHp(b) > 0) list.push(b);
+  }
+  return list;
 }
 
 export function getActiveGranaryCount(buildings: BuildingManager): number {

@@ -11,8 +11,10 @@ import {
   BuildingManager,
   getActiveGranaryCount,
   getGranaryChestId,
+  getMarketChestId,
   getOrientedFootprint,
   isDefenseBuilding,
+  isLivestockShelter,
   isPointOnPavedRoad,
   isWalkableRoad,
   type BuildingDefId,
@@ -24,6 +26,7 @@ import { EnemyManager, type RaidCombatContext } from './sim/enemies';
 import { FarmManager, isCropSeedItem, WATERING_CAN_MAX_CHARGES } from './sim/farming';
 import { PlayerInventory, QUICKBAR_SIZE } from './sim/inventory';
 import { getItemDef, ITEM_DEFS, type ItemId } from './sim/items';
+import { isFeedItemForSpecies, LIVESTOCK_DEFS, LivestockManager } from './sim/livestock';
 import { PlayerStats, type DroppedPackRecord } from './sim/playerStats';
 import { RaidManager } from './sim/raids';
 import { evaluateSettlementProgress } from './sim/settlement';
@@ -48,6 +51,7 @@ import { CraftingUi } from './ui/craftingUi';
 import { DiplomacyUi } from './ui/diplomacyUi';
 import { PrototypeHud } from './ui/hud';
 import { InventoryUi } from './ui/inventoryUi';
+import { LivestockUi } from './ui/livestockUi';
 import { MapUi } from './ui/mapUi';
 import { SaveMenuUi } from './ui/saveMenuUi';
 import { SkillTreeUi } from './ui/skillTreeUi';
@@ -56,6 +60,7 @@ import { VillageUi } from './ui/villageUi';
 import { CaveScene } from './world/caveScene';
 import { DiplomacyRenderer } from './world/diplomacyRenderer';
 import { EnemyRenderer } from './world/enemyRenderer';
+import { LivestockRenderer } from './world/livestockRenderer';
 import { VillagerRenderer } from './world/villagerRenderer';
 import { EnvironmentSystem, type TimePreset, type WeatherKind } from './world/environment';
 import {
@@ -136,6 +141,8 @@ async function bootstrap(): Promise<void> {
   const villagerRenderer = new VillagerRenderer(atlas, world.objectLayer);
   const diplomacy = new DiplomacyManager(currentBlueprint.neighborCities);
   const diplomacyRenderer = new DiplomacyRenderer(atlas, world.objectLayer);
+  const livestock = new LivestockManager(currentBlueprint.wildAnimalSpawns);
+  const livestockRenderer = new LivestockRenderer(atlas, world.objectLayer);
   const raids = new RaidManager();
   const defenseCombat = new DefenseCombatSystem();
   let droppedPacks: DroppedPackRecord[] = [];
@@ -153,6 +160,8 @@ async function bootstrap(): Promise<void> {
     for (const b of buildings.getAll()) {
       if (b.defId === 'granary' && b.tier >= 1 && b.state === 'active') {
         storage.ensureBuiltInChest(getGranaryChestId(b.id), 'Village Granary Vault', b.tx + 1.5, b.ty + 1.5);
+      } else if (b.defId === 'market_chest' && b.tier >= 1 && b.state === 'active') {
+        storage.ensureBuiltInChest(getMarketChestId(b.id), 'Market Depot Chest', b.tx + 1.0, b.ty + 1.0);
       }
     }
     hud?.setSettlementTier(snap.tier.name);
@@ -184,6 +193,7 @@ async function bootstrap(): Promise<void> {
   world.syncStorageVisuals(storage);
   enemies.sanitizePositions((tx, ty) => world.findSafeSpawnPosition(tx, ty));
   villagers.sanitizePositions((tx, ty) => world.findSafeSpawnPosition(tx, ty));
+  livestock.sanitizePositions((tx, ty) => world.findSafeSpawnPosition(tx, ty));
   const pickups = new PickupSystem(atlas);
 
   // Separate scene roots inside worldContainer so Overworld <-> Interior swaps cleanly!
@@ -272,6 +282,7 @@ async function bootstrap(): Promise<void> {
     enemyRenderer.reattachToLayer(world.objectLayer);
     villagerRenderer.reattachToLayer(world.objectLayer);
     diplomacyRenderer.reattachToLayer(world.objectLayer);
+    livestockRenderer.reattachToLayer(world.objectLayer);
     if (activeScene === 'overworld') {
       camera.setWorldBounds(world.cameraBounds);
       if (!world.shadowLayer.children.includes(player.shadowSprite)) {
@@ -303,6 +314,7 @@ async function bootstrap(): Promise<void> {
   let mapUi!: MapUi;
   let villageUi!: VillageUi;
   let diplomacyUi!: DiplomacyUi;
+  let livestockUi!: LivestockUi;
   let skillTreeUi!: SkillTreeUi;
   hud = new PrototypeHud(hudEl, {
     onSeasonChange: setSeason,
@@ -317,6 +329,7 @@ async function bootstrap(): Promise<void> {
     onOpenMap: () => mapUi.toggle(),
     onOpenTownBoard: () => villageUi.toggleBoard(),
     onOpenDiplomacy: () => diplomacyUi.toggle(),
+    onOpenLivestock: () => livestockUi.toggle(),
     onOpenSkills: () => skillTreeUi.toggle(),
     onStartRaidNow: () => {
       const ev = raids.startWarningImmediately(enemies, (tx, ty) => world.findSafeSpawnPosition(tx, ty));
@@ -364,6 +377,12 @@ async function bootstrap(): Promise<void> {
           : 'No non-hostile cities available to send a caravan.',
       );
     },
+    onDebugSpawnHerd: () => {
+      const spawned = livestock.spawnDebugHerd(buildings, storage, player.tx, player.ty);
+      livestock.sanitizePositions((tx, ty) => world.findSafeSpawnPosition(tx, ty));
+      saveWorldToSlot('autosave');
+      inventoryUi.showToast(`Spawned debug herd (${spawned.length} adults: Chicken, Sheep, Cow, Donkey, Horse)!`);
+    },
   });
 
   // Initialize active HUD pills
@@ -373,9 +392,11 @@ async function bootstrap(): Promise<void> {
   hud.setActiveZoom('closeup', camera.viewportWidth, camera.viewportHeight);
   hud.updateHealth(playerStats.hp, playerStats.maxHp, playerStats.getTotalDefensePct());
   hud.updateProgression(playerStats.level, playerStats.xp, playerStats.xpToNextLevel, playerStats.skillPoints);
+  hud.updateCoins(playerStats.coins);
   playerStats.subscribe(() => {
     hud?.updateHealth(playerStats.hp, playerStats.maxHp, playerStats.getTotalDefensePct());
     hud?.updateProgression(playerStats.level, playerStats.xp, playerStats.xpToNextLevel, playerStats.skillPoints);
+    hud?.updateCoins(playerStats.coins);
   });
 
   let buildingUi!: BuildingUi;
@@ -404,6 +425,7 @@ async function bootstrap(): Promise<void> {
       mapUi.isOpen ||
       villageUi.isOpen ||
       diplomacyUi.isOpen ||
+      livestockUi.isOpen ||
       skillTreeUi.isOpen;
     input.placementMode = placementDefId !== null && !input.uiBlocking && activeScene === 'overworld';
   };
@@ -623,6 +645,7 @@ async function bootstrap(): Promise<void> {
         inventoryUi.showToast('Picked up Wooden Storage Chest.');
       }
     },
+    onOpenMarket: () => diplomacyUi.open('requests'),
     onToast: (msg) => inventoryUi.showToast(msg),
   });
 
@@ -692,6 +715,7 @@ async function bootstrap(): Promise<void> {
         raids,
         enemies,
         diplomacy,
+        livestock,
       };
     },
     onToast: (msg) => inventoryUi.showToast(msg),
@@ -744,7 +768,16 @@ async function bootstrap(): Promise<void> {
       const v = villagers.villagers.find((rec) => rec.id === villagerId);
       if (villagers.setVillagerDuty(villagerId, duty)) {
         saveWorldToSlot('autosave');
-        const label = duty === 'soldier' ? 'Soldier' : duty === 'guard' ? 'Guard' : 'Civilian';
+        const label =
+          duty === 'soldier'
+            ? 'Soldier'
+            : duty === 'guard'
+              ? 'Guard'
+              : duty === 'rancher'
+                ? 'Rancher'
+                : duty === 'trader'
+                  ? 'Trader'
+                  : 'Civilian';
         inventoryUi.showToast(`${v?.name ?? 'Villager'} assigned to ${label} duty!`);
       }
     },
@@ -810,6 +843,16 @@ async function bootstrap(): Promise<void> {
       }
     },
     getSettlementSnapshot: () => evaluateSettlementProgress(buildings, villagers, diplomacy),
+    getLivestockSummary: () => {
+      const s = livestock.getShelterSummary(buildings);
+      return {
+        owned: livestock.getOwnedAnimals().length,
+        sheltered: s.totalSheltered,
+        capacity: s.totalCapacity,
+        haulBonus: livestock.getTownHaulBonus(),
+      };
+    },
+    onOpenLivestock: () => livestockUi.open(),
     onToast: (msg) => inventoryUi.showToast(msg),
   }, raids);
 
@@ -870,6 +913,153 @@ async function bootstrap(): Promise<void> {
     getTradeDiscountBonus: () =>
       evaluateSettlementProgress(buildings, villagers, diplomacy).tradeDiscountBonus +
       playerStats.getSkillBonuses().tradeDiscountBonus,
+    getLivestockManager: () => livestock,
+    getBuildingsManager: () => buildings,
+    getPlayerStats: () => playerStats,
+    getTraderCount: () => villagers.getDutyCounts().traders,
+    getAvailableHandPushers: () =>
+      villagers
+        .getResidents()
+        .filter(
+          (v) =>
+            v.lifeStage === 'adult' &&
+            v.temporaryAllyTimer === undefined &&
+            (v.duty === 'trader' || v.duty === 'civilian') &&
+            v.activity !== 'trade_caravan',
+        ).length || 1,
+    getVillagerStageLabel: (villagerId) => {
+      const v = villagers.getById(villagerId);
+      return v ? `${v.name}: ${v.taskLabel}` : 'Preparing Cart…';
+    },
+    onCancelTradeOrder: (orderId) => {
+      if (diplomacy.cancelPlayerTradeOrder(orderId, livestock)) {
+        saveWorldToSlot('autosave');
+        inventoryUi.showToast('Cancelled trade order and released cart/animals.');
+      }
+    },
+    onBuyLivestock: (cityId, species) => {
+      const disc =
+        evaluateSettlementProgress(buildings, villagers, diplomacy).tradeDiscountBonus +
+        playerStats.getSkillBonuses().tradeDiscountBonus;
+      const res = livestock.buyAnimalFromCity(
+        species,
+        cityId,
+        inventory,
+        storage,
+        buildings,
+        isPlayerInTown(),
+        disc,
+        player.tx + 1.2,
+        player.ty + 1.2,
+      );
+      if (res.ok) {
+        livestock.sanitizePositions((tx, ty) => world.findSafeSpawnPosition(tx, ty));
+        saveWorldToSlot('autosave');
+      }
+      inventoryUi.showToast(res.message);
+    },
+    onSellLivestockLive: (cityId, animalId) => {
+      const res = livestock.sellAnimalDirect(animalId, cityId, true, inventory, storage, isPlayerInTown());
+      if (res.ok) {
+        player.mounted = Boolean(livestock.getMountedHorse());
+        diplomacy.adjustStanding(cityId, res.standingGain);
+        saveWorldToSlot('autosave');
+      }
+      inventoryUi.showToast(res.message);
+    },
+    onDispatchVillageCaravan: (cityId, animalIds) => {
+      const res = diplomacy.dispatchVillageCaravan(cityId, livestock, animalIds, buildings);
+      if (res.ok) {
+        player.mounted = Boolean(livestock.getMountedHorse());
+        saveWorldToSlot('autosave');
+      }
+      inventoryUi.showToast(res.message);
+    },
+    isPlayerNearCityOrCaravan: (cityId) => {
+      const spec = diplomacy.getCitySpec(cityId);
+      if (spec && Math.hypot(player.tx - spec.envoyTx, player.ty - spec.envoyTy) <= 8.5) return true;
+      return diplomacy.caravans.some(
+        (c) => c.cityId === cityId && c.direction !== 'outgoing' && Math.hypot(player.tx - c.tx, player.ty - c.ty) <= 8.5,
+      );
+    },
+    onToast: (msg) => inventoryUi.showToast(msg),
+  });
+
+  livestockUi = new LivestockUi(hudEl, livestock, buildings, inventory, storage, {
+    onToggleOpen: (open) => {
+      if (open) {
+        if (inventoryUi.isOpen) inventoryUi.setOpen(false);
+        if (buildingUi.isOpen) buildingUi.close();
+        if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
+        if (saveMenuUi.isOpen) saveMenuUi.setOpen(false);
+        if (storageUi.isOpen) storageUi.close();
+        if (craftingUi.isOpen) craftingUi.close();
+        if (mapUi.isOpen) mapUi.setOpen(false);
+        if (villageUi.isOpen) villageUi.close();
+        if (diplomacyUi.isOpen) diplomacyUi.close();
+        if (skillTreeUi.isOpen) skillTreeUi.close();
+        if (placementDefId) exitPlacementMode();
+      }
+      syncUiBlocking();
+    },
+    isInTown: isPlayerInTown,
+    onFeedAnimal: (animalId) => {
+      const a = livestock.getById(animalId);
+      if (!a) return;
+      const inTown = isPlayerInTown();
+      const feedId = LIVESTOCK_DEFS[a.species].feeds.find((fid) => storage.getAvailableCount(fid, inventory, inTown) > 0);
+      if (!feedId) {
+        inventoryUi.showToast('No matching feed available in Pack or Town Chests.');
+        return;
+      }
+      storage.consumeAvailable(feedId, 1, inventory, inTown);
+      livestock.feedAnimal(animalId, 20);
+      saveWorldToSlot('autosave');
+      inventoryUi.showToast(`Fed ${a.name} with ${getItemDef(feedId).name}!`);
+    },
+    onCollectProduce: (animalId) => {
+      const a = livestock.getById(animalId);
+      if (!a) return;
+      const got = livestock.collectProduce(animalId);
+      if (!got) return;
+      const left = inventory.addItem(got.itemId, got.count);
+      if (left > 0) storage.addItemToTownChests(got.itemId, left);
+      saveWorldToSlot('autosave');
+      inventoryUi.showToast(`Collected ${got.count}× ${getItemDef(got.itemId).name} from ${a.name}!`);
+    },
+    onSetAssignment: (animalId, assignment) => {
+      const res = livestock.setAssignment(animalId, assignment, buildings);
+      if (!res.ok && res.reason) {
+        inventoryUi.showToast(res.reason);
+      } else {
+        player.mounted = Boolean(livestock.getMountedHorse());
+        saveWorldToSlot('autosave');
+      }
+    },
+    onOpenSaddlebags: (animalId) => {
+      const a = livestock.getById(animalId);
+      if (!a) return;
+      const bagId = livestock.ensureSaddlebagChest(a, storage);
+      if (!bagId) return;
+      livestockUi.close();
+      storageUi.openFor(bagId);
+    },
+    onToggleMountHorse: (animalId) => {
+      if (livestock.mountedAnimalId === animalId) {
+        const h = livestock.dismountHorse();
+        player.mounted = false;
+        if (h) inventoryUi.showToast(`Dismounted ${h.name}.`);
+      } else {
+        const res = livestock.mountHorse(animalId);
+        if (res.ok && res.animal) {
+          player.mounted = true;
+          livestockUi.close();
+          inventoryUi.showToast(`Mounted ${res.animal.name}! Press Q to dismount.`);
+        } else if (res.reason) {
+          inventoryUi.showToast(res.reason);
+        }
+      }
+    },
     onToast: (msg) => inventoryUi.showToast(msg),
   });
 
@@ -885,6 +1075,7 @@ async function bootstrap(): Promise<void> {
         if (mapUi.isOpen) mapUi.setOpen(false);
         if (villageUi.isOpen) villageUi.close();
         if (diplomacyUi.isOpen) diplomacyUi.close();
+        if (livestockUi.isOpen) livestockUi.close();
         if (placementDefId) exitPlacementMode();
       }
       syncUiBlocking();
@@ -943,6 +1134,12 @@ async function bootstrap(): Promise<void> {
     setIsTransitioning: (t) => {
       isTransitioning = t;
     },
+    onBeforeEnterSubscene: () => {
+      if (livestock.getMountedHorse()) {
+        livestock.dismountHorse();
+        player.mounted = false;
+      }
+    },
   });
   const { caveScenes, enterBuilding, enterCave, exitCave } = scenes;
   runSceneFadeRef = scenes.runSceneFade;
@@ -966,6 +1163,8 @@ async function bootstrap(): Promise<void> {
     villagerRenderer,
     diplomacy,
     diplomacyRenderer,
+    livestock,
+    livestockRenderer,
     raids,
     defenseCombat,
     buildings,
@@ -984,6 +1183,7 @@ async function bootstrap(): Promise<void> {
     mapUi,
     villageUi,
     diplomacyUi,
+    livestockUi,
     skillTreeUi,
     getSaveMenuUi: () => saveMenuUi,
     registerStarterBuildings,
@@ -1184,6 +1384,7 @@ async function bootstrap(): Promise<void> {
     storage,
     villagers,
     diplomacy,
+    livestock,
     pickups,
     scenes,
     inventoryUi,
@@ -1194,6 +1395,7 @@ async function bootstrap(): Promise<void> {
     saveMenuUi: () => saveMenuUi,
     villageUi,
     diplomacyUi,
+    livestockUi,
     eatItemFromSlot,
     equipArmorFromSlot,
     recoverDroppedPack,
@@ -1297,7 +1499,8 @@ async function bootstrap(): Promise<void> {
         !craftingUi.isOpen &&
         !mapUi.isOpen &&
         !villageUi.isOpen &&
-        !diplomacyUi.isOpen
+        !diplomacyUi.isOpen &&
+        !livestockUi.isOpen
       ) {
         inventory.selectQuickbar(i);
       }
@@ -1312,7 +1515,8 @@ async function bootstrap(): Promise<void> {
       !craftingUi.isOpen &&
       !mapUi.isOpen &&
       !villageUi.isOpen &&
-      !diplomacyUi.isOpen
+      !diplomacyUi.isOpen &&
+      !livestockUi.isOpen
     ) {
       inventory.cycleQuickbar(dir);
     }
@@ -1329,6 +1533,18 @@ async function bootstrap(): Promise<void> {
     if (isTransitioning) return;
     diplomacyUi.toggle();
   });
+  input.onPress('KeyL', () => {
+    if (isTransitioning) return;
+    livestockUi.toggle();
+  });
+  input.onPress('KeyQ', () => {
+    if (isTransitioning || input.uiBlocking) return;
+    const h = livestock.dismountHorse();
+    if (h) {
+      player.mounted = false;
+      inventoryUi.showToast(`Dismounted ${h.name}.`);
+    }
+  });
   input.onPress('KeyT', () => {
     if (isTransitioning) return;
     skillTreeUi.toggle();
@@ -1338,6 +1554,7 @@ async function bootstrap(): Promise<void> {
     else if (skillTreeUi.isOpen) skillTreeUi.close();
     else if (mapUi.isOpen) mapUi.setOpen(false);
     else if (diplomacyUi.isOpen) diplomacyUi.close();
+    else if (livestockUi.isOpen) livestockUi.close();
     else if (villageUi.isOpen) villageUi.close();
     else if (storageUi.isOpen) storageUi.close();
     else if (craftingUi.isOpen) craftingUi.close();
@@ -1350,6 +1567,7 @@ async function bootstrap(): Promise<void> {
     else if (skillTreeUi.isOpen) skillTreeUi.close();
     else if (mapUi.isOpen) mapUi.setOpen(false);
     else if (diplomacyUi.isOpen) diplomacyUi.close();
+    else if (livestockUi.isOpen) livestockUi.close();
     else if (villageUi.isOpen) villageUi.close();
     else if (storageUi.isOpen) storageUi.close();
     else if (craftingUi.isOpen) craftingUi.close();
@@ -1358,7 +1576,7 @@ async function bootstrap(): Promise<void> {
     else inventoryUi.toggle();
   });
   input.onPress('KeyB', () => {
-    if (activeScene !== 'overworld' || isTransitioning || saveMenuUi.isOpen || storageUi.isOpen || craftingUi.isOpen || mapUi.isOpen || villageUi.isOpen || diplomacyUi.isOpen || skillTreeUi.isOpen) return;
+    if (activeScene !== 'overworld' || isTransitioning || saveMenuUi.isOpen || storageUi.isOpen || craftingUi.isOpen || mapUi.isOpen || villageUi.isOpen || diplomacyUi.isOpen || livestockUi.isOpen || skillTreeUi.isOpen) return;
     if (placementDefId) {
       exitPlacementMode();
       return;
@@ -1369,6 +1587,7 @@ async function bootstrap(): Promise<void> {
     if (placementDefId) exitPlacementMode();
     else if (skillTreeUi.isOpen) skillTreeUi.close();
     else if (diplomacyUi.isOpen) diplomacyUi.close();
+    else if (livestockUi.isOpen) livestockUi.close();
     else if (villageUi.isOpen) villageUi.close();
     else if (mapUi.isOpen) mapUi.setOpen(false);
     else if (storageUi.isOpen) storageUi.close();
@@ -1450,8 +1669,12 @@ async function bootstrap(): Promise<void> {
     const skillBonuses = playerStats.getSkillBonuses();
     const activeWorld = activeScene === 'cave' && activeCave ? activeCave : activeScene === 'overworld' ? world : activeInterior;
     const onPavedRoad = activeScene === 'overworld' && isPointOnPavedRoad(player.tx, player.ty, buildings);
+    const mountedHorse = activeScene === 'overworld' ? livestock.getMountedHorse() : null;
+    player.mounted = Boolean(mountedHorse);
+    const mountMult = mountedHorse ? (onPavedRoad ? 1.75 : 1.55) : onPavedRoad ? 1.3 : 1.0;
+    hud?.updateMountedStatus(mountedHorse ? mountedHorse.name : null);
     playerStats.update(dt);
-    player.update(dt, input, activeWorld, (onPavedRoad ? 1.3 : 1.0) * skillBonuses.moveSpeedMult);
+    player.update(dt, input, activeWorld, mountMult * skillBonuses.moveSpeedMult);
     inventoryUi.update(dt);
 
     const pPos = player.screenPos;
@@ -1475,6 +1698,7 @@ async function bootstrap(): Promise<void> {
       villageUi.isOpen ||
       storageUi.isOpen ||
       diplomacyUi.isOpen ||
+      livestockUi.isOpen ||
       skillTreeUi.isOpen;
     if (!combatPaused) {
       settlementSyncTimer -= dt;
@@ -1528,9 +1752,35 @@ async function bootstrap(): Promise<void> {
         inventoryUi.showToast(rEv.message);
       }
 
-      const diploEvents = diplomacy.update(dt, storage, settlementSnap.caravanIntervalMult);
+      const diploEvents = diplomacy.update(
+        dt,
+        storage,
+        settlementSnap.caravanIntervalMult,
+        livestock,
+        inventory,
+        buildings,
+        playerStats,
+      );
       for (const dEv of diploEvents) {
         inventoryUi.showToast(dEv.message);
+      }
+
+      const livestockEvents = livestock.update(
+        dt,
+        buildings,
+        ovPlayerTx,
+        ovPlayerTy,
+        (tx, ty, fromTx, fromTy) => world.resolveMovement(tx, ty, fromTx, fromTy, true),
+        (tx, ty) => isPointOnPavedRoad(tx, ty, buildings),
+        (villagerId) => {
+          const v = villagers.getById(villagerId);
+          return v ? { tx: v.tx, ty: v.ty } : null;
+        },
+      );
+      for (const lEv of livestockEvents) {
+        if (lEv.type === 'born' || lEv.type === 'matured') {
+          inventoryUi.showToast(lEv.message);
+        }
       }
 
       const raidContext: RaidCombatContext | undefined =
@@ -1673,6 +1923,8 @@ async function bootstrap(): Promise<void> {
           granaryBonusProduce: granaryCount > 0 ? 1 : 0,
           isOnRoad: (tx, ty) => isPointOnPavedRoad(tx, ty, buildings),
         },
+        livestock,
+        diplomacy,
       );
       hud?.updateRaidBanner(raids.getHudSnapshot(enemies));
       for (const ev of villagerEvents) {
@@ -1799,6 +2051,8 @@ async function bootstrap(): Promise<void> {
       );
       villagerRenderer.sync(villagers.villagers, elapsedSec, world.showDebugHitboxes);
       diplomacyRenderer.sync(currentBlueprint.neighborCities, diplomacy, elapsedSec, world.showDebugHitboxes);
+      world.syncTradeCartUsage(diplomacy, buildings);
+      livestockRenderer.sync(livestock.animals, livestock.mountedAnimalId, elapsedSec, world.showDebugHitboxes);
 
       pickups.update(dt, player.tx, player.ty, inventory, (label) => inventoryUi.showToast(label));
       player.updateShadowLight(env.shadowState);
@@ -1943,6 +2197,10 @@ async function bootstrap(): Promise<void> {
         const nearEnvoy = !blocked && !nearPack && !nearCaravan ? diplomacy.findNearbyEnvoy(player.tx, player.ty) : null;
         const nearVillager =
           !blocked && !nearPack && !nearCaravan && !nearEnvoy ? villagers.findNearbyVillager(player.tx, player.ty) : null;
+        const nearAnimal =
+          !blocked && !nearPack && !nearCaravan && !nearEnvoy && !nearVillager
+            ? livestock.findNearbyAnimal(player.tx, player.ty)
+            : null;
         const nearBanditGate =
           !blocked && !nearPack && !nearVillager ? world.findNearbyBanditGate(player.tx, player.ty) : null;
         const nearPlayerGate =
@@ -2022,6 +2280,25 @@ async function bootstrap(): Promise<void> {
           } else {
             inventoryUi.setInteractPrompt(`Talk to ${nearVillager.name}`, () => villageUi.openTalk(nearVillager.id));
           }
+        } else if (nearAnimal) {
+          const def = LIVESTOCK_DEFS[nearAnimal.species];
+          if (nearAnimal.isWild) {
+            const canTame = Boolean(selEntry && isFeedItemForSpecies(selEntry.stack.itemId, nearAnimal.species));
+            inventoryUi.setInteractPrompt(
+              canTame ? `Tame ${def.label} with ${selEntry!.def.name}` : `Wild ${def.label} (Hold Feed/Crop to Tame)`,
+              () => handleContextInteract(),
+            );
+          } else if (nearAnimal.produceReady && def.produceItem) {
+            inventoryUi.setInteractPrompt(`Collect ${getItemDef(def.produceItem).name} from ${nearAnimal.name}`, () =>
+              handleContextInteract(),
+            );
+          } else if (nearAnimal.species === 'donkey') {
+            inventoryUi.setInteractPrompt(`Open ${nearAnimal.name}'s Saddlebags`, () => handleContextInteract());
+          } else if (def.canRide && nearAnimal.lifeStage === 'adult') {
+            inventoryUi.setInteractPrompt(`Mount ${nearAnimal.name}`, () => handleContextInteract());
+          } else {
+            inventoryUi.setInteractPrompt(`Tend ${nearAnimal.name} (${def.label})`, () => livestockUi.open());
+          }
         } else if (nearBanditGate) {
           const isOpen = world.isGateOpen(nearBanditGate.id);
           inventoryUi.setInteractPrompt(
@@ -2081,6 +2358,8 @@ async function bootstrap(): Promise<void> {
               );
               storageUi.openFor(chest.id);
             });
+          } else if (isLivestockShelter(nearInst.defId) && nearInst.state === 'active' && nearInst.tier >= 1) {
+            inventoryUi.setInteractPrompt('Manage Barn & Livestock [L]', () => livestockUi.open());
           } else {
             const nextTier = buildings.getNextTierDef(nearInst);
             inventoryUi.setInteractPrompt(

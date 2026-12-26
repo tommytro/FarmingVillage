@@ -253,4 +253,12 @@ export function generateNeighboringCities(ctx: WorldGenContext): void {
       discoverRadius: 11.5,
     });
   }
+
+  // 4. Curved Inter-City Trade Roads connecting neighboring cities directly (0<->1, 1<->2, 2<->0)
+  for (let i = 0; i < neighborCities.length; i++) {
+    const a = neighborCities[i];
+    const b = neighborCities[(i + 1) % neighborCities.length];
+    const icSegs = buildCurvedRoad(ctx.rng, a.centerTx, a.centerTy + 4.0, b.centerTx, b.centerTy + 4.0, 0.85, 0.12);
+    for (const seg of icSegs) roads.push(seg);
+  }
 }

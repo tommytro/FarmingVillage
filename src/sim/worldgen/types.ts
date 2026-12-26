@@ -4,7 +4,7 @@ import type { ItemId } from '../items';
 import type { WorldPoiDef } from '../worldMapState';
 import type { SeededRng } from './math';
 
-export const WORLD_GEN_VERSION = 4;
+export const WORLD_GEN_VERSION = 5;
 export const DEFAULT_WORLD_WIDTH = 180;
 export const DEFAULT_WORLD_HEIGHT = 180;
 export const DEFAULT_WORLD_CENTER_TX = 90;
@@ -161,6 +161,15 @@ export interface EnemySpawnSpec {
   readonly ty: number;
 }
 
+export type WildAnimalSpecies = 'chicken' | 'sheep' | 'cow' | 'donkey' | 'horse';
+
+export interface WildAnimalSpawnSpec {
+  readonly id: string;
+  readonly species: WildAnimalSpecies;
+  readonly tx: number;
+  readonly ty: number;
+}
+
 export interface LootChestSpec {
   readonly id: string;
   readonly label: string;
@@ -246,6 +255,7 @@ export interface GeneratedWorldBlueprint {
   readonly structureProps: readonly BlueprintPropSpec[];
   readonly decorProps: readonly BlueprintPropSpec[];
   readonly enemySpawns: readonly EnemySpawnSpec[];
+  readonly wildAnimalSpawns: readonly WildAnimalSpawnSpec[];
   readonly lootChests: readonly LootChestSpec[];
   readonly captiveSpawn: CaptiveSpawnSpec;
   readonly caveEntrances: readonly CaveEntranceSpec[];
@@ -284,6 +294,7 @@ export interface WorldGenContext {
   readonly treeExclusionCircles: ExclusionCircle[];
   readonly treeExclusionBoxes: ExclusionBox[];
   readonly enemySpawns: EnemySpawnSpec[];
+  readonly wildAnimalSpawns: WildAnimalSpawnSpec[];
   readonly lootChests: LootChestSpec[];
   readonly caveEntrances: CaveEntranceSpec[];
   readonly neighborCities: NeighborCitySpec[];

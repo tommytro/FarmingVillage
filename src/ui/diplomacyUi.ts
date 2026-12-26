@@ -1,16 +1,29 @@
+import { getActiveMarketBuildings, type BuildingManager } from '../sim/buildings';
 import {
-  CITY_TRADE_OFFERS,
   DIPLOMATIC_GIFTS,
-  getEffectiveGiveCount,
-  STANCE_RANK,
   type DiplomaticGiftDef,
   type DiplomacyManager,
   type DiplomaticStance,
 } from '../sim/diplomacy';
 import type { PlayerInventory } from '../sim/inventory';
 import { getItemDef } from '../sim/items';
+import {
+  LIVESTOCK_DEFS,
+  LIVESTOCK_SPECIES_LIST,
+  type LivestockManager,
+  type LivestockSpecies,
+} from '../sim/livestock';
+import type { PlayerStats } from '../sim/playerStats';
 import type { StorageManager } from '../sim/storage';
+import {
+  getCityAvailableForTrade,
+  getRequestRemaining,
+  TRADABLE_MARKET_ITEMS,
+  VAST_SUPPLY_PLAYER_THRESHOLD,
+} from '../sim/tradeEconomy';
 import type { CityId } from '../sim/worldGen';
+
+export type DiplomacyTabId = 'market' | 'requests' | 'diplomacy';
 
 export interface DiplomacyUiCallbacks {
   onToggleOpen: (open: boolean) => void;
@@ -23,19 +36,32 @@ export interface DiplomacyUiCallbacks {
   onCallAlliedAid: (cityId: CityId) => void;
   onAmbushCaravan: (caravanId: string) => void;
   getTradeDiscountBonus?: () => number;
+  getLivestockManager?: () => LivestockManager;
+  getBuildingsManager?: () => BuildingManager;
+  getPlayerStats?: () => PlayerStats;
+  getTraderCount?: () => number;
+  getAvailableHandPushers?: () => number;
+  getVillagerStageLabel?: (villagerId: string) => string;
+  onCancelTradeOrder?: (orderId: string) => void;
+  onBuyLivestock?: (cityId: CityId, species: LivestockSpecies) => void;
+  onSellLivestockLive?: (cityId: CityId, animalId: string) => void;
+  onDispatchVillageCaravan?: (cityId: CityId, animalIds: string[]) => void;
+  isPlayerNearCityOrCaravan?: (cityId: CityId) => boolean;
   onToast: (message: string) => void;
 }
 
 const STANCE_DIALOGUE: Record<DiplomaticStance, string> = {
-  allied: '"Our banners fly beside yours, friend! Call on our Vanguard or trade at allied rates anytime."',
+  allied: '"Our banners fly beside yours, friend! Call on our Vanguard or trade from our surplus anytime."',
   friendly: '"Welcome back, neighbor. Your steady trade and defense of the roads have earned our trust."',
-  neutral: '"State your business plainly. Fair barter builds good roads — and better friends."',
+  neutral: '"State your business plainly. Fair scarcity pricing builds honest roads between our towns."',
   hostile: '"We have no friendship for raiders or oathbreakers! Send peace reparations if you seek truce."',
 };
 
 /**
- * Charming Clear-Sky Highland 40 Diplomacy, Neighboring Cities & Barter Trade Hall Modal
- * (`K` hotkey, HUD `Diplo [K]` button, or `[E]` beside any City Envoy / Visiting Trade Caravan).
+ * Charming Clear-Sky Highland 40 3-Tab Market Exchange, City Requests & Diplomacy Hall (`[K]`):
+ *  - Tab 1: **Market Exchange** (request real surplus goods from neighboring cities, priced purely by scarcity)
+ *  - Tab 2: **City Requests & Market Chest** (fulfill real city requests with NPC-loaded Trade Carts + stocking rules)
+ *  - Tab 3: **Diplomacy & Livestock** (envoys, real city warehouse inspector, gifts, allied aid, surplus caravans, livestock)
  */
 export class DiplomacyUi {
   isOpen = false;
@@ -47,11 +73,14 @@ export class DiplomacyUi {
 
   private readonly backdropEl: HTMLElement;
   private readonly metaEl: HTMLElement;
-  private readonly cityListEl: HTMLElement;
-  private readonly detailEl: HTMLElement;
+  private readonly tabsEl: HTMLElement;
+  private readonly contentEl: HTMLElement;
 
+  private activeTab: DiplomacyTabId = 'market';
   private selectedCityId: CityId = 'oakhaven';
   private activeCaravanId: string | null = null;
+  private selectedSellIds = new Set<string>();
+  private orderQtyByKey = new Map<string, number>();
 
   constructor(
     root: HTMLElement,
@@ -77,7 +106,7 @@ export class DiplomacyUi {
     const header = document.createElement('div');
     header.className = 'inv-modal-header';
     const titleWrap = document.createElement('div');
-    titleWrap.innerHTML = `<div class="inv-modal-title">Highland Diplomacy &amp; Trade Hall</div>`;
+    titleWrap.innerHTML = `<div class="inv-modal-title">Highland Market &amp; Diplomacy Hall</div>`;
     this.metaEl = document.createElement('div');
     this.metaEl.className = 'inv-capacity-badge';
     titleWrap.appendChild(this.metaEl);
@@ -89,17 +118,13 @@ export class DiplomacyUi {
     closeBtn.addEventListener('click', () => this.close());
     header.append(titleWrap, closeBtn);
 
-    const body = document.createElement('div');
-    body.className = 'diplo-body-grid';
+    this.tabsEl = document.createElement('div');
+    this.tabsEl.className = 'diplo-tabs-bar';
 
-    this.cityListEl = document.createElement('div');
-    this.cityListEl.className = 'diplo-city-list';
+    this.contentEl = document.createElement('div');
+    this.contentEl.className = 'diplo-tab-content';
 
-    this.detailEl = document.createElement('div');
-    this.detailEl.className = 'diplo-detail-col';
-
-    body.append(this.cityListEl, this.detailEl);
-    card.append(header, body);
+    card.append(header, this.tabsEl, this.contentEl);
     this.backdropEl.appendChild(card);
     root.appendChild(this.backdropEl);
 
@@ -119,7 +144,8 @@ export class DiplomacyUi {
     else this.open();
   }
 
-  open(): void {
+  open(tab: DiplomacyTabId = 'market'): void {
+    this.activeTab = tab;
     this.activeCaravanId = null;
     const specs = this.diplomacy.getCitySpecs();
     if (specs.length > 0 && !specs.some((c) => c.id === this.selectedCityId)) {
@@ -134,6 +160,7 @@ export class DiplomacyUi {
   openForCity(cityId: CityId, caravanId?: string): void {
     this.selectedCityId = cityId;
     this.activeCaravanId = caravanId ?? null;
+    this.activeTab = 'diplomacy';
     this.isOpen = true;
     this.backdropEl.classList.remove('hidden');
     this.render();
@@ -148,17 +175,450 @@ export class DiplomacyUi {
     this.callbacks.onToggleOpen(false);
   }
 
+  private scarcityBadgeClass(label: string): string {
+    switch (label) {
+      case 'Vast Surplus':
+        return 'scarcity-vast';
+      case 'Abundant':
+        return 'scarcity-abundant';
+      case 'Balanced':
+        return 'scarcity-balanced';
+      case 'Tight':
+        return 'scarcity-tight';
+      case 'Scarce':
+        return 'scarcity-scarce';
+      default:
+        return 'scarcity-critical';
+    }
+  }
+
   render(): void {
     const specs = this.diplomacy.getCitySpecs();
+    const buildings = this.callbacks.getBuildingsManager?.();
+    const livestock = this.callbacks.getLivestockManager?.();
+    const playerStats = this.callbacks.getPlayerStats?.();
+    const coins = playerStats?.coins ?? 0;
+    const marketsBuilt = buildings ? getActiveMarketBuildings(buildings).length : 0;
+    const cartsTotal = buildings ? this.diplomacy.getTotalBuiltTradeCartCount(buildings) : 0;
+    const cartsIdle = buildings ? this.diplomacy.getIdleTradeCartIds(buildings).length : 0;
+    const draft = livestock?.getAvailableDraftAnimals() ?? { donkeys: [], horses: [] };
+    const traderCount = this.callbacks.getTraderCount?.() ?? 0;
+    const openReqs = this.diplomacy.getOpenRequests().length;
+
+    this.metaEl.textContent =
+      `Coins: ${coins} · Market Chests: ${marketsBuilt} · Carts: ${cartsIdle}/${cartsTotal} idle · Free Draft: ${draft.donkeys.length} Donkeys, ${draft.horses.length} Horses · Traders: ${traderCount} · Active Caravans: ${this.diplomacy.caravans.length}`;
+
+    // Tabs Bar
+    this.tabsEl.innerHTML = '';
+    const tabs: Array<{ id: DiplomacyTabId; label: string }> = [
+      { id: 'market', label: 'Market Exchange' },
+      { id: 'requests', label: `City Requests (${openReqs}) & Market Chest` },
+      { id: 'diplomacy', label: 'Diplomacy & Livestock' },
+    ];
+    for (const t of tabs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `pixel-btn diplo-tab-btn${this.activeTab === t.id ? ' active' : ''}`;
+      btn.textContent = t.label;
+      btn.addEventListener('click', () => {
+        this.activeTab = t.id;
+        this.render();
+      });
+      this.tabsEl.appendChild(btn);
+    }
+
+    this.contentEl.innerHTML = '';
+    if (specs.length === 0) {
+      this.contentEl.innerHTML = `<div class="village-empty-note">No neighboring cities found in this world.</div>`;
+      return;
+    }
+
+    if (this.activeTab === 'market') {
+      this.renderMarketExchangeTab(specs, buildings, playerStats);
+    } else if (this.activeTab === 'requests') {
+      this.renderRequestsAndChestTab(buildings, livestock);
+    } else {
+      this.renderDiplomacyTab(specs, buildings, livestock, playerStats);
+    }
+  }
+
+  private renderMarketExchangeTab(
+    specs: ReturnType<DiplomacyManager['getCitySpecs']>,
+    buildings: BuildingManager | undefined,
+    playerStats: PlayerStats | undefined,
+  ): void {
+    const marketsBuilt = buildings ? getActiveMarketBuildings(buildings).length : 0;
+    if (marketsBuilt === 0) {
+      const warn = document.createElement('div');
+      warn.className = 'diplo-warning-box';
+      warn.innerHTML = `<strong>Build a Market Depot Chest first!</strong> Open the Build Menu (<strong>B</strong>) and build a <strong>Market Depot Chest</strong> to receive deliveries requested from neighboring cities.`;
+      this.contentEl.appendChild(warn);
+    }
+
+    const intro = document.createElement('div');
+    intro.className = 'diplo-city-sub';
+    intro.textContent =
+      'Every listing below comes strictly from a city’s REAL surplus above reserve. Fees depend solely on scarcity (local surplus & regional demand) — never hardcoded rarity.';
+    this.contentEl.appendChild(intro);
+
+    const marketStock = buildings ? this.storage.getMarketStockCounts(buildings) : {};
+    const discountBonus = this.callbacks.getTradeDiscountBonus?.() ?? 0;
+    const list = document.createElement('div');
+    list.className = 'diplo-trade-list';
+
+    let offerCount = 0;
+    for (const city of specs) {
+      const stance = this.diplomacy.getStance(city.id);
+      if (stance === 'hostile') continue;
+      const eco = this.diplomacy.getCityEconomy(city.id);
+      for (const itemId of TRADABLE_MARKET_ITEMS) {
+        const avail = getCityAvailableForTrade(eco, itemId);
+        if (avail <= 0) continue;
+        offerCount++;
+        const def = getItemDef(itemId);
+        const quote = this.diplomacy.quoteItem(itemId, city.id, 'buy_from_city', marketStock, discountBonus);
+        const key = `${city.id}:${itemId}`;
+        const curQty = Math.max(1, Math.min(avail, this.orderQtyByKey.get(key) ?? Math.min(5, avail)));
+        const totalFee = quote.unitFee * curQty;
+        const canAfford = (playerStats?.coins ?? 0) >= totalFee && marketsBuilt > 0 && Boolean(buildings && playerStats);
+
+        const row = document.createElement('div');
+        row.className = 'diplo-trade-row';
+        row.innerHTML = `
+          <div class="diplo-trade-info">
+            <div class="diplo-trade-title">
+              <img class="diplo-mini-icon" src="${def.iconPath}" alt="" />
+              <strong>${def.name}</strong>
+              <span class="inv-cat-tag">${city.name}</span>
+              <span class="scarcity-pill ${this.scarcityBadgeClass(quote.scarcityLabel)}" title="${quote.explanation}">${quote.scarcityLabel}</span>
+            </div>
+            <div class="diplo-trade-io">
+              <span>Surplus: <strong>${avail}</strong></span>
+              <span>Fee: <strong>${quote.unitFee}</strong> Coins/ea</span>
+              <span class="diplo-city-sub" title="${quote.explanation}">(${quote.scarcityMult.toFixed(2)}×)</span>
+            </div>
+          </div>
+        `;
+
+        const controls = document.createElement('div');
+        controls.className = 'diplo-qty-controls';
+        for (const preset of [1, 5, 10]) {
+          const val = Math.min(avail, preset);
+          const qBtn = document.createElement('button');
+          qBtn.type = 'button';
+          qBtn.className = `pixel-btn diplo-qty-btn${curQty === val ? ' active' : ''}`;
+          qBtn.textContent = `${val}`;
+          qBtn.addEventListener('click', () => {
+            this.orderQtyByKey.set(key, val);
+            this.render();
+          });
+          controls.appendChild(qBtn);
+        }
+        const maxBtn = document.createElement('button');
+        maxBtn.type = 'button';
+        maxBtn.className = `pixel-btn diplo-qty-btn${curQty === avail ? ' active' : ''}`;
+        maxBtn.textContent = 'Max';
+        maxBtn.addEventListener('click', () => {
+          this.orderQtyByKey.set(key, avail);
+          this.render();
+        });
+        controls.appendChild(maxBtn);
+
+        const reqBtn = document.createElement('button');
+        reqBtn.type = 'button';
+        reqBtn.className = `pixel-btn${canAfford ? ' bld-btn-primary ready' : ''}`;
+        reqBtn.disabled = !canAfford;
+        reqBtn.textContent = `Request (${totalFee}c)`;
+        reqBtn.addEventListener('click', () => {
+          if (!buildings || !playerStats) return;
+          const res = this.diplomacy.requestGoodsFromCity(
+            city.id,
+            itemId,
+            curQty,
+            playerStats,
+            buildings,
+            this.storage,
+            discountBonus,
+          );
+          this.callbacks.onTradeExecuted(res.message);
+        });
+        controls.appendChild(reqBtn);
+        row.appendChild(controls);
+        list.appendChild(row);
+      }
+    }
+
+    if (offerCount === 0) {
+      list.innerHTML = `<div class="village-empty-note">All cities are currently keeping their goods in reserve. Check back after their next production cycle!</div>`;
+    }
+    this.contentEl.appendChild(list);
+  }
+
+  private renderRequestsAndChestTab(
+    buildings: BuildingManager | undefined,
+    livestock: LivestockManager | undefined,
+  ): void {
+    const marketsBuilt = buildings ? getActiveMarketBuildings(buildings).length : 0;
+    const cartsTotal = buildings ? this.diplomacy.getTotalBuiltTradeCartCount(buildings) : 0;
+    const cartsIdle = buildings ? this.diplomacy.getIdleTradeCartIds(buildings).length : 0;
+    const marketStock = buildings ? this.storage.getMarketStockCounts(buildings) : {};
+    const discountBonus = this.callbacks.getTradeDiscountBonus?.() ?? 0;
+    const maxHandPushers = Math.max(1, this.callbacks.getAvailableHandPushers?.() ?? 1);
+
+    if (marketsBuilt === 0 || cartsTotal === 0) {
+      const warn = document.createElement('div');
+      warn.className = 'diplo-warning-box';
+      const missing: string[] = [];
+      if (marketsBuilt === 0) missing.push('a Market Depot Chest');
+      if (cartsTotal === 0) missing.push('a Wooden Trade Cart');
+      warn.innerHTML = `<strong>Build ${missing.join(' &amp; ')} first!</strong> Open the Build Menu (<strong>B</strong>) to construct them before NPCs can fulfill City Requests.`;
+      this.contentEl.appendChild(warn);
+    }
+
+    // Active Staging & Queued Orders Strip (shows live Fetching Cart / Hitching Animals / Loading / Cancel!)
+    if (this.diplomacy.pendingPlayerOrders.length > 0) {
+      const stageHead = document.createElement('div');
+      stageHead.className = 'inv-section-label';
+      stageHead.textContent = `Active Staging & Queued Orders (${this.diplomacy.pendingPlayerOrders.length})`;
+      this.contentEl.appendChild(stageHead);
+
+      const stageList = document.createElement('div');
+      stageList.className = 'diplo-trade-list';
+      for (const order of this.diplomacy.pendingPlayerOrders) {
+        const destName = this.diplomacy.getCitySpec(order.destCityId)?.name ?? order.destCityId;
+        const manifestText = order.items.map((it) => `${it.count}× ${getItemDef(it.itemId).name}`).join(' + ');
+        const stageText = order.assignedVillagerId
+          ? (this.callbacks.getVillagerStageLabel?.(order.assignedVillagerId) ?? 'Preparing Cart…')
+          : 'Waiting for available Trader/Villager…';
+        const modeTag = order.handPushed
+          ? 'HAND-PUSH'
+          : `${order.stagedAnimalIds?.length ?? 0} ANIMAL${(order.stagedAnimalIds?.length ?? 0) === 1 ? '' : 'S'}`;
+        const sRow = document.createElement('div');
+        sRow.className = 'diplo-caravan-box';
+        sRow.innerHTML = `
+          <div>
+            <strong>${manifestText} → ${destName}</strong>
+            <span class="inv-cat-tag">${modeTag}</span>
+            ${order.autoTriggered ? '<span class="diplo-gain-pill">AUTO</span>' : ''}
+            <div class="diplo-city-sub">${stageText}</div>
+          </div>
+        `;
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'pixel-btn bld-btn-danger';
+        cancelBtn.textContent = 'Cancel';
+        cancelBtn.addEventListener('click', () => {
+          this.callbacks.onCancelTradeOrder?.(order.id);
+          this.render();
+        });
+        sRow.appendChild(cancelBtn);
+        stageList.appendChild(sRow);
+      }
+      this.contentEl.appendChild(stageList);
+    }
+
+    // Per-City Mixed-Cargo Bundle Bars (shown when a city has 2+ ready open requests!)
+    const openReqs = this.diplomacy.getOpenRequests();
+    const byCity = new Map<CityId, typeof openReqs[number][]>();
+    for (const r of openReqs) {
+      const list = byCity.get(r.requesterCityId) ?? [];
+      list.push(r);
+      byCity.set(r.requesterCityId, list);
+    }
+    for (const [cityId, reqs] of byCity.entries()) {
+      const stance = this.diplomacy.getStance(cityId);
+      if (stance === 'hostile' || !buildings || !livestock) continue;
+      const readyReqs = reqs.filter((r) => {
+        const unq = getRequestRemaining(r) - this.diplomacy.getQueuedQtyForRequest(r.id);
+        return unq > 0 && (marketStock[r.itemId] ?? 0) > 0;
+      });
+      if (readyReqs.length < 2 || cartsIdle === 0 || marketsBuilt === 0) continue;
+      const cityName = this.diplomacy.getCitySpec(cityId)?.name ?? cityId;
+      const summaryItems = readyReqs
+        .map((r) => `${Math.min(getRequestRemaining(r) - this.diplomacy.getQueuedQtyForRequest(r.id), marketStock[r.itemId] ?? 0)}× ${getItemDef(r.itemId).name}`)
+        .join(' + ');
+      const bundleBox = document.createElement('div');
+      bundleBox.className = 'diplo-caravan-box';
+      bundleBox.innerHTML = `
+        <div>
+          <strong>Mixed-Cargo Bundle → ${cityName}</strong>
+          <div class="diplo-city-sub">${summaryItems} (packs together on 1 hitched cart, or splits across hand-pushers!)</div>
+        </div>
+      `;
+      const bundleBtn = document.createElement('button');
+      bundleBtn.type = 'button';
+      bundleBtn.className = 'pixel-btn village-primary-btn';
+      bundleBtn.textContent = `Bundle & Dispatch (${readyReqs.length})`;
+      bundleBtn.addEventListener('click', () => {
+        const res = this.diplomacy.queueCityBundleOrder(
+          cityId,
+          buildings,
+          this.storage,
+          livestock,
+          readyReqs.map((r) => r.id),
+          false,
+          maxHandPushers,
+        );
+        this.callbacks.onTradeExecuted(res.message);
+      });
+      bundleBox.appendChild(bundleBtn);
+      this.contentEl.appendChild(bundleBox);
+    }
+
+    const reqHead = document.createElement('div');
+    reqHead.className = 'inv-section-label';
+    reqHead.textContent = `Open City Requests (Auto-dispatches only on Vast Supply ≥ ${VAST_SUPPLY_PLAYER_THRESHOLD} in Market Chest)`;
+    this.contentEl.appendChild(reqHead);
+
+    const reqList = document.createElement('div');
+    reqList.className = 'diplo-trade-list';
+    if (openReqs.length === 0) {
+      reqList.innerHTML = `<div class="village-empty-note">No cities currently have open shortfall requests.</div>`;
+    } else {
+      for (const req of openReqs) {
+        const city = this.diplomacy.getCitySpec(req.requesterCityId);
+        const cityName = city?.name ?? req.requesterCityId;
+        const stance = this.diplomacy.getStance(req.requesterCityId);
+        const def = getItemDef(req.itemId);
+        const rem = getRequestRemaining(req);
+        const queuedQty = this.diplomacy.getQueuedQtyForRequest(req.id);
+        const unqueuedRem = Math.max(0, rem - queuedQty);
+        const haveMarket = marketStock[req.itemId] ?? 0;
+        const quote = this.diplomacy.quoteItem(req.itemId, req.requesterCityId, 'sell_to_city', marketStock, discountBonus);
+        const plan =
+          buildings && livestock
+            ? this.diplomacy.previewRequestLogistics(req, buildings, this.storage, livestock, maxHandPushers)
+            : null;
+        const canQueue =
+          unqueuedRem > 0 &&
+          stance !== 'hostile' &&
+          marketsBuilt > 0 &&
+          cartsIdle > 0 &&
+          haveMarket > 0;
+
+        const row = document.createElement('div');
+        row.className = 'diplo-trade-row';
+        row.innerHTML = `
+          <div class="diplo-trade-info">
+            <div class="diplo-trade-title">
+              <img class="diplo-mini-icon" src="${def.iconPath}" alt="" />
+              <strong>${cityName} needs ${rem}× ${def.name}</strong>
+              <span class="scarcity-pill ${this.scarcityBadgeClass(quote.scarcityLabel)}" title="${quote.explanation}">${quote.scarcityLabel}</span>
+              ${queuedQty > 0 ? `<span class="inv-cat-tag">${queuedQty} QUEUED</span>` : ''}
+              ${haveMarket >= VAST_SUPPLY_PLAYER_THRESHOLD ? '<span class="diplo-gain-pill">AUTO (Vast Supply)</span>' : ''}
+            </div>
+            <div class="diplo-trade-io">
+              <span>Pays <strong>${quote.unitFee}</strong> Coins/ea</span>
+              <span class="${haveMarket > 0 ? 'have-ok' : 'have-short'}">Market Chest: <strong>${haveMarket}</strong></span>
+              <span class="diplo-city-sub">${plan ? (plan.ok ? plan.summary : plan.reason) : ''}</span>
+            </div>
+          </div>
+        `;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `pixel-btn${canQueue ? ' bld-btn-primary ready' : ''}`;
+        btn.disabled = !canQueue;
+        btn.textContent = unqueuedRem <= 0
+          ? 'All Queued'
+          : stance === 'hostile'
+            ? 'Hostile'
+            : marketsBuilt === 0
+              ? 'Need Market'
+              : cartsIdle === 0
+                ? 'Need Cart'
+                : haveMarket <= 0
+                  ? 'Stock Chest'
+                  : 'Dispatch NPC';
+        btn.addEventListener('click', () => {
+          if (!buildings) return;
+          const res = this.diplomacy.queuePlayerTradeOrder(
+            req.id,
+            buildings,
+            this.storage,
+            false,
+            livestock,
+            maxHandPushers,
+          );
+          this.callbacks.onTradeExecuted(res.message);
+        });
+        row.appendChild(btn);
+        reqList.appendChild(row);
+      }
+    }
+    this.contentEl.appendChild(reqList);
+
+    // NPC Market Chest Stocking Rules
+    const rulesHead = document.createElement('div');
+    rulesHead.className = 'inv-section-label';
+    rulesHead.textContent = 'NPC Market Chest Stocking Rules (Traders haul Town Chest excess into Market Chest)';
+    this.contentEl.appendChild(rulesHead);
+
+    const rulesGrid = document.createElement('div');
+    rulesGrid.className = 'diplo-rules-grid';
+    for (const itemId of TRADABLE_MARKET_ITEMS) {
+      const def = getItemDef(itemId);
+      const townCount = this.storage.getTownChestItemCount(itemId);
+      const mktCount = marketStock[itemId] ?? 0;
+      const existing = this.diplomacy.getMarketStockRules().find((r) => r.itemId === itemId);
+      const enabled = existing?.enabled ?? false;
+      const keep = existing?.keepInTown ?? 10;
+
+      const cell = document.createElement('div');
+      cell.className = `diplo-rule-cell${enabled ? ' enabled' : ''}`;
+      cell.innerHTML = `
+        <div class="diplo-rule-top">
+          <img class="diplo-mini-icon" src="${def.iconPath}" alt="" />
+          <strong>${def.name}</strong>
+          <span class="diplo-city-sub">T:${townCount} · M:${mktCount}</span>
+        </div>
+      `;
+      const select = document.createElement('select');
+      select.className = 'diplo-rule-select';
+      const opts = [
+        { val: 'off', label: 'Off' },
+        { val: '0', label: 'Stock All (Keep 0)' },
+        { val: '5', label: 'Keep 5 in Town' },
+        { val: '10', label: 'Keep 10 in Town' },
+        { val: '20', label: 'Keep 20 in Town' },
+      ];
+      for (const o of opts) {
+        const op = document.createElement('option');
+        op.value = o.val;
+        op.textContent = o.label;
+        if (!enabled && o.val === 'off') op.selected = true;
+        if (enabled && o.val === String(keep)) op.selected = true;
+        select.appendChild(op);
+      }
+      select.addEventListener('change', () => {
+        if (select.value === 'off') this.diplomacy.setMarketStockRule(itemId, false, keep);
+        else this.diplomacy.setMarketStockRule(itemId, true, Number(select.value));
+      });
+      cell.appendChild(select);
+      rulesGrid.appendChild(cell);
+    }
+    this.contentEl.appendChild(rulesGrid);
+  }
+
+  private renderDiplomacyTab(
+    specs: ReturnType<DiplomacyManager['getCitySpecs']>,
+    buildings: BuildingManager | undefined,
+    livestock: LivestockManager | undefined,
+    playerStats: PlayerStats | undefined,
+  ): void {
     const inTown = this.callbacks.isInTown();
     const raidActive = this.callbacks.isRaidActive();
-    const activeCaravanCount = this.diplomacy.caravans.length;
-    this.metaEl.textContent = `Cities: ${specs.length} · Active Caravans: ${activeCaravanCount} · Pulling from: ${inTown ? 'Pack + Town Chests' : 'Pack Only'}`;
+    const discountBonus = this.callbacks.getTradeDiscountBonus?.() ?? 0;
 
-    // Left Column: City Cards
-    this.cityListEl.innerHTML = '';
+    const body = document.createElement('div');
+    body.className = 'diplo-body-grid';
+    const cityListEl = document.createElement('div');
+    cityListEl.className = 'diplo-city-list';
+    const detailEl = document.createElement('div');
+    detailEl.className = 'diplo-detail-col';
+
     for (const city of specs) {
       const st = this.diplomacy.getCityState(city.id);
+      const eco = this.diplomacy.getCityEconomy(city.id);
       const stance = this.diplomacy.getStance(city.id);
       const discovered = this.callbacks.isCityDiscovered(city.id);
       const pct = Math.round(((st.standing + 100) / 200) * 100);
@@ -171,7 +631,7 @@ export class DiplomacyUi {
           <strong>${city.name}</strong>
           <span class="stance-pill stance-${stance}">${stance.toUpperCase()}</span>
         </div>
-        <div class="diplo-city-sub">${city.title}</div>
+        <div class="diplo-city-sub">${city.title} · ${eco.coins} Coins</div>
         <div class="diplo-city-meta">
           <span>${city.compassLabel}${discovered ? ' · Discovered' : ' · Unexplored'}</span>
           <strong>${st.standing >= 0 ? `+${st.standing}` : st.standing}</strong>
@@ -185,23 +645,16 @@ export class DiplomacyUi {
         this.activeCaravanId = null;
         this.render();
       });
-      this.cityListEl.appendChild(card);
+      cityListEl.appendChild(card);
     }
 
-    // Right Column: Selected City Detail
     const city = this.diplomacy.getCitySpec(this.selectedCityId) ?? specs[0];
-    this.detailEl.innerHTML = '';
-    if (!city) {
-      this.detailEl.innerHTML = `<div class="village-empty-note">No neighboring cities found in this world.</div>`;
-      return;
-    }
-
     const st = this.diplomacy.getCityState(city.id);
+    const eco = this.diplomacy.getCityEconomy(city.id);
     const stance = this.diplomacy.getStance(city.id);
     const portrait =
       city.envoyGender === 'female' ? '/assets/sprites/villager_female_se.png' : '/assets/sprites/villager_male_se.png';
 
-    // Envoy Header Card
     const envoyBox = document.createElement('div');
     envoyBox.className = 'diplo-envoy-box';
     envoyBox.innerHTML = `
@@ -211,51 +664,74 @@ export class DiplomacyUi {
       <div class="diplo-envoy-text">
         <div class="village-roster-name-row">
           <strong>${city.envoyName}</strong>
-          <span class="inv-cat-tag">${city.name} Envoy</span>
+          <span class="inv-cat-tag">${city.name} Envoy · ${eco.coins} Coins</span>
           <span class="stance-pill stance-${stance}">${stance.toUpperCase()} (${st.standing >= 0 ? `+${st.standing}` : st.standing})</span>
         </div>
         <div class="diplo-dialogue">${STANCE_DIALOGUE[stance]}</div>
       </div>
     `;
-    this.detailEl.appendChild(envoyBox);
+    detailEl.appendChild(envoyBox);
 
-    // Optional Caravan Road Actions Strip
+    // Optional Visiting Caravan Road Actions
     const caravan = this.activeCaravanId
       ? this.diplomacy.caravans.find((c) => c.id === this.activeCaravanId && c.cityId === city.id)
       : undefined;
     if (caravan) {
+      const cBox = document.createElement('div');
+      cBox.className = 'diplo-caravan-box';
       const cargoHtml = caravan.cargo
         .map((it) => `${it.count}× ${getItemDef(it.itemId).name}`)
         .join(' · ');
-      const cBox = document.createElement('div');
-      cBox.className = 'diplo-caravan-box';
       cBox.innerHTML = `
         <div>
-          <strong>📦 Visiting ${caravan.cityName} Trade Caravan</strong>
-          <div class="diplo-city-sub">Cargo: ${cargoHtml}</div>
+          <strong>Visiting ${caravan.cityName} ${caravan.isSurplusPeddler ? 'Surplus Caravan' : 'Caravan'}</strong>
+          <div class="diplo-city-sub">Cargo: ${cargoHtml || 'Empty (Delivered)'}</div>
         </div>
       `;
+      const btnGroup = document.createElement('div');
+      btnGroup.className = 'diplo-actions-row';
+      if (caravan.isSurplusPeddler && buildings && playerStats && caravan.cargo.length > 0 && stance !== 'hostile') {
+        const slot = caravan.cargo[0];
+        const quote = this.diplomacy.quoteItem(slot.itemId, city.id, 'buy_from_city', this.storage.getMarketStockCounts(buildings), discountBonus);
+        const buyBtn = document.createElement('button');
+        buyBtn.type = 'button';
+        buyBtn.className = 'pixel-btn bld-btn-primary ready';
+        buyBtn.textContent = `Buy 1 ${getItemDef(slot.itemId).name} (${quote.unitFee}c)`;
+        buyBtn.disabled = playerStats.coins < quote.unitFee;
+        buyBtn.addEventListener('click', () => {
+          const res = this.diplomacy.buyFromSurplusCaravan(
+            caravan.id,
+            slot.itemId,
+            1,
+            playerStats,
+            buildings,
+            this.storage,
+            this.inventory,
+            discountBonus,
+          );
+          this.callbacks.onTradeExecuted(res.message);
+        });
+        btnGroup.appendChild(buyBtn);
+      }
       const ambushBtn = document.createElement('button');
       ambushBtn.type = 'button';
       ambushBtn.className = 'pixel-btn bld-btn-danger';
-      ambushBtn.textContent = 'Ambush Caravan (-45)';
+      ambushBtn.textContent = 'Ambush (-45)';
       ambushBtn.addEventListener('click', () => {
         this.callbacks.onAmbushCaravan(caravan.id);
         this.activeCaravanId = null;
         this.close();
       });
-      cBox.appendChild(ambushBtn);
-      this.detailEl.appendChild(cBox);
+      btnGroup.appendChild(ambushBtn);
+      cBox.appendChild(btnGroup);
+      detailEl.appendChild(cBox);
     }
 
-    // Diplomatic Actions (Gifts / Peace Reparations / Allied Aid / Declare Rivalry)
+    // Diplomatic Actions
     const actionsLabel = document.createElement('div');
     actionsLabel.className = 'inv-section-label';
-    actionsLabel.textContent =
-      stance === 'hostile'
-        ? 'Peace Reparations & Diplomacy'
-        : 'Diplomatic Gifts & Alliance Actions';
-    this.detailEl.appendChild(actionsLabel);
+    actionsLabel.textContent = stance === 'hostile' ? 'Peace Reparations & Diplomacy' : 'Diplomatic Gifts & Alliance Actions';
+    detailEl.appendChild(actionsLabel);
 
     const giftRow = document.createElement('div');
     giftRow.className = 'diplo-actions-row';
@@ -267,20 +743,13 @@ export class DiplomacyUi {
       btn.className = 'pixel-btn';
       btn.disabled = have < gift.count;
       btn.innerHTML = `<img class="diplo-mini-icon" src="${def.iconPath}" alt="" /> ${gift.count} ${def.name} (+${gift.standingGain})`;
-      btn.title = `${gift.label} — costs ${gift.count} ${def.name} (have ${have})`;
       btn.addEventListener('click', () => {
-        const res = this.diplomacy.sendGift(
-          city.id,
-          gift.id as DiplomaticGiftDef['id'],
-          this.inventory,
-          this.storage,
-          inTown,
-        );
+        const res = this.diplomacy.sendGift(city.id, gift.id as DiplomaticGiftDef['id'], this.inventory, this.storage, inTown);
         this.callbacks.onGiftSent(res.message);
       });
       giftRow.appendChild(btn);
     }
-    this.detailEl.appendChild(giftRow);
+    detailEl.appendChild(giftRow);
 
     const stanceRow = document.createElement('div');
     stanceRow.className = 'diplo-actions-row';
@@ -290,12 +759,12 @@ export class DiplomacyUi {
     aidBtn.disabled = stance !== 'allied' || st.alliedAidCooldownSec > 0;
     aidBtn.textContent =
       stance !== 'allied'
-        ? 'Allied Aid (Requires Allied 60+)'
+        ? 'Allied Aid (Allied 60+)'
         : st.alliedAidCooldownSec > 0
           ? `Allied Aid (${Math.ceil(st.alliedAidCooldownSec)}s)`
           : raidActive
             ? 'Call Allied Vanguard (2 Guards!)'
-            : 'Request Allied Supply Cache';
+            : 'Request Real Surplus Supplies';
     aidBtn.addEventListener('click', () => this.callbacks.onCallAlliedAid(city.id));
     stanceRow.appendChild(aidBtn);
 
@@ -307,70 +776,126 @@ export class DiplomacyUi {
       rivalBtn.addEventListener('click', () => this.callbacks.onDeclareRivalry(city.id));
       stanceRow.appendChild(rivalBtn);
     }
-    this.detailEl.appendChild(stanceRow);
+    detailEl.appendChild(stanceRow);
 
-    // Barter Trade Hall
-    const tradeLabel = document.createElement('div');
-    tradeLabel.className = 'inv-section-label';
-    tradeLabel.textContent =
-      stance === 'allied'
-        ? 'Barter Trade Hall (Allied -25% Cost Discount!)'
-        : stance === 'friendly'
-          ? 'Barter Trade Hall (Friendly -15% Cost Discount!)'
-          : stance === 'hostile'
-            ? 'Barter Trade Hall (Closed — Restore Peace First)'
-            : 'Barter Trade Hall';
-    this.detailEl.appendChild(tradeLabel);
+    // Real City Warehouse Stock Inspector
+    const stockHead = document.createElement('div');
+    stockHead.className = 'inv-section-label';
+    stockHead.textContent = `${city.name} Real Warehouse Stock (Surplus = Stock above Reserve)`;
+    detailEl.appendChild(stockHead);
 
-    const tradeList = document.createElement('div');
-    tradeList.className = 'diplo-trade-list';
-    for (const offer of CITY_TRADE_OFFERS[city.id]) {
-      const giveDef = getItemDef(offer.giveItem);
-      const recDef = getItemDef(offer.receiveItem);
-      const needCount = getEffectiveGiveCount(offer, stance, this.callbacks.getTradeDiscountBonus?.() ?? 0);
-      const have = this.storage.getAvailableCount(offer.giveItem, this.inventory, inTown);
-      const stanceOk = !offer.minStance || STANCE_RANK[stance] >= STANCE_RANK[offer.minStance];
-      const canTrade = stance !== 'hostile' && stanceOk && have >= needCount;
-
-      const row = document.createElement('div');
-      row.className = `diplo-trade-row${!stanceOk || stance === 'hostile' ? ' locked' : ''}`;
-      row.innerHTML = `
-        <div class="diplo-trade-info">
-          <div class="diplo-trade-title">
-            <strong>${offer.label}</strong>
-            <span class="diplo-gain-pill">+${offer.standingGain} Standing</span>
-            ${offer.minStance ? `<span class="inv-cat-tag">${offer.minStance.toUpperCase()}+</span>` : ''}
-          </div>
-          <div class="diplo-trade-io">
-            <span class="${have >= needCount ? 'have-ok' : 'have-short'}">
-              <img class="diplo-mini-icon" src="${giveDef.iconPath}" alt="" /> ${needCount} ${giveDef.name}
-            </span>
-            <span>→</span>
-            <span class="receive-col">
-              <img class="diplo-mini-icon" src="${recDef.iconPath}" alt="" /> ${offer.receiveCount} ${recDef.name}
-            </span>
-          </div>
-        </div>
-      `;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `pixel-btn${canTrade ? ' bld-btn-primary ready' : ''}`;
-      btn.disabled = !canTrade;
-      btn.textContent = stance === 'hostile' ? 'Hostile' : !stanceOk ? 'Locked' : 'Trade';
-      btn.addEventListener('click', () => {
-        const res = this.diplomacy.executeBarterTrade(
-          city.id,
-          offer.id,
-          this.inventory,
-          this.storage,
-          inTown,
-          this.callbacks.getTradeDiscountBonus?.() ?? 0,
-        );
-        this.callbacks.onTradeExecuted(res.message);
-      });
-      row.appendChild(btn);
-      tradeList.appendChild(row);
+    const stockGrid = document.createElement('div');
+    stockGrid.className = 'diplo-stock-grid';
+    for (const s of this.diplomacy.getCityStockSummary(city.id)) {
+      const def = getItemDef(s.itemId);
+      const chip = document.createElement('div');
+      chip.className = `diplo-stock-chip${s.available > 0 ? ' surplus' : s.stock < s.reserve ? ' short' : ''}`;
+      chip.title = `${def.name}: ${s.stock} in stock, ${s.reserve} reserved (${s.available} available to trade)`;
+      chip.innerHTML = `<img class="diplo-mini-icon" src="${def.iconPath}" alt="" /> <span>${s.stock}/${s.reserve}</span>`;
+      stockGrid.appendChild(chip);
     }
-    this.detailEl.appendChild(tradeList);
+    detailEl.appendChild(stockGrid);
+
+    // Livestock Market
+    if (livestock) {
+      const mktLabel = document.createElement('div');
+      mktLabel.className = 'inv-section-label';
+      mktLabel.textContent = 'Livestock Market';
+      detailEl.appendChild(mktLabel);
+
+      const buyOffers = LIVESTOCK_SPECIES_LIST.flatMap((sp) => {
+        const def = LIVESTOCK_DEFS[sp];
+        const offer = def.buyOffers.find((o) => o.cityId === city.id);
+        return offer ? [{ def, offer }] : [];
+      });
+      if (buyOffers.length > 0) {
+        const buyRow = document.createElement('div');
+        buyRow.className = 'diplo-actions-row';
+        for (const { def, offer } of buyOffers) {
+          const itemDef = getItemDef(offer.payItem);
+          const cost = Math.max(1, Math.round(offer.payCount * Math.max(0.55, 1 - discountBonus)));
+          const have = this.storage.getAvailableCount(offer.payItem, this.inventory, inTown);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `pixel-btn${stance !== 'hostile' && have >= cost ? ' bld-btn-primary ready' : ''}`;
+          btn.disabled = stance === 'hostile' || have < cost;
+          btn.textContent = `Buy ${def.label} (${cost} ${itemDef.name})`;
+          btn.addEventListener('click', () => this.callbacks.onBuyLivestock?.(city.id, def.species));
+          buyRow.appendChild(btn);
+        }
+        detailEl.appendChild(buyRow);
+      }
+
+      const sellable = livestock
+        .getOwnedAnimals()
+        .filter((a) => a.lifeStage === 'adult' && !a.inTransitCaravanId);
+      if (sellable.length > 0) {
+        const nearCityOrCaravan = Boolean(this.callbacks.isPlayerNearCityOrCaravan?.(city.id) || this.activeCaravanId);
+        const routeBar = document.createElement('div');
+        routeBar.className = 'diplo-caravan-box';
+        const chosenIds = Array.from(this.selectedSellIds).filter((id) => {
+          const a = livestock.getById(id);
+          return a && a.owned && a.lifeStage === 'adult' && !a.inTransitCaravanId;
+        });
+        routeBar.innerHTML = `<div><strong>Sell Raised Livestock</strong><div class="diplo-city-sub">Select adult animals to drive to ${city.name}</div></div>`;
+        const dispatchBtn = document.createElement('button');
+        dispatchBtn.type = 'button';
+        dispatchBtn.className = `pixel-btn${stance !== 'hostile' && chosenIds.length > 0 ? ' village-primary-btn' : ''}`;
+        dispatchBtn.disabled = stance === 'hostile' || chosenIds.length === 0;
+        dispatchBtn.textContent = `Dispatch Drive (${chosenIds.length})`;
+        dispatchBtn.addEventListener('click', () => {
+          this.callbacks.onDispatchVillageCaravan?.(city.id, chosenIds);
+          this.selectedSellIds.clear();
+          this.render();
+        });
+        routeBar.appendChild(dispatchBtn);
+        detailEl.appendChild(routeBar);
+
+        const sellList = document.createElement('div');
+        sellList.className = 'diplo-trade-list';
+        for (const a of sellable) {
+          const reward = LIVESTOCK_DEFS[a.species].sellRewards[city.id];
+          const rDef = getItemDef(reward.itemId);
+          const isFollowing = a.assignment === 'follow_player';
+          const selected = this.selectedSellIds.has(a.id);
+          const sRow = document.createElement('div');
+          sRow.className = 'diplo-trade-row';
+          sRow.innerHTML = `
+            <div class="diplo-trade-info">
+              <div class="diplo-trade-title"><strong>${a.name} (${LIVESTOCK_DEFS[a.species].label})</strong></div>
+              <div class="diplo-trade-io"><span>Pays up to ${reward.count}× ${rDef.name}${isFollowing && nearCityOrCaravan ? ' (+25% Live!)' : ''} from city surplus</span></div>
+            </div>
+          `;
+          if (isFollowing && nearCityOrCaravan && stance !== 'hostile') {
+            const liveBtn = document.createElement('button');
+            liveBtn.type = 'button';
+            liveBtn.className = 'pixel-btn bld-btn-primary ready';
+            liveBtn.textContent = 'Sell Live (+25%)';
+            liveBtn.addEventListener('click', () => {
+              this.selectedSellIds.delete(a.id);
+              this.callbacks.onSellLivestockLive?.(city.id, a.id);
+            });
+            sRow.appendChild(liveBtn);
+          } else {
+            const pickBtn = document.createElement('button');
+            pickBtn.type = 'button';
+            pickBtn.className = `pixel-btn${selected ? ' village-primary-btn' : ''}`;
+            pickBtn.disabled = stance === 'hostile';
+            pickBtn.textContent = selected ? 'Selected ✓' : 'Select';
+            pickBtn.addEventListener('click', () => {
+              if (this.selectedSellIds.has(a.id)) this.selectedSellIds.delete(a.id);
+              else this.selectedSellIds.add(a.id);
+              this.render();
+            });
+            sRow.appendChild(pickBtn);
+          }
+          sellList.appendChild(sRow);
+        }
+        detailEl.appendChild(sellList);
+      }
+    }
+
+    body.append(cityListEl, detailEl);
+    this.contentEl.appendChild(body);
   }
 }

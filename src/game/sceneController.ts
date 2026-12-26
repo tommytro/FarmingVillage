@@ -45,6 +45,7 @@ export interface SceneControllerDeps {
   setActiveInterior: (i: InteriorScene) => void;
   getIsTransitioning: () => boolean;
   setIsTransitioning: (t: boolean) => void;
+  onBeforeEnterSubscene?: () => void;
 }
 
 export function createSceneController(deps: SceneControllerDeps) {
@@ -137,6 +138,7 @@ export function createSceneController(deps: SceneControllerDeps) {
   const enterBuilding = (doorway: BuildingDoorway) => {
     const targetInterior = deps.interiors.get(doorway.interiorId);
     if (!targetInterior) return;
+    deps.onBeforeEnterSubscene?.();
     runSceneFade(() => {
       deps.setActiveScene('interior');
       deps.setActiveDoorway(doorway);
@@ -169,6 +171,7 @@ export function createSceneController(deps: SceneControllerDeps) {
 
   const enterCave = (entrance: CaveEntranceSpec) => {
     const caveScene = getOrCreateCaveScene(entrance);
+    deps.onBeforeEnterSubscene?.();
     runSceneFade(() => {
       deps.setActiveScene('cave');
       deps.setActiveDoorway(null);

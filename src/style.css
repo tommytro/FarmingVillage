@@ -2238,6 +2238,141 @@ body {
   border-color: #dce8f8;
 }
 
+.hud-coins-badge {
+  font-size: 10px;
+  font-weight: 700;
+  color: #f6d878;
+  background: #3a2f18;
+  border: 1px solid #9a7c38;
+  padding: 1px 5px;
+  margin-left: 4px;
+  white-space: nowrap;
+}
+
+.diplo-tabs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 0 8px;
+  border-bottom: 1px solid #4a4d50;
+}
+
+.diplo-tab-btn.active {
+  border-color: var(--amber);
+  background: #423722;
+  color: #f6d878;
+}
+
+.diplo-tab-content {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  max-height: 62vh;
+  padding-top: 8px;
+}
+
+.diplo-warning-box {
+  background: rgba(94, 48, 32, 0.72);
+  border: 1px solid #c2784a;
+  color: #f6e6c8;
+  padding: 7px 10px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.diplo-qty-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.diplo-qty-btn {
+  padding: 2px 6px;
+  font-size: 10px;
+}
+
+.diplo-qty-btn.active {
+  border-color: var(--amber);
+  color: #f6d878;
+}
+
+.scarcity-pill {
+  font-size: 9px;
+  padding: 1px 5px;
+  border: 1px solid #4a4d50;
+  font-weight: 700;
+}
+.scarcity-pill.scarcity-vast { background: #264836; color: #7ef0a6; border-color: #468a5e; }
+.scarcity-pill.scarcity-abundant { background: #2d4730; color: #b8e082; border-color: #5a7f42; }
+.scarcity-pill.scarcity-balanced { background: #2d3c4c; color: #c8ddf0; border-color: #4678a8; }
+.scarcity-pill.scarcity-tight { background: #4c3c22; color: #f6d878; border-color: #9e7c36; }
+.scarcity-pill.scarcity-scarce { background: #563226; color: #f09e70; border-color: #b05c38; }
+.scarcity-pill.scarcity-critical { background: #582224; color: #ff8e88; border-color: #c24a44; }
+
+.diplo-rules-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 6px;
+}
+
+.diplo-rule-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 7px;
+  background: rgba(24, 28, 34, 0.78);
+  border: 1px solid #3c4048;
+  font-size: 10px;
+}
+
+.diplo-rule-cell.enabled {
+  border-color: #72a44c;
+  background: rgba(34, 48, 32, 0.72);
+}
+
+.diplo-rule-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  justify-content: space-between;
+}
+
+.diplo-rule-select {
+  background: #1a1c20;
+  color: var(--ivory);
+  border: 1px solid #4a4d50;
+  font-family: inherit;
+  font-size: 10px;
+  padding: 2px 4px;
+}
+
+.diplo-stock-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.diplo-stock-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  padding: 2px 6px;
+  background: rgba(24, 28, 34, 0.78);
+  border: 1px solid #3c4048;
+  color: var(--parchment);
+}
+.diplo-stock-chip.surplus { border-color: #5a8c4a; color: #d6f0b0; }
+.diplo-stock-chip.short { border-color: #a84e42; color: #f4a498; }
+
+.village-duty-btn.duty-trader.active {
+  background: #5c441c;
+  border-color: #eab444;
+  color: #f6d878;
+}
+
 /* Per-Villager Guard / Soldier Duty Assignment Buttons */
 .village-duty-bar {
   display: flex;
@@ -2267,6 +2402,12 @@ body {
 .village-duty-btn.duty-civilian.active {
   background: #4e7b3c;
   border-color: #b0d676;
+  color: #f5f2e0;
+}
+
+.village-duty-btn.duty-rancher.active {
+  background: #749c4c;
+  border-color: #eab444;
   color: #f5f2e0;
 }
 

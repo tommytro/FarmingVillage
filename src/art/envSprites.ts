@@ -35,6 +35,11 @@ export type EnvPropKind =
   | 'blacksmithForge'
   | 'granary'
   | 'pavedRoad'
+  | 'chickenCoop'
+  | 'livestockBarn'
+  | 'horseStable'
+  | 'marketChest'
+  | 'tradeCart'
   | 'banditTreasureChest'
   | 'caveEntranceMossy'
   | 'caveEntranceCrag'
@@ -88,6 +93,11 @@ export interface EnvTextureSet {
   blacksmithForge: Texture;
   granary: Texture;
   pavedRoad: Texture;
+  chickenCoop: Texture;
+  livestockBarn: Texture;
+  horseStable: Texture;
+  marketChest: Texture;
+  tradeCart: Texture;
   banditTreasureChest: Texture;
   caveEntranceMossy: Texture;
   caveEntranceCrag: Texture;
@@ -363,6 +373,27 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
   // TEMP: dedicated timber longhouse sprite pending image-generator quota reset
   const timberLonghouse = buildSpriteTextureFromImage(atlas.smallHouse, {
     winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
+  // TEMP: dedicated livestock shelter sprites pending image-generator quota reset
+  const chickenCoop = buildSpriteTextureFromImage(atlas.chickenCoop, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+  const livestockBarn = buildSpriteTextureFromImage(atlas.livestockBarn, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+  const horseStable = buildSpriteTextureFromImage(atlas.horseStable, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+  // TEMP: dedicated market chest & trade cart sprites pending image-generator quota reset
+  const marketChest = buildSpriteTextureFromImage(atlas.marketChest, {
+    groundContactAO: true,
+  });
+  const tradeCart = buildSpriteTextureFromImage(atlas.tradeCart, {
     groundContactAO: true,
   });
 
@@ -940,6 +971,41 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
       maxCastHeight: 2,
       southShadowDepth: 1,
     }),
+    chickenCoop: buildGroundShadowAsset(atlas.chickenCoop, 0.5, 0.86, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.2,
+      maxCastHeight: 120,
+      southShadowDepth: 10,
+    }),
+    livestockBarn: buildGroundShadowAsset(atlas.livestockBarn, 0.5, 0.86, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.2,
+      maxCastHeight: 168,
+      southShadowDepth: 12,
+    }),
+    horseStable: buildGroundShadowAsset(atlas.horseStable, 0.5, 0.86, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.2,
+      maxCastHeight: 132,
+      southShadowDepth: 11,
+    }),
+    marketChest: buildGroundShadowAsset(atlas.marketChest, 0.5, 0.84, {
+      mode: 'grounded',
+      sunDx: 0.34,
+      sunDy: 0.18,
+      maxCastHeight: 24,
+      southShadowDepth: 5,
+    }),
+    tradeCart: buildGroundShadowAsset(atlas.tradeCart, 0.5, 0.82, {
+      mode: 'grounded',
+      sunDx: 0.34,
+      sunDy: 0.18,
+      maxCastHeight: 36,
+      southShadowDepth: 6,
+    }),
     banditTreasureChest: buildGroundShadowAsset(atlas.banditTreasureChest, 0.5, 0.88, {
       mode: 'grounded',
       sunDx: 0.34,
@@ -1022,6 +1088,11 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     blacksmithForge,
     granary,
     pavedRoad,
+    chickenCoop,
+    livestockBarn,
+    horseStable,
+    marketChest,
+    tradeCart,
     banditTreasureChest,
     caveEntranceMossy,
     caveEntranceCrag,

@@ -30,6 +30,8 @@ export interface VillageUiCallbacks {
   onMarryVillager?: (villagerId: string, partnerId: string) => void;
   onHaveChild?: (villagerId: string) => void;
   getSettlementSnapshot?: () => SettlementSnapshot;
+  getLivestockSummary?: () => { owned: number; sheltered: number; capacity: number; haulBonus: number };
+  onOpenLivestock?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -203,10 +205,12 @@ export class VillageUi {
 
     const wallCount = this.buildings.getAll().filter((b) => isDefenseBuilding(b.defId) && b.tier >= 1).length;
     const duties = this.villagers.getDutyCounts();
+    const herd = this.callbacks.getLivestockSummary?.();
     const raidsNote = this.raids ? ` · Defenses: ${wallCount} · Raids Repelled: ${this.raids.raidsDefended}` : '';
-    const dutyNote = ` · Guards: ${duties.guards} · Soldiers: ${duties.soldiers}`;
+    const dutyNote = ` · Ranchers: ${duties.ranchers} · Traders: ${duties.traders} · Guards: ${duties.guards} · Soldiers: ${duties.soldiers}`;
+    const herdNote = herd ? ` · Herd: ${herd.owned} (${herd.sheltered}/${herd.capacity} sheltered${herd.haulBonus > 0 ? `, +${herd.haulBonus} haul` : ''})` : '';
     const bedsDetail = `Beds: ${housing.totalBeds} (Homes ${housing.familyHomeBeds} · Dwellings ${housing.groupDwellingBeds} · Shops ${housing.shopQuartersBeds}${housing.bonusBeds > 0 ? ` · +${housing.bonusBeds}` : ''}) · Free Homes: ${housing.availableFamilyHomes}`;
-    this.boardMetaEl.textContent = `Residents: ${residents.length} · ${bedsDetail}${dutyNote}${raidsNote}${visitors.length > 0 ? ` · ${visitors.length} Visitor Waiting!` : ''}`;
+    this.boardMetaEl.textContent = `Residents: ${residents.length} · ${bedsDetail}${dutyNote}${herdNote}${raidsNote}${visitors.length > 0 ? ` · ${visitors.length} Visitor Waiting!` : ''}`;
 
     if (settlement) {
       const next = settlement.nextTier;
@@ -287,6 +291,7 @@ export class VillageUi {
         const trait = VILLAGER_TRAITS[v.trait];
         const bLvl = getRoleLevel(v.roleSkills.build);
         const fLvl = getRoleLevel(v.roleSkills.farm);
+        const lLvl = getRoleLevel(v.roleSkills.livestock);
         const gLvl = getRoleLevel(v.roleSkills.gather);
         const mLvl = getRoleLevel(v.roleSkills.mine);
         const grdLvl = getRoleLevel(v.roleSkills.guard);
@@ -320,6 +325,7 @@ export class VillageUi {
               <div class="village-skills-mini">
                 <span>Build: ${bLvl.rankName}</span>
                 <span>Farm: ${fLvl.rankName}</span>
+                ${v.roleSkills.livestock > 0 ? `<span>Livestock: ${lLvl.rankName}</span>` : ''}
                 <span>Gather: ${gLvl.rankName}</span>
                 <span>Mine: ${mLvl.rankName}</span>
                 <span>Guard: ${grdLvl.rankName}</span>
@@ -327,7 +333,7 @@ export class VillageUi {
               ${
                 v.status === 'resident' && v.temporaryAllyTimer === undefined && v.lifeStage === 'adult'
                   ? `<div class="village-duty-bar" data-vid="${v.id}">
-                      ${(['civilian', 'guard', 'soldier'] as VillagerDuty[])
+                      ${(['civilian', 'rancher', 'trader', 'guard', 'soldier'] as VillagerDuty[])
                         .map(
                           (d) =>
                             `<button type="button" class="village-duty-btn duty-${d}${v.duty === d ? ' active' : ''}" data-duty="${d}" title="${VILLAGER_DUTY_META[d].description}">${VILLAGER_DUTY_META[d].label}</button>`,
@@ -461,6 +467,8 @@ export class VillageUi {
     const skills: Array<[string, number]> = [
       ['Builder', v.roleSkills.build],
       ['Farmer', v.roleSkills.farm],
+      ['Rancher', v.roleSkills.livestock],
+      ['Trader', v.roleSkills.trade],
       ['Forester', v.roleSkills.gather],
       ['Guard', v.roleSkills.guard],
       ['Healer', v.roleSkills.healer],
@@ -490,7 +498,7 @@ export class VillageUi {
             v.status === 'resident' && v.temporaryAllyTimer === undefined
               ? v.lifeStage === 'adult'
                 ? `<div class="village-duty-bar talk-duty-bar">
-                    ${(['civilian', 'guard', 'soldier'] as VillagerDuty[])
+                    ${(['civilian', 'rancher', 'trader', 'guard', 'soldier'] as VillagerDuty[])
                       .map(
                         (d) =>
                           `<button type="button" class="village-duty-btn duty-${d}${v.duty === d ? ' active' : ''}" data-duty="${d}" title="${VILLAGER_DUTY_META[d].description}">${VILLAGER_DUTY_META[d].label}</button>`,

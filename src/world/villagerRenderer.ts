@@ -6,6 +6,7 @@ import type { VillagerGender, VillagerRecord } from '../sim/villagers';
 
 interface VillagerVisual {
   sprite: Sprite;
+  cartSprite?: Sprite;
 }
 
 /**
@@ -15,12 +16,16 @@ interface VillagerVisual {
  */
 export class VillagerRenderer {
   private readonly textures: Record<VillagerGender, { se: Texture; ne: Texture }>;
+  private readonly cartTex: Texture;
   private readonly visuals = new Map<string, VillagerVisual>();
   private readonly overlayGfx = new Graphics();
   private hostLayer: Container;
 
   constructor(atlas: RawImageAtlas, hostLayer: Container) {
     this.hostLayer = hostLayer;
+    this.cartTex = buildSpriteTextureFromImage(atlas.tradeCart, {
+      shadow: { rx: 13, ry: 5.5, offsetX: 0, offsetY: -1, alpha: 0.3 },
+    });
     this.textures = {
       female: {
         se: buildSpriteTextureFromImage(atlas.villagerFemaleSE, {
@@ -52,6 +57,9 @@ export class VillagerRenderer {
       if (!layer.children.includes(vis.sprite)) {
         layer.addChild(vis.sprite);
       }
+      if (vis.cartSprite && !layer.children.includes(vis.cartSprite)) {
+        layer.addChild(vis.cartSprite);
+      }
     }
   }
 
@@ -64,13 +72,21 @@ export class VillagerRenderer {
     this.overlayGfx.clear();
 
     const filtered = villagers.filter((v) =>
-      caveIdFilter === null ? !v.inCaveId : v.inCaveId === caveIdFilter,
+      v.activity === 'trade_caravan'
+        ? false
+        : caveIdFilter === null
+          ? !v.inCaveId
+          : v.inCaveId === caveIdFilter,
     );
     const activeIds = new Set(filtered.map((v) => v.id));
     for (const [id, vis] of this.visuals) {
       if (!activeIds.has(id)) {
         vis.sprite.removeFromParent();
         vis.sprite.destroy();
+        if (vis.cartSprite) {
+          vis.cartSprite.removeFromParent();
+          vis.cartSprite.destroy();
+        }
         this.visuals.delete(id);
       }
     }
@@ -104,12 +120,46 @@ export class VillagerRenderer {
           v.activity === 'gather_return' ||
           v.activity === 'cave_travel_to' ||
           v.activity === 'cave_return' ||
+          v.activity === 'livestock_collect' ||
+          v.activity === 'livestock_feed' ||
+          v.activity === 'livestock_tend' ||
+          v.activity === 'trade_fetch_cart' ||
+          v.activity === 'trade_hitch_animals' ||
+          v.activity === 'trade_load_cart' ||
+          v.activity === 'market_stock_pickup' ||
+          v.activity === 'market_stock_deliver' ||
           v.activity === 'guard_fight' ||
           (caveIdFilter === null && Math.hypot(v.targetTx - v.tx, v.targetTy - v.ty) > 0.35));
       const bob = isMoving ? Math.abs(Math.sin(v.walkPhase)) * 1.9 : v.activity === 'cave_mine_inside' ? Math.abs(Math.sin(timeSec * 6.5)) * 1.4 : 0;
       vis.sprite.x = Math.round(pos.x);
       vis.sprite.y = Math.round(pos.y - bob);
       vis.sprite.zIndex = isoDepth(drawTx, drawTy, 0, 18);
+
+      // Show physical rolled/pushed Trade Cart right in front of the NPC during staging!
+      const showPushedCart =
+        caveIdFilter === null && (v.activity === 'trade_hitch_animals' || v.activity === 'trade_load_cart');
+      if (showPushedCart) {
+        if (!vis.cartSprite) {
+          const cs = new Sprite(this.cartTex);
+          cs.anchor.set(0.5, 0.8);
+          cs.tint = 0xf0dec4;
+          this.hostLayer.addChild(cs);
+          vis.cartSprite = cs;
+        }
+        const fwdDx = v.facing === 'SE' ? 0.85 : v.facing === 'NW' ? -0.85 : 0;
+        const fwdDy = v.facing === 'SW' ? 0.85 : v.facing === 'NE' ? -0.85 : 0;
+        const ctx = drawTx + fwdDx * 0.88;
+        const cty = drawTy + fwdDy * 0.88;
+        const cPos = tileToScreen(ctx, cty, 0);
+        const cBob = Math.abs(Math.sin(v.walkPhase + 0.4)) * 1.1;
+        vis.cartSprite.visible = true;
+        vis.cartSprite.scale.set(flipX ? -0.62 : 0.62, 0.62);
+        vis.cartSprite.x = Math.round(cPos.x);
+        vis.cartSprite.y = Math.round(cPos.y - cBob);
+        vis.cartSprite.zIndex = isoDepth(ctx, cty, 0, 17);
+      } else if (vis.cartSprite) {
+        vis.cartSprite.visible = false;
+      }
 
       vis.sprite.tint =
         v.hitFlashTimer > 0
@@ -124,14 +174,26 @@ export class VillagerRenderer {
 
       const headY = Math.round(pos.y - 48);
 
-      // 0. Duty Crest for Assigned Village Guards (Cobalt Shield) & Garrison Soldiers (Crimson/Amber Crest)
-      if (v.status === 'resident' && (v.duty === 'guard' || v.duty === 'soldier') && !v.carryItem) {
+      // 0. Duty Crest for Assigned Ranchers, Traders, Guards & Soldiers
+      if (
+        v.status === 'resident' &&
+        (v.duty === 'guard' || v.duty === 'soldier' || v.duty === 'rancher' || v.duty === 'trader') &&
+        !v.carryItem
+      ) {
         const cx = Math.round(pos.x);
         const cy = headY - 6;
         if (v.duty === 'soldier') {
           this.overlayGfx.poly([cx, cy - 5, cx + 5, cy, cx, cy + 5, cx - 5, cy]).fill({ color: PALETTE.ink });
           this.overlayGfx.poly([cx, cy - 3, cx + 3, cy, cx, cy + 3, cx - 3, cy]).fill({ color: 0xc24a44 });
           this.overlayGfx.rect(cx - 1, cy - 1, 2, 2).fill({ color: PALETTE.amberBase });
+        } else if (v.duty === 'rancher') {
+          this.overlayGfx.poly([cx, cy - 5, cx + 5, cy, cx, cy + 5, cx - 5, cy]).fill({ color: PALETTE.ink });
+          this.overlayGfx.poly([cx, cy - 3, cx + 3, cy, cx, cy + 3, cx - 3, cy]).fill({ color: 0x72a44c });
+          this.overlayGfx.rect(cx - 1, cy - 1, 2, 2).fill({ color: PALETTE.amberBase });
+        } else if (v.duty === 'trader') {
+          this.overlayGfx.poly([cx, cy - 5, cx + 5, cy, cx, cy + 5, cx - 5, cy]).fill({ color: PALETTE.ink });
+          this.overlayGfx.poly([cx, cy - 3, cx + 3, cy, cx, cy + 3, cx - 3, cy]).fill({ color: 0xeab444 });
+          this.overlayGfx.rect(cx - 1, cy - 1, 2, 2).fill({ color: PALETTE.ivory });
         } else {
           this.overlayGfx.rect(cx - 4, cy - 4, 8, 8).fill({ color: PALETTE.ink });
           this.overlayGfx.rect(cx - 3, cy - 3, 6, 6).fill({ color: 0x4678a8 });

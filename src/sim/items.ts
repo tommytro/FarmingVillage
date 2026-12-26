@@ -65,7 +65,13 @@ export type ItemId =
   | 'red_mushroom'
   | 'root_stew'
   | 'berry_tart'
-  | 'roasted_meat';
+  | 'roasted_meat'
+  | 'animal_feed'
+  | 'fresh_egg'
+  | 'wool_fleece'
+  | 'fresh_milk'
+  | 'highland_cheese'
+  | 'highland_omelet';
 
 export const ITEM_DEFS: Record<ItemId, ItemDef> = {
   hand_axe: {
@@ -438,6 +444,58 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     iconPath: '/assets/icons/icon_roasted_meat.png',
     description: 'Sizzling oak-seared highland steak garnished with woodland herbs. Restores substantial health.',
     healAmount: 45,
+  },
+  animal_feed: {
+    id: 'animal_feed',
+    name: 'Animal Feed',
+    category: 'resource',
+    maxStack: 99,
+    iconPath: '/assets/icons/icon_wheat.png', // TEMP: pending image-generator quota reset
+    description: 'Balanced highland grain & root mix for feeding or taming any farm animal.',
+  },
+  fresh_egg: {
+    id: 'fresh_egg',
+    name: 'Fresh Farm Egg',
+    category: 'consumable',
+    maxStack: 50,
+    iconPath: '/assets/icons/icon_turnip.png', // TEMP: pending image-generator quota reset
+    description: 'Warm speckled egg gathered from a Highland Chicken. Cook over the campfire into a Highland Omelet.',
+    healAmount: 10,
+  },
+  wool_fleece: {
+    id: 'wool_fleece',
+    name: 'Highland Wool Fleece',
+    category: 'resource',
+    maxStack: 50,
+    iconPath: '/assets/icons/icon_spider_silk.png', // TEMP: pending image-generator quota reset
+    description: 'Soft, thick sheep fleece prized by weavers, neighboring cities, and satchel makers.',
+  },
+  fresh_milk: {
+    id: 'fresh_milk',
+    name: 'Fresh Highland Milk',
+    category: 'consumable',
+    maxStack: 30,
+    iconPath: '/assets/icons/icon_slime_gel.png', // TEMP: pending image-generator quota reset
+    description: 'Rich, creamy milk from a Highland Cow. Simmer over a campfire to make Highland Cheese.',
+    healAmount: 20,
+  },
+  highland_cheese: {
+    id: 'highland_cheese',
+    name: 'Highland Cheese',
+    category: 'consumable',
+    maxStack: 30,
+    iconPath: '/assets/icons/icon_berry_tart.png', // TEMP: pending image-generator quota reset
+    description: 'Aged golden wheel of rich farmstead cheese. High trade value & restores generous health.',
+    healAmount: 55,
+  },
+  highland_omelet: {
+    id: 'highland_omelet',
+    name: 'Highland Omelet',
+    category: 'consumable',
+    maxStack: 30,
+    iconPath: '/assets/icons/icon_root_stew.png', // TEMP: pending image-generator quota reset
+    description: 'Fluffy folded farm eggs cooked with woodland mushrooms over oak embers.',
+    healAmount: 40,
   },
 };
 

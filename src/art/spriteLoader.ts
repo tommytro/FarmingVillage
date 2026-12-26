@@ -55,6 +55,24 @@ export const SPRITE_PATHS = {
   spikeTrap: '/assets/sprites/spike_trap.png',
   guardPost: '/assets/sprites/guard_post.png',
   blacksmithForge: '/assets/sprites/workshop_tier0.png',
+  // TEMP: dedicated livestock shelter sprites pending image-generator quota reset
+  chickenCoop: '/assets/sprites/workshop_tier0.png',
+  livestockBarn: '/assets/sprites/cottage_tier1.png',
+  horseStable: '/assets/sprites/workshop_tier0.png',
+  // TEMP: dedicated market chest & trade cart sprites pending image-generator quota reset
+  marketChest: '/assets/sprites/bandit_treasure_chest.png',
+  tradeCart: '/assets/sprites/camp_supplies.png',
+  // TEMP: dedicated livestock animal turnarounds pending image-generator quota reset
+  animalChickenSE: '/assets/sprites/enemy_boar_se.png',
+  animalChickenNE: '/assets/sprites/enemy_boar_ne.png',
+  animalSheepSE: '/assets/sprites/enemy_boar_se.png',
+  animalSheepNE: '/assets/sprites/enemy_boar_ne.png',
+  animalCowSE: '/assets/sprites/enemy_boar_se.png',
+  animalCowNE: '/assets/sprites/enemy_boar_ne.png',
+  animalDonkeySE: '/assets/sprites/enemy_wolf_se.png',
+  animalDonkeyNE: '/assets/sprites/enemy_wolf_ne.png',
+  animalHorseSE: '/assets/sprites/enemy_wolf_se.png',
+  animalHorseNE: '/assets/sprites/enemy_wolf_ne.png',
   banditTreasureChest: '/assets/sprites/bandit_treasure_chest.png',
   // Enterable Procedural Caves, Ores, Torches & Monsters (Palette-Locked Clear-Sky Highland 40)
   caveEntranceMossy: '/assets/sprites/cave_entrance_mossy.png',

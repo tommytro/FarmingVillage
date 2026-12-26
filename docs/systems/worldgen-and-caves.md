@@ -3,7 +3,7 @@
 > Part of *FarmingVillage* docs. See [game-design.md](../game-design.md) & [architecture.md](../architecture.md).
 
 ## 1. Seeded Procedural World Generation (`src/sim/worldGen.ts` + `src/sim/worldgen/*`)
-- **Deterministic Open Map**: Every new world starts from a shareable random or custom **`worldSeed`** + `WORLD_GEN_VERSION = 4` across **`180 × 180` tiles** (`5600 × 3200` world px, viewport-streamed `800 × 800` chunks). Pure TypeScript (zero PixiJS/DOM), deterministic PRNG (`SeededRng`) + 2D value noise.
+- **Deterministic Open Map**: Every new world starts from a shareable random or custom **`worldSeed`** + `WORLD_GEN_VERSION = 5` across **`180 × 180` tiles** (`5600 × 3200` world px, viewport-streamed `800 × 800` chunks). Pure TypeScript (zero PixiJS/DOM), deterministic PRNG (`SeededRng`) + 2D value noise.
 - **Distance-Ring & Guarantee Architecture**:
   1. **Center Safe Hub**: Forest Clearing Camp (Tent, Campfire, Bench, Supplies, Town Task Board, flat buildable meadow, and spring-fed Camp Pond) with guaranteed safe radius free of hostile spawns.
   2. **Procedural Water Bodies (`WaterBodySpec[]`)**: Variable multi-lobe organic shapes/sizes — guaranteed reachable Camp Pond plus outer woodland ponds and sprawling **Highland Lakes** (shallow bank + deep boat-ready basin) baked via `forest_water.png` + `forest_water_shore.png` swatches in `ForestTerrainStreamer`.
@@ -31,6 +31,12 @@
 
 ## 3. Neighboring Frontier Cities (`src/sim/worldgen/cities.ts`)
 - Places **3 non-overlapping Highland cities** (**Oakhaven**, **Ironhold**, **Thornwatch**) in outer sectors with stone plazas, flanking cottages, campfire, market stall, rear palisade/stone wall backdrop, curved **Caravan Highways**, City Envoys, and dynamic `city` World Map POIs.
+
+## 3B. Wild Pasture Glades (`src/sim/worldgen/livestock.ts`, `WORLD_GEN_VERSION = 5`)
+- Places **3 deterministic Wild Pasture Glades** outside camp/water/walls with meadow clearings and dynamic `wildlife` World Map POIs:
+  - **Meadow Flock Glade**: `2` wild Chickens + `2` wild Sheep
+  - **Highland Grazing Vale**: `2` wild Cows + `1` wild Sheep
+  - **Wild Steed Steppe**: `2` wild Highland Horses + `2` wild Pack Donkeys
 
 ## 4. Planned World-Gen Plug-Ins
 - Boats & Highland Lake docks, multi-biome regions & `12px`/`24px` elevation terraces, additional rescuable unique-trait villagers, rare/exotic tameable farm animals, hidden recipe shrines, and outer-ring faction strongholds.

@@ -61,7 +61,12 @@ export interface PropDef {
     | 'guardPost'
     | 'blacksmithForge'
     | 'granary'
+    | 'marketChest'
+    | 'tradeCart'
     | 'pavedRoad'
+    | 'chickenCoop'
+    | 'livestockBarn'
+    | 'horseStable'
     | 'banditTreasureChest'
     | 'caveEntranceMossy'
     | 'caveEntranceCrag'
@@ -111,6 +116,11 @@ export const SPRITE_COLLIDERS: Partial<Record<PropDef['kind'], RawColliderSpec>>
   guardPost: { cx: 13, cy: 80, rx: 10, ry: 5 },
   blacksmithForge: { cx: 100, cy: 138, rx: 68, ry: 32 },
   granary: { cx: 142, cy: 222, rx: 94, ry: 44 },
+  marketChest: { cx: 17, cy: 25, rx: 16, ry: 8 },
+  tradeCart: { cx: 28, cy: 32, rx: 21, ry: 11 },
+  chickenCoop: { cx: 100, cy: 138, rx: 62, ry: 28 },
+  livestockBarn: { cx: 142, cy: 222, rx: 96, ry: 46 },
+  horseStable: { cx: 100, cy: 138, rx: 68, ry: 32 },
   captivePost: { cx: 11.5, cy: 38, rx: 10, ry: 5 },
   banditTreasureChest: { cx: 17, cy: 25, rx: 16, ry: 8 },
   caveEntranceMossy: { cx: 84, cy: 120, rx: 52, ry: 22 },

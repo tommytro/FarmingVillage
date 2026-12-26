@@ -6,6 +6,7 @@ import { BUILDING_DEFS, isDefenseBuilding, type BuildingManager } from '../sim/b
 import type { DiplomacyManager } from '../sim/diplomacy';
 import { ENEMY_DEFS, type EnemyManager } from '../sim/enemies';
 import { getCropStage, type FarmManager } from '../sim/farming';
+import { LIVESTOCK_DEFS, type LivestockManager } from '../sim/livestock';
 import type { DroppedPackRecord } from '../sim/playerStats';
 import type { RaidManager } from '../sim/raids';
 import {
@@ -52,6 +53,7 @@ export interface MapSnapshot {
   raids?: RaidManager;
   enemies?: EnemyManager;
   diplomacy?: DiplomacyManager;
+  livestock?: LivestockManager;
 }
 
 export interface MapUiCallbacks {
@@ -561,7 +563,7 @@ export class MapUi {
         ctx.lineTo(cx - 5, cy);
         ctx.closePath();
         ctx.fill();
-        ctx.fillStyle = '#F6D878';
+        ctx.fillStyle = c.direction === 'inter_city' ? '#62D4FF' : c.direction === 'outgoing' ? '#62F28A' : '#F6D878';
         ctx.beginPath();
         ctx.moveTo(cx, cy - 3);
         ctx.lineTo(cx + 3, cy);
@@ -570,17 +572,57 @@ export class MapUi {
         ctx.closePath();
         ctx.fill();
 
+        const cartText = c.cartBuildingIds && c.cartBuildingIds.length > 0 ? `${c.cartBuildingIds.length} Cart${c.cartBuildingIds.length === 1 ? '' : 's'}` : '';
+        const haulText = c.handPushed
+          ? 'Hand-Pushed'
+          : `${c.packDonkeys ?? 0} Donkey / ${c.draftHorses ?? 0} Horse`;
+        const cargoText = c.cargo.map((it) => `${it.count}× ${it.itemId.replace(/_/g, ' ')}`).join(', ');
         this.hitTargets.push({
           x: cx,
           y: cy,
           radius: 9,
-          title: `${c.cityName} Trade Caravan`,
+          title:
+            c.direction === 'inter_city'
+              ? `${c.cityName} → ${c.destCityId ?? ''} Trade Caravan`
+              : c.direction === 'outgoing'
+                ? `${c.driverName ? `${c.driverName}'s ` : 'Village '}Caravan → ${c.cityName}`
+                : `${c.cityName} ${c.isSurplusPeddler ? 'Surplus Caravan' : 'Delivery Caravan'}`,
           detail:
-            c.state === 'parked'
-              ? `Parked near village — press E to trade!`
-              : c.state === 'to_village'
-                ? `Traveling to village`
-                : `Returning to ${c.cityName}`,
+            c.direction === 'inter_city'
+              ? `Hauling real trade stock (${cargoText || 'empty'})`
+              : c.direction === 'outgoing'
+                ? c.state === 'to_city'
+                  ? `${cartText}${cartText ? ' · ' : ''}${haulText} · Delivering ${cargoText || 'livestock'}`
+                  : c.state === 'parked'
+                    ? `Unloading at ${c.cityName}`
+                    : `Returning home (${c.paymentCoins ? `+${c.paymentCoins} Coins` : 'goods'})`
+                : c.state === 'parked'
+                  ? `Parked near village — press E to buy surplus!`
+                  : c.state === 'to_village'
+                    ? `Delivering ${cargoText || 'goods'}`
+                    : `Returning to ${c.cityName}`,
+        });
+      }
+    }
+
+    // 7c. Owned Livestock & Herds
+    if (snap.livestock) {
+      for (const a of snap.livestock.getOwnedAnimals()) {
+        if (a.inTransitCaravanId) continue;
+        const scr = tileToScreen(a.tx, a.ty, 0);
+        const pt = this.worldToCanvas(scr.x, scr.y);
+        const ax = Math.round(pt.x);
+        const ay = Math.round(pt.y);
+        ctx.fillStyle = '#1E2024';
+        ctx.fillRect(ax - 3, ay - 3, 6, 6);
+        ctx.fillStyle = LIVESTOCK_DEFS[a.species].canRide ? '#4678A8' : '#EAB444';
+        ctx.fillRect(ax - 2, ay - 2, 4, 4);
+        this.hitTargets.push({
+          x: ax,
+          y: ay,
+          radius: 7,
+          title: `${a.name} (${LIVESTOCK_DEFS[a.species].label})`,
+          detail: `${a.assignment.replace('_', ' ')} · Tile ${Math.floor(a.tx)}, ${Math.floor(a.ty)}`,
         });
       }
     }

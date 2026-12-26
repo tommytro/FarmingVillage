@@ -53,6 +53,13 @@ export class PickupSystem {
     this.textures.slime_gel = buildSpriteTextureFromImage(atlas.pickupSlimeGel, { shadow });
     this.textures.spider_silk = buildSpriteTextureFromImage(atlas.pickupSpiderSilk, { shadow });
     this.textures.silver_sword = buildSpriteTextureFromImage(atlas.pickupSilverSword, { shadow });
+    // TEMP: livestock product pickups reuse existing icon textures pending 429 quota reset
+    this.textures.animal_feed = buildSpriteTextureFromImage(atlas.pickupWheat, { shadow });
+    this.textures.fresh_egg = buildSpriteTextureFromImage(atlas.pickupTurnip, { shadow });
+    this.textures.wool_fleece = buildSpriteTextureFromImage(atlas.pickupSpiderSilk, { shadow });
+    this.textures.fresh_milk = buildSpriteTextureFromImage(atlas.pickupSlimeGel, { shadow });
+    this.textures.highland_cheese = buildSpriteTextureFromImage(atlas.pickupWheat, { shadow });
+    this.textures.highland_omelet = buildSpriteTextureFromImage(atlas.pickupMushroom, { shadow });
   }
 
   spawnDrop(itemId: ItemId, count: number, originTx: number, originTy: number): void {

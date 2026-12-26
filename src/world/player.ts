@@ -61,6 +61,8 @@ export class Player {
 
   facing: FacingDir = 'SE';
   state: PlayerAnimState = 'idle';
+  mounted = false;
+  private mountBobPhase = 0;
 
   readonly sprite: Sprite;
   readonly shadowSprite: Sprite;
@@ -687,6 +689,11 @@ export class Player {
       }
     }
 
+    if (this.mounted && (this.state === 'walk' || this.state === 'run')) {
+      this.mountBobPhase += dt * 11;
+    } else if (this.mounted) {
+      this.mountBobPhase = 0;
+    }
     this.syncVisualPosition();
     this.updateVfx(dt);
   }
@@ -790,9 +797,10 @@ export class Player {
     const pos = tileToScreen(this.tx, this.ty, this.z);
     // Keep continuous logical coordinates; PixiJS snaps cleanly to exact physical display pixels
     // so the player glides in perfect lockstep with the smooth physical-pixel camera (zero vibration!).
+    const mountOffsetY = this.mounted ? -11 - Math.abs(Math.sin(this.mountBobPhase)) * 1.4 : 0;
     this.sprite.x = pos.x;
-    this.sprite.y = pos.y;
-    this.sprite.zIndex = isoDepth(this.tx, this.ty, this.z, 20);
+    this.sprite.y = pos.y + mountOffsetY;
+    this.sprite.zIndex = isoDepth(this.tx, this.ty, this.z, this.mounted ? 21 : 20);
     this.shadowSprite.x = pos.x;
     this.shadowSprite.y = pos.y;
   }

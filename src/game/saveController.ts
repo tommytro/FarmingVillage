@@ -8,6 +8,7 @@ import type { DiplomacyManager } from '../sim/diplomacy';
 import type { EnemyManager } from '../sim/enemies';
 import type { FarmManager } from '../sim/farming';
 import type { PlayerInventory } from '../sim/inventory';
+import type { LivestockManager } from '../sim/livestock';
 import type { DroppedPackRecord, PlayerStats } from '../sim/playerStats';
 import type { RaidManager } from '../sim/raids';
 import { SAVE_SCHEMA_VERSION, type SaveGameData, type SaveSlotId } from '../sim/saveSchema';
@@ -33,6 +34,7 @@ import type { StorageUi } from '../ui/storageUi';
 import type { VillageUi } from '../ui/villageUi';
 import type { DiplomacyRenderer } from '../world/diplomacyRenderer';
 import type { EnemyRenderer } from '../world/enemyRenderer';
+import type { LivestockRenderer } from '../world/livestockRenderer';
 import type { EnvironmentSystem } from '../world/environment';
 import type { InteriorScene } from '../world/interiorScene';
 import type { PickupSystem } from '../world/pickups';
@@ -60,6 +62,8 @@ export interface SaveControllerDeps {
   villagerRenderer: VillagerRenderer;
   diplomacy: DiplomacyManager;
   diplomacyRenderer: DiplomacyRenderer;
+  livestock: LivestockManager;
+  livestockRenderer: LivestockRenderer;
   raids: RaidManager;
   defenseCombat: DefenseCombatSystem;
   buildings: BuildingManager;
@@ -78,6 +82,7 @@ export interface SaveControllerDeps {
   mapUi: MapUi;
   villageUi: VillageUi;
   diplomacyUi: DiplomacyUi;
+  livestockUi?: import('../ui/livestockUi').LivestockUi;
   skillTreeUi?: SkillTreeUi;
   getSaveMenuUi: () => SaveMenuUi;
   registerStarterBuildings: () => void;
@@ -162,6 +167,7 @@ export function createSaveController(deps: SaveControllerDeps) {
         ),
         raids: deps.raids.serialize(),
         diplomacy: deps.diplomacy.serialize(),
+        livestock: deps.livestock.serialize(),
         caves: deps.scenes.serializeAllCaves(),
       },
       buildings: deps.buildings.serialize(),
@@ -182,6 +188,7 @@ export function createSaveController(deps: SaveControllerDeps) {
           bonusAttackPower: deps.playerStats.bonusAttackPower,
           skillRanks: deps.playerStats.serializeSkillRanks(),
           equippedArmor: deps.playerStats.equippedArmor,
+          coins: deps.playerStats.coins,
           inventory: deps.inventory.serialize(),
         },
       },
@@ -212,6 +219,7 @@ export function createSaveController(deps: SaveControllerDeps) {
     if (deps.mapUi.isOpen) deps.mapUi.setOpen(false);
     if (deps.villageUi.isOpen) deps.villageUi.close();
     if (deps.diplomacyUi.isOpen) deps.diplomacyUi.close();
+    if (deps.livestockUi?.isOpen) deps.livestockUi.close();
     if (deps.skillTreeUi?.isOpen) deps.skillTreeUi.close();
     deps.clearPreviewCaches();
 
@@ -292,11 +300,14 @@ export function createSaveController(deps: SaveControllerDeps) {
     deps.diplomacy.setCities(bp.neighborCities);
     if (isLegacySmallMap || isPreProceduralSave) {
       deps.diplomacy.reset(bp.neighborCities);
+      deps.livestock.reset(bp.wildAnimalSpawns);
       deps.raids.reset();
     } else {
       deps.diplomacy.deserialize(data.world.diplomacy);
+      deps.livestock.deserialize(data.world.livestock, deps.storage, bp.wildAnimalSpawns);
       deps.raids.deserialize(data.world.raids);
     }
+    deps.player.mounted = Boolean(deps.livestock.getMountedHorse());
     deps.defenseCombat.clear();
     deps.hud()?.updateRaidBanner(deps.raids.getHudSnapshot(deps.enemies));
     const nextPacks = (data.world.droppedPacks ?? []).map((dp) => ({
@@ -320,8 +331,10 @@ export function createSaveController(deps: SaveControllerDeps) {
     deps.enemyRenderer.reattachToLayer(deps.world.objectLayer);
     deps.villagerRenderer.reattachToLayer(deps.world.objectLayer);
     deps.diplomacyRenderer.reattachToLayer(deps.world.objectLayer);
+    deps.livestockRenderer.reattachToLayer(deps.world.objectLayer);
     deps.enemies.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));
     deps.villagers.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));
+    deps.livestock.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));
     deps.pickups.restore(isLegacySmallMap || isPreProceduralSave ? [] : data.pickups);
 
     const pState = data.players['local-player'] ?? Object.values(data.players)[0];
@@ -347,6 +360,7 @@ export function createSaveController(deps: SaveControllerDeps) {
       pState.bonusAttackPower,
       pState.skillRanks,
       pState.equippedArmor,
+      pState.coins,
     );
     deps.inventory.deserialize(pState.inventory);
     const grantedFarmGear = deps.inventory.ensureStarterFarmingGear();
@@ -439,6 +453,7 @@ export function createSaveController(deps: SaveControllerDeps) {
     if (deps.mapUi.isOpen) deps.mapUi.setOpen(false);
     if (deps.villageUi.isOpen) deps.villageUi.close();
     if (deps.diplomacyUi.isOpen) deps.diplomacyUi.close();
+    if (deps.livestockUi?.isOpen) deps.livestockUi.close();
     if (deps.skillTreeUi?.isOpen) deps.skillTreeUi.close();
     deps.clearPreviewCaches();
     deps.saveStorage.clearMostRecentPointer();
@@ -458,6 +473,8 @@ export function createSaveController(deps: SaveControllerDeps) {
     deps.enemies.resetToInitialSpawns(bp.enemySpawns);
     deps.villagers.reset(bp.captiveSpawn);
     deps.diplomacy.reset(bp.neighborCities);
+    deps.livestock.reset(bp.wildAnimalSpawns);
+    deps.player.mounted = false;
     deps.raids.reset();
     deps.defenseCombat.clear();
     deps.hud()?.updateRaidBanner(deps.raids.getHudSnapshot(deps.enemies));
@@ -474,8 +491,10 @@ export function createSaveController(deps: SaveControllerDeps) {
     deps.enemyRenderer.reattachToLayer(deps.world.objectLayer);
     deps.villagerRenderer.reattachToLayer(deps.world.objectLayer);
     deps.diplomacyRenderer.reattachToLayer(deps.world.objectLayer);
+    deps.livestockRenderer.reattachToLayer(deps.world.objectLayer);
     deps.enemies.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));
     deps.villagers.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));
+    deps.livestock.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));
 
     deps.scenes.clearAllCaveScenes();
     deps.scenes.showOverworldImmediate();

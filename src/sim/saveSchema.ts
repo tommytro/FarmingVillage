@@ -4,6 +4,7 @@ import type { BuildingInstance } from './buildings';
 import type { ItemStack } from './inventory';
 import type { ItemId } from './items';
 import type { DiplomacySaveState } from './diplomacy';
+import type { LivestockSaveState } from './livestock';
 import type { VillagersSaveState } from './villagers';
 import type { RaidSaveState } from './raids';
 
@@ -148,6 +149,8 @@ export interface WorldSaveState {
   raids?: RaidSaveState;
   /** Neighboring cities diplomatic standing, cooldowns & active trade caravans */
   diplomacy?: DiplomacySaveState;
+  /** Farm animals, livestock shelters, pack donkeys, riding horses & saddlebag links */
+  livestock?: LivestockSaveState;
   /** Whether the primary Bandit Fortress gate is swung open (legacy boolean) */
   banditGateOpen?: boolean;
   /** IDs of all swung-open Fortress Gates (supports multiple Timber & Stone Fortresses) */
@@ -190,6 +193,7 @@ export interface PlayerSaveState {
   bonusAttackPower?: number;
   skillRanks?: Record<string, number>;
   equippedArmor?: ItemId | null;
+  coins?: number;
   inventory: InventorySaveState;
   ownedHouseId?: string;
 }
@@ -546,6 +550,7 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
       villagers: isRecord(raw.world.villagers) ? (raw.world.villagers as unknown as VillagersSaveState) : undefined,
       raids: isRecord(raw.world.raids) ? (raw.world.raids as unknown as RaidSaveState) : undefined,
       diplomacy: isRecord(raw.world.diplomacy) ? (raw.world.diplomacy as unknown as DiplomacySaveState) : undefined,
+      livestock: isRecord(raw.world.livestock) ? (raw.world.livestock as unknown as LivestockSaveState) : undefined,
       banditGateOpen: Boolean(raw.world.banditGateOpen),
       openGateIds: Array.isArray(raw.world.openGateIds)
         ? raw.world.openGateIds.filter((id): id is string => typeof id === 'string')

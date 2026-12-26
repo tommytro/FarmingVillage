@@ -2120,7 +2120,10 @@ export class WorldMap implements WalkableWorld {
       desiredKind === 'smallHouse' ||
       desiredKind === 'timberLonghouse' ||
       desiredKind === 'blacksmithForge' ||
-      desiredKind === 'granary'
+      desiredKind === 'granary' ||
+      desiredKind === 'chickenCoop' ||
+      desiredKind === 'livestockBarn' ||
+      desiredKind === 'horseStable'
         ? 0.86
         : desiredKind === 'watchtower'
           ? 0.89
@@ -2142,7 +2145,12 @@ export class WorldMap implements WalkableWorld {
     const wantDepthBias =
       desiredKind === 'smallHouse'
         ? 140
-        : desiredKind === 'blacksmithForge' || desiredKind === 'granary' || desiredKind === 'timberLonghouse'
+        : desiredKind === 'blacksmithForge' ||
+            desiredKind === 'granary' ||
+            desiredKind === 'timberLonghouse' ||
+            desiredKind === 'chickenCoop' ||
+            desiredKind === 'livestockBarn' ||
+            desiredKind === 'horseStable'
           ? 130
           : desiredKind === 'spikeTrap'
           ? -12
@@ -2150,9 +2158,11 @@ export class WorldMap implements WalkableWorld {
             ? 28
             : desiredKind === 'guardPost' || isGateBuilding(inst.defId)
               ? 18
-              : isWallOrGateBuilding(inst.defId)
-                ? 10
-                : 110;
+              : desiredKind === 'marketChest' || desiredKind === 'tradeCart'
+                ? 20
+                : isWallOrGateBuilding(inst.defId)
+                  ? 10
+                  : 110;
 
     let sp = this.spawnedProps.find((p) => p.def.id === inst.id);
     if (!sp) {
@@ -2194,7 +2204,10 @@ export class WorldMap implements WalkableWorld {
       (desiredKind === 'smallHouse' ||
         desiredKind === 'timberLonghouse' ||
         desiredKind === 'blacksmithForge' ||
-        desiredKind === 'granary') &&
+        desiredKind === 'granary' ||
+        desiredKind === 'chickenCoop' ||
+        desiredKind === 'livestockBarn' ||
+        desiredKind === 'horseStable') &&
       inst.tier >= 1 &&
       inst.state === 'active' &&
       !this.blendedBuildings.has(inst.id)
@@ -2292,15 +2305,42 @@ export class WorldMap implements WalkableWorld {
       sp.sprite.tint = 0xebd6c8;
       sp.sprite.alpha = 1;
     } else {
-      // TEMP: harvest-gold tint for Granary & cool slate-timber tint for Longhouse pending dedicated sprites
+      // TEMP: harvest-gold tint for Granary, slate-timber for Longhouse, warm tints for Coop/Barn/Stable pending dedicated sprites
       sp.sprite.tint =
-        desiredKind === 'granary' ? 0xf6ecd0 : desiredKind === 'timberLonghouse' ? 0xd8e0ea : 0xffffff;
+        desiredKind === 'granary'
+          ? 0xf6ecd0
+          : desiredKind === 'timberLonghouse'
+            ? 0xd8e0ea
+            : desiredKind === 'chickenCoop'
+              ? 0xf5e8c8
+              : desiredKind === 'livestockBarn'
+                ? 0xf2d4c4
+                : desiredKind === 'horseStable'
+                  ? 0xe0ccb8
+                  : desiredKind === 'marketChest'
+                    ? 0xfff0c4
+                    : desiredKind === 'tradeCart'
+                      ? 0xf0dec4
+                      : 0xffffff;
       sp.sprite.alpha = 1;
     }
 
     this.refreshBuildingDoorway(sp, isBreached);
     this.rebuildPlayerWallRects(buildings);
     return needsTerrainRebake;
+  }
+
+  /** Dims parked `trade_cart` sprites while an NPC caravan is actively using them on a trade route. */
+  syncTradeCartUsage(diplomacy: import('../sim/diplomacy').DiplomacyManager, buildings: BuildingManager): void {
+    for (const inst of buildings.getAll()) {
+      if (inst.defId !== 'trade_cart' || inst.tier < 1 || inst.state !== 'active') continue;
+      const sp = this.spawnedProps.find((p) => p.def.id === inst.id && !p.removed);
+      if (!sp) continue;
+      const inUse = diplomacy.isCartPhysicallyAway(inst.id);
+      sp.sprite.alpha = inUse ? 0.28 : 1;
+      if (sp.contactShadowSprite) sp.contactShadowSprite.alpha = inUse ? 0.25 : 1;
+      if (sp.castShadowSprite) sp.castShadowSprite.alpha = inUse ? 0.2 : 1;
+    }
   }
 
   /** Finds a nearby building OR placed staked plan (for `[E] Supply Plan` / `[U] Upgrade` / `[E] Inspect Build Site`) */

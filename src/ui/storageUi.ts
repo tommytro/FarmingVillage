@@ -1,10 +1,12 @@
 import { BACKPACK_COLS, QUICKBAR_SIZE, type PlayerInventory } from '../sim/inventory';
 import { getItemDef } from '../sim/items';
 import { CHEST_SLOTS, isInsideTownBoundary, type StorageManager } from '../sim/storage';
+import { isMarketChestId } from '../sim/buildings';
 
 export interface StorageUiCallbacks {
   onToggleOpen: (open: boolean) => void;
   onPickupChest?: (chestId: string) => void;
+  onOpenMarket?: () => void;
   onToast: (message: string) => void;
 }
 
@@ -33,6 +35,7 @@ export class StorageUi {
   private readonly invColEl: HTMLElement;
   private readonly depositBtn: HTMLButtonElement;
   private readonly pickupBtn: HTMLButtonElement;
+  private readonly marketBtn: HTMLButtonElement;
 
   private grabbed: GrabSelection | null = null;
 
@@ -119,7 +122,17 @@ export class StorageUi {
       this.callbacks.onPickupChest?.(id);
     });
 
-    chestActions.append(this.depositBtn, this.pickupBtn);
+    this.marketBtn = document.createElement('button');
+    this.marketBtn.type = 'button';
+    this.marketBtn.className = 'pixel-btn village-primary-btn';
+    this.marketBtn.textContent = 'Open Market & Rules [K]';
+    this.marketBtn.style.display = 'none';
+    this.marketBtn.addEventListener('click', () => {
+      this.close();
+      this.callbacks.onOpenMarket?.();
+    });
+
+    chestActions.append(this.depositBtn, this.marketBtn, this.pickupBtn);
     leftCol.append(leftLabel, this.chestGridEl, chestActions);
 
     // Right Column: Player Quickbar + Backpack
@@ -216,11 +229,15 @@ export class StorageUi {
     if (!chest) return;
 
     const inTown = isInsideTownBoundary(chest.tx, chest.ty, chest.scene);
+    const isMarket = isMarketChestId(chest.id);
     this.titleEl.textContent = chest.label;
-    this.subEl.textContent = inTown
-      ? 'Inside Town Boundary · Feeds Crafting & Building Supply automatically'
-      : 'Outside Town Boundary · Wilderness stash (does not auto-pull into town)';
+    this.subEl.textContent = isMarket
+      ? 'Dedicated Market Chest · Isolated from crafting — fulfills City Requests & receives deliveries!'
+      : inTown
+        ? 'Inside Town Boundary · Feeds Crafting & Building Supply automatically'
+        : 'Outside Town Boundary · Wilderness stash (does not auto-pull into town)';
 
+    this.marketBtn.style.display = isMarket ? 'inline-flex' : 'none';
     this.pickupBtn.style.display = chest.scene === 'overworld' ? 'inline-flex' : 'none';
     this.pickupBtn.disabled = !this.storage.isChestEmpty(chest.id);
 

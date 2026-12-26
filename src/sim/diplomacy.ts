@@ -1,33 +1,57 @@
 import type { FacingDir } from '../art/playerSprites';
+import { getActiveMarketBuildings, getActiveTradeCartBuildings, type BuildingManager } from './buildings';
 import type { PlayerInventory } from './inventory';
 import { getItemDef, type ItemId } from './items';
+import { LIVESTOCK_DEFS, type LivestockManager, type LivestockSpecies } from './livestock';
+import type { PlayerStats } from './playerStats';
 import { TOWN_CENTER_TX, TOWN_CENTER_TY, type StorageManager } from './storage';
+import {
+  addCityStock,
+  ALLIED_TRIBUTE_SURPLUS_THRESHOLD,
+  buildInterCityRoute,
+  computeOrderBatchPlan,
+  computeScarcityQuote,
+  createInitialCityEconomy,
+  DONKEY_CART_CAPACITY,
+  getCityAvailableForTrade,
+  getCityReserve,
+  getCityShortfall,
+  getCityStock,
+  getRequestRemaining,
+  HAND_PUSH_CART_CAPACITY,
+  HORSE_CART_CAPACITY,
+  MAX_OPEN_REQUESTS_PER_CITY,
+  planCaravanLogistics,
+  planMixedCargoManifest,
+  takeCityStock,
+  tickCityEconomyCycle,
+  TRADABLE_MARKET_ITEMS,
+  VAST_SUPPLY_PLAYER_THRESHOLD,
+  VAST_SURPLUS_CITY_THRESHOLD,
+  type CargoManifestEntry,
+  type CityEconomyState,
+  type LogisticsPlan,
+  type MarketRequest,
+  type MarketStockRule,
+  type PendingPlayerTradeOrder,
+  type ScarcityQuote,
+} from './tradeEconomy';
 import type { CityId, NeighborCitySpec, TilePoint } from './worldgen/types';
 
 /**
- * Pure TypeScript Neighboring Cities, Diplomacy, Barter Trade & Physical Caravans (`src/sim/`).
+ * Pure TypeScript Neighboring Cities, Real-Resource Trade Economy, Diplomacy & Physical Caravans (`src/sim/`).
  * Zero PixiJS / DOM dependencies — multiplayer & headless server ready!
  *
  * Confirmed Design Pillars:
- *  - Neighboring cities start `neutral` and shift `friendly`/`allied` or `hostile` via player actions.
- *  - Barter-based specialty trades per city with Friendly (-15%) and Allied (-25%) discounts.
- *  - Diplomatic gifts (incl. Peace Reparations for Hostile cities), Allied Vanguard reinforcements & supply tributes.
- *  - Physical trade caravans travel curved dirt highways from cities to our village edge — welcome them to trade,
- *    or ambush them for loot at a severe -45 standing penalty (triggering Rival City Warband raids!).
+ *  - Every traded item comes from a city's REAL stockpile or the player's built Market Chest.
+ *  - Fees are computed strictly from SCARCITY (zero rarity weighting).
+ *  - Cities trade surplus with each other along curved inter-city routes based on open requests.
+ *  - Nothing dispatches automatically unless there is a VAST SUPPLY (>= 30 player, >= 36 city).
+ *  - Outgoing village shipments use built Market Chests, built Trade Carts, and real NPC drivers
+ *    who hitch the right number of Horses/Donkeys — or push a cart themselves if none are available!
  */
 
 export type DiplomaticStance = 'hostile' | 'neutral' | 'friendly' | 'allied';
-
-export interface TradeOfferDef {
-  readonly id: string;
-  readonly giveItem: ItemId;
-  readonly giveCount: number;
-  readonly receiveItem: ItemId;
-  readonly receiveCount: number;
-  readonly standingGain: number;
-  readonly minStance?: 'neutral' | 'friendly' | 'allied';
-  readonly label: string;
-}
 
 export interface DiplomaticGiftDef {
   readonly id: 'timber_gift' | 'ingot_gift' | 'gold_gift';
@@ -56,11 +80,34 @@ export interface ActiveCaravan {
   ty: number;
   facing: FacingDir;
   state: 'to_village' | 'parked' | 'to_city';
+  direction?: 'incoming' | 'outgoing' | 'inter_city';
+  // Real-resource & logistics fields
+  originCityId?: CityId;
+  destCityId?: CityId;
+  requestId?: string;
+  driverVillagerId?: string;
+  driverName?: string;
+  driverGender?: 'male' | 'female';
+  driverTintHex?: number;
+  cartBuildingIds?: string[];
+  hitchedAnimalIds?: string[];
+  handPushed?: boolean;
+  speedMult?: number;
+  paymentCoins?: number;
+  isSurplusPeddler?: boolean;
+  deliverToMarketChest?: boolean;
+  // Pack & manifest fields
+  packDonkeys?: number;
+  draftHorses?: number;
+  livestockManifest?: Array<{ animalId: string; species: LivestockSpecies; name: string }>;
+  expectedRewards?: Array<{ itemId: ItemId; count: number }>;
+  expectedStandingGain?: number;
   route: readonly TilePoint[];
   routeIndex: number;
   parkTimerSec: number;
   walkPhase: number;
   cargo: Array<{ itemId: ItemId; count: number }>;
+  cargoManifest?: CargoManifestEntry[];
   escortedBonusAwarded: boolean;
 }
 
@@ -71,13 +118,30 @@ export interface DiplomacyEvent {
     | 'caravan_departed'
     | 'allied_tribute'
     | 'caravan_ambushed'
-    | 'allied_reinforcements';
+    | 'allied_reinforcements'
+    | 'village_caravan_delivered'
+    | 'village_caravan_returned'
+    | 'inter_city_trade'
+    | 'player_order_queued';
   cityId: CityId;
   cityName: string;
   message: string;
   drops?: Array<{ itemId: ItemId; count: number }>;
   tx?: number;
   ty?: number;
+  driverVillagerId?: string;
+}
+
+export interface TradeEconomySaveState {
+  economies: CityEconomyState[];
+  openRequests: MarketRequest[];
+  marketStockRules: MarketStockRule[];
+  pendingPlayerOrders: PendingPlayerTradeOrder[];
+  economyTimerSec: number;
+  interCityTimerSec: number;
+  surplusCheckTimerSec: number;
+  nextRequestCounter: number;
+  nextOrderCounter: number;
 }
 
 export interface DiplomacySaveState {
@@ -85,6 +149,14 @@ export interface DiplomacySaveState {
   caravans: ActiveCaravan[];
   caravanSpawnTimerSec: number;
   nextCaravanCounter: number;
+  economy?: TradeEconomySaveState;
+}
+
+export interface DriverVillagerInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly gender: 'male' | 'female';
+  readonly tintHex: number;
 }
 
 export const STANCE_RANK: Record<DiplomaticStance, number> = {
@@ -101,164 +173,19 @@ export function getStanceFromStanding(standing: number): DiplomaticStance {
   return 'neutral';
 }
 
-export function getEffectiveGiveCount(
-  offer: TradeOfferDef,
-  stance: DiplomaticStance,
-  settlementDiscountBonus = 0,
-): number {
-  const baseMult = stance === 'allied' ? 0.75 : stance === 'friendly' ? 0.85 : 1.0;
-  const finalMult = Math.max(0.55, baseMult - Math.max(0, settlementDiscountBonus));
-  return Math.max(1, Math.round(offer.giveCount * finalMult));
-}
-
 export const DIPLOMATIC_GIFTS: readonly DiplomaticGiftDef[] = [
   { id: 'timber_gift', label: 'Send Timber Tribute', itemId: 'timber_log', count: 8, standingGain: 14 },
   { id: 'ingot_gift', label: 'Gift Forged Iron', itemId: 'iron_ingot', count: 3, standingGain: 22 },
   { id: 'gold_gift', label: 'Offer Gold Envoy Gift', itemId: 'gold_ingot', count: 1, standingGain: 32 },
 ];
 
-export const CITY_TRADE_OFFERS: Record<CityId, readonly TradeOfferDef[]> = {
-  oakhaven: [
-    {
-      id: 'oak-turnip-seeds',
-      giveItem: 'timber_log',
-      giveCount: 6,
-      receiveItem: 'turnip_seed',
-      receiveCount: 6,
-      standingGain: 5,
-      label: 'Market Seed Bundle',
-    },
-    {
-      id: 'oak-wheat-seeds',
-      giveItem: 'rough_stone',
-      giveCount: 6,
-      receiveItem: 'wheat_seed',
-      receiveCount: 4,
-      standingGain: 5,
-      label: 'Grain Sacks',
-    },
-    {
-      id: 'oak-stew',
-      giveItem: 'iron_ore',
-      giveCount: 4,
-      receiveItem: 'root_stew',
-      receiveCount: 3,
-      standingGain: 6,
-      label: 'Innkeeper Stew',
-    },
-    {
-      id: 'oak-tarts',
-      giveItem: 'wild_hide',
-      giveCount: 4,
-      receiveItem: 'berry_tart',
-      receiveCount: 4,
-      standingGain: 7,
-      label: 'Baker Berry Tarts',
-    },
-  ],
-  ironhold: [
-    {
-      id: 'iron-ingots',
-      giveItem: 'timber_log',
-      giveCount: 10,
-      receiveItem: 'iron_ingot',
-      receiveCount: 2,
-      standingGain: 6,
-      label: 'Smelted Iron Bars',
-    },
-    {
-      id: 'iron-ore-grain',
-      giveItem: 'wheat',
-      giveCount: 6,
-      receiveItem: 'iron_ore',
-      receiveCount: 4,
-      standingGain: 5,
-      label: 'Quarry Ore Exchange',
-    },
-    {
-      id: 'iron-silver',
-      giveItem: 'roasted_meat',
-      giveCount: 3,
-      receiveItem: 'silver_ingot',
-      receiveCount: 2,
-      standingGain: 8,
-      label: 'Refined Silver',
-    },
-    {
-      id: 'iron-gold',
-      giveItem: 'highland_crystal',
-      giveCount: 2,
-      receiveItem: 'gold_ingot',
-      receiveCount: 1,
-      standingGain: 10,
-      minStance: 'friendly',
-      label: 'Masterwork Gold Bar',
-    },
-  ],
-  thornwatch: [
-    {
-      id: 'thorn-hides',
-      giveItem: 'turnip',
-      giveCount: 6,
-      receiveItem: 'wild_hide',
-      receiveCount: 4,
-      standingGain: 5,
-      label: 'Cured Ranger Pelts',
-    },
-    {
-      id: 'thorn-meat',
-      giveItem: 'rough_stone',
-      giveCount: 6,
-      receiveItem: 'raw_meat',
-      receiveCount: 4,
-      standingGain: 5,
-      label: 'Hunter Game Cuts',
-    },
-    {
-      id: 'thorn-crystals',
-      giveItem: 'iron_ingot',
-      giveCount: 3,
-      receiveItem: 'highland_crystal',
-      receiveCount: 2,
-      standingGain: 8,
-      label: 'Outpost Crystals',
-    },
-    {
-      id: 'thorn-silver-sword',
-      giveItem: 'gold_ingot',
-      giveCount: 2,
-      receiveItem: 'silver_sword',
-      receiveCount: 1,
-      standingGain: 12,
-      minStance: 'allied',
-      label: 'Warden Silver Blade',
-    },
-  ],
-};
-
-const CARAVAN_CARGO_TABLE: Record<CityId, ReadonlyArray<{ itemId: ItemId; count: number }>> = {
-  oakhaven: [
-    { itemId: 'turnip_seed', count: 5 },
-    { itemId: 'wheat_seed', count: 4 },
-    { itemId: 'root_stew', count: 2 },
-  ],
-  ironhold: [
-    { itemId: 'iron_ingot', count: 3 },
-    { itemId: 'iron_ore', count: 8 },
-    { itemId: 'rough_stone', count: 10 },
-  ],
-  thornwatch: [
-    { itemId: 'wild_hide', count: 6 },
-    { itemId: 'roasted_meat', count: 3 },
-    { itemId: 'highland_crystal', count: 1 },
-  ],
-};
-
-const CARAVAN_SPAWN_INTERVAL_SEC = 115;
 const CARAVAN_PARK_DURATION_SEC = 45;
-const CARAVAN_SPEED_TILES_PER_SEC = 2.3;
+const CARAVAN_SPEED_TILES_PER_SEC = 2.4;
 const ALLIED_AID_COOLDOWN_SEC = 180;
 const ALLIED_TRIBUTE_INTERVAL_SEC = 180;
+const ECONOMY_CYCLE_INTERVAL_SEC = 20;
+const INTER_CITY_FULFILL_INTERVAL_SEC = 12;
+const SURPLUS_PEDDLER_CHECK_INTERVAL_SEC = 35;
 
 function facingFromDelta(dtx: number, dty: number, fallback: FacingDir): FacingDir {
   const sx = dtx - dty;
@@ -271,9 +198,19 @@ function facingFromDelta(dtx: number, dty: number, fallback: FacingDir): FacingD
 export class DiplomacyManager {
   private citySpecs: readonly NeighborCitySpec[] = [];
   private readonly states = new Map<CityId, CityDiplomacyState>();
+  private readonly economies = new Map<CityId, CityEconomyState>();
+  readonly openRequests: MarketRequest[] = [];
+  readonly marketStockRules: MarketStockRule[] = [];
+  readonly pendingPlayerOrders: PendingPlayerTradeOrder[] = [];
   readonly caravans: ActiveCaravan[] = [];
-  private caravanSpawnTimerSec = 55;
+
+  private economyTimerSec = ECONOMY_CYCLE_INTERVAL_SEC;
+  private interCityTimerSec = 6;
+  private surplusCheckTimerSec = 22;
   private nextCaravanCounter = 1;
+  private nextRequestCounter = 1;
+  private nextOrderCounter = 1;
+  private simTimeSec = 0;
   private readonly listeners = new Set<() => void>();
 
   constructor(cities: readonly NeighborCitySpec[] = []) {
@@ -287,6 +224,14 @@ export class DiplomacyManager {
 
   private emit(): void {
     for (const l of this.listeners) l();
+  }
+
+  private ensureCityEconomy(cityId: CityId): CityEconomyState {
+    const existing = this.economies.get(cityId);
+    if (existing) return existing;
+    const created = createInitialCityEconomy(cityId);
+    this.economies.set(cityId, created);
+    return created;
   }
 
   setCities(cities: readonly NeighborCitySpec[]): void {
@@ -303,16 +248,27 @@ export class DiplomacyManager {
           tributeTimerSec: ALLIED_TRIBUTE_INTERVAL_SEC,
         });
       }
+      this.ensureCityEconomy(c.id);
     }
+    this.refreshOpenRequests();
     this.emit();
   }
 
   reset(cities?: readonly NeighborCitySpec[]): void {
     if (cities) this.citySpecs = cities;
     this.states.clear();
+    this.economies.clear();
+    this.openRequests.length = 0;
+    this.marketStockRules.length = 0;
+    this.pendingPlayerOrders.length = 0;
     this.caravans.length = 0;
-    this.caravanSpawnTimerSec = 55;
+    this.economyTimerSec = ECONOMY_CYCLE_INTERVAL_SEC;
+    this.interCityTimerSec = 6;
+    this.surplusCheckTimerSec = 22;
     this.nextCaravanCounter = 1;
+    this.nextRequestCounter = 1;
+    this.nextOrderCounter = 1;
+    this.simTimeSec = 0;
     for (const c of this.citySpecs) {
       this.states.set(c.id, {
         id: c.id,
@@ -323,7 +279,9 @@ export class DiplomacyManager {
         alliedAidCooldownSec: 0,
         tributeTimerSec: ALLIED_TRIBUTE_INTERVAL_SEC,
       });
+      this.economies.set(c.id, createInitialCityEconomy(c.id));
     }
+    this.refreshOpenRequests();
     this.emit();
   }
 
@@ -333,6 +291,14 @@ export class DiplomacyManager {
 
   getCitySpec(cityId: CityId): NeighborCitySpec | undefined {
     return this.citySpecs.find((c) => c.id === cityId);
+  }
+
+  getCityEconomy(cityId: CityId): CityEconomyState {
+    return this.ensureCityEconomy(cityId);
+  }
+
+  getAllCityEconomies(): CityEconomyState[] {
+    return this.citySpecs.map((c) => this.ensureCityEconomy(c.id));
   }
 
   getCityState(cityId: CityId): CityDiplomacyState {
@@ -363,6 +329,768 @@ export class DiplomacyManager {
     return this.citySpecs.filter((c) => this.getStance(c.id) === 'allied');
   }
 
+  getOpenRequests(): readonly MarketRequest[] {
+    return this.openRequests.filter((r) => r.status === 'open' && getRequestRemaining(r) > 0);
+  }
+
+  getMarketStockRules(): readonly MarketStockRule[] {
+    return this.marketStockRules;
+  }
+
+  setMarketStockRule(itemId: ItemId, enabled: boolean, keepInTown: number): void {
+    const cleanKeep = Math.max(0, Math.floor(keepInTown));
+    const existing = this.marketStockRules.find((r) => r.itemId === itemId);
+    if (existing) {
+      existing.enabled = enabled;
+      existing.keepInTown = cleanKeep;
+    } else {
+      this.marketStockRules.push({ itemId, enabled, keepInTown: cleanKeep });
+    }
+    this.emit();
+  }
+
+  getPendingOrders(): readonly PendingPlayerTradeOrder[] {
+    return this.pendingPlayerOrders;
+  }
+
+  getClaimablePlayerOrder(villagerId: string): PendingPlayerTradeOrder | null {
+    const mine = this.pendingPlayerOrders.find((o) => o.assignedVillagerId === villagerId);
+    if (mine) return mine;
+    return this.pendingPlayerOrders.find((o) => o.assignedVillagerId === null) ?? null;
+  }
+
+  assignVillagerToOrder(orderId: string, villagerId: string | null): void {
+    const o = this.pendingPlayerOrders.find((x) => x.id === orderId);
+    if (!o) return;
+    o.assignedVillagerId = villagerId;
+  }
+
+  getCaravanById(caravanId: string): ActiveCaravan | undefined {
+    return this.caravans.find((c) => c.id === caravanId);
+  }
+
+  /** True if a built `trade_cart` building is reserved by an active caravan OR staged order */
+  isCartInUse(buildingId: string): boolean {
+    if (this.caravans.some((c) => c.cartBuildingIds?.includes(buildingId))) return true;
+    return this.pendingPlayerOrders.some((o) => o.stagedCartIds?.includes(buildingId));
+  }
+
+  /** True once a built `trade_cart` has been physically rolled out of its bay (staging fetched or on road) */
+  isCartPhysicallyAway(buildingId: string): boolean {
+    if (this.caravans.some((c) => c.cartBuildingIds?.includes(buildingId))) return true;
+    return this.pendingPlayerOrders.some((o) => o.stagedCartsFetched && o.stagedCartIds?.includes(buildingId));
+  }
+
+  /** Returns IDs of draft animals currently staged by any pending order */
+  getReservedAnimalIds(): Set<string> {
+    const set = new Set<string>();
+    for (const o of this.pendingPlayerOrders) {
+      if (o.stagedAnimalIds) {
+        for (const id of o.stagedAnimalIds) set.add(id);
+      }
+    }
+    return set;
+  }
+
+  /** Sums quantity already queued (not yet launched) for a specific `MarketRequest` */
+  getQueuedQtyForRequest(requestId: string): number {
+    let total = 0;
+    for (const o of this.pendingPlayerOrders) {
+      for (const entry of o.items) {
+        if (entry.requestId === requestId) total += entry.count;
+      }
+    }
+    return total;
+  }
+
+  getIdleTradeCartIds(buildings: BuildingManager): string[] {
+    return getActiveTradeCartBuildings(buildings)
+      .filter((b) => !this.isCartInUse(b.id))
+      .map((b) => b.id);
+  }
+
+  getTotalBuiltTradeCartCount(buildings: BuildingManager): number {
+    return getActiveTradeCartBuildings(buildings).length;
+  }
+
+  getCityCartsInUse(cityId: CityId): number {
+    let count = 0;
+    for (const c of this.caravans) {
+      if (c.direction === 'inter_city' && c.originCityId === cityId) count++;
+      else if (c.direction === 'incoming' && c.cityId === cityId) count++;
+    }
+    return count;
+  }
+
+  previewRequestLogistics(
+    request: MarketRequest,
+    buildings: BuildingManager,
+    storage: StorageManager,
+    livestock: LivestockManager,
+    maxHandPushers = 1,
+  ): LogisticsPlan {
+    const marketStock = storage.getMarketStockCounts(buildings);
+    const have = marketStock[request.itemId] ?? 0;
+    const queued = this.getQueuedQtyForRequest(request.id);
+    const unqueuedNeed = Math.max(0, getRequestRemaining(request) - queued);
+    const idleCarts = this.getIdleTradeCartIds(buildings);
+    const draft = livestock.getAvailableDraftAnimals(this.getReservedAnimalIds());
+    if (draft.donkeys.length === 0 && draft.horses.length === 0 && maxHandPushers > 1 && idleCarts.length > 1) {
+      const batch = computeOrderBatchPlan(
+        [{ requestId: request.id, itemId: request.itemId, count: Math.min(unqueuedNeed, have) }],
+        idleCarts,
+        [],
+        [],
+        maxHandPushers,
+      );
+      if (batch.ok && batch.batches.length > 1) {
+        const totalLoad = batch.batches.reduce((s, b) => s + b.totalLoad, 0);
+        return {
+          ok: true,
+          totalLoad,
+          cartIds: idleCarts.slice(0, batch.batches.length),
+          donkeyIds: [],
+          horseIds: [],
+          handPushed: true,
+          speedMult: batch.batches[0].speedMult,
+          summary: batch.summary,
+        };
+      }
+    }
+    return planCaravanLogistics(
+      unqueuedNeed,
+      have,
+      idleCarts,
+      draft.donkeys.map((d) => d.id),
+      draft.horses.map((h) => h.id),
+    );
+  }
+
+  quoteItem(
+    itemId: ItemId,
+    cityId: CityId,
+    mode: 'buy_from_city' | 'sell_to_city',
+    playerMarketStock: Partial<Record<ItemId, number>>,
+    discountBonus = 0,
+  ): ScarcityQuote {
+    const stance = this.getStance(cityId);
+    const stanceDisc = stance === 'allied' ? 0.2 : stance === 'friendly' ? 0.1 : 0;
+    return computeScarcityQuote(
+      itemId,
+      this.ensureCityEconomy(cityId),
+      this.getAllCityEconomies(),
+      this.openRequests,
+      playerMarketStock,
+      mode,
+      discountBonus + stanceDisc,
+    );
+  }
+
+  /**
+   * Generates/refreshes real `MarketRequest`s for items where a city is genuinely below its reserve target.
+   */
+  refreshOpenRequests(): void {
+    for (const spec of this.citySpecs) {
+      const eco = this.ensureCityEconomy(spec.id);
+
+      // Clean up completed or no-longer-needed requests
+      for (let i = this.openRequests.length - 1; i >= 0; i--) {
+        const r = this.openRequests[i];
+        if (r.requesterCityId !== spec.id) continue;
+        if (r.status !== 'open' || r.quantityFulfilled >= r.quantityRequested) {
+          r.status = 'fulfilled';
+          this.openRequests.splice(i, 1);
+        }
+      }
+
+      const existingForCity = this.openRequests.filter((r) => r.requesterCityId === spec.id && r.status === 'open');
+      if (existingForCity.length >= MAX_OPEN_REQUESTS_PER_CITY) continue;
+
+      const existingItems = new Set(existingForCity.map((r) => r.itemId));
+      const shortfalls = TRADABLE_MARKET_ITEMS.map((itemId) => ({
+        itemId,
+        shortfall: getCityShortfall(eco, itemId),
+      }))
+        .filter((x) => x.shortfall >= 3 && !existingItems.has(x.itemId))
+        .sort((a, b) => b.shortfall - a.shortfall);
+
+      const slots = MAX_OPEN_REQUESTS_PER_CITY - existingForCity.length;
+      for (let i = 0; i < Math.min(slots, shortfalls.length); i++) {
+        const s = shortfalls[i];
+        this.openRequests.push({
+          id: `req-${spec.id}-${this.nextRequestCounter++}`,
+          requesterCityId: spec.id,
+          itemId: s.itemId,
+          quantityRequested: Math.max(4, Math.min(24, s.shortfall)),
+          quantityInTransit: 0,
+          quantityFulfilled: 0,
+          createdAtSec: this.simTimeSec,
+          status: 'open',
+        });
+      }
+    }
+  }
+
+  /**
+   * Player requests real surplus goods from a neighboring city on the Market Exchange.
+   * Immediately transfers scarcity-priced Coins to the city, deducts real stock from the city,
+   * and dispatches an incoming physical caravan delivering straight to the player's Market Chest!
+   */
+  requestGoodsFromCity(
+    cityId: CityId,
+    itemId: ItemId,
+    qty: number,
+    playerStats: PlayerStats,
+    buildings: BuildingManager,
+    storage: StorageManager,
+    discountBonus = 0,
+  ): { ok: boolean; message: string; caravan?: ActiveCaravan } {
+    const spec = this.getCitySpec(cityId);
+    if (!spec) return { ok: false, message: 'City not found.' };
+    if (this.getStance(cityId) === 'hostile') {
+      return { ok: false, message: `${spec.name} is Hostile! Restore peace before ordering goods.` };
+    }
+    if (getActiveMarketBuildings(buildings).length === 0) {
+      return { ok: false, message: 'Build a Market Depot Chest (B Build Menu) first to receive deliveries!' };
+    }
+    const cleanQty = Math.max(1, Math.floor(qty));
+    const eco = this.ensureCityEconomy(cityId);
+    const avail = getCityAvailableForTrade(eco, itemId);
+    if (avail < cleanQty) {
+      return {
+        ok: false,
+        message: `${spec.name} only has ${avail}× ${getItemDef(itemId).name} available above reserve.`,
+      };
+    }
+    const marketStock = storage.getMarketStockCounts(buildings);
+    const quote = this.quoteItem(itemId, cityId, 'buy_from_city', marketStock, discountBonus);
+    const totalFee = quote.unitFee * cleanQty;
+    if (playerStats.coins < totalFee) {
+      return {
+        ok: false,
+        message: `Need ${totalFee} Coins (${quote.unitFee} each · ${quote.scarcityLabel}), have ${playerStats.coins}.`,
+      };
+    }
+
+    // Real conservation: Coins player -> city; Items city -> caravan
+    playerStats.spendCoins(totalFee);
+    eco.coins += totalFee;
+    const taken = takeCityStock(eco, itemId, cleanQty);
+    const start = spec.caravanRoute[0] ?? { tx: spec.centerTx, ty: spec.centerTy + 4.5 };
+    const caravan: ActiveCaravan = {
+      id: `caravan-order-${spec.id}-${this.nextCaravanCounter++}`,
+      cityId: spec.id,
+      cityName: spec.name,
+      bannerTintHex: spec.bannerTintHex,
+      tx: start.tx,
+      ty: start.ty,
+      facing: 'SE',
+      state: 'to_village',
+      direction: 'incoming',
+      originCityId: spec.id,
+      deliverToMarketChest: true,
+      route: spec.caravanRoute,
+      routeIndex: Math.min(1, spec.caravanRoute.length - 1),
+      parkTimerSec: 18,
+      walkPhase: 0,
+      cargo: [{ itemId, count: taken }],
+      escortedBonusAwarded: false,
+    };
+    this.caravans.push(caravan);
+    this.emit();
+    return {
+      ok: true,
+      caravan,
+      message: `Ordered ${taken}× ${getItemDef(itemId).name} from ${spec.name} for ${totalFee} Coins (${quote.scarcityLabel})! Caravan dispatched.`,
+    };
+  }
+
+  /**
+   * Player purchases real cargo straight from a visiting Surplus Peddler caravan parked at camp.
+   */
+  buyFromSurplusCaravan(
+    caravanId: string,
+    itemId: ItemId,
+    qty: number,
+    playerStats: PlayerStats,
+    buildings: BuildingManager,
+    storage: StorageManager,
+    inventory: PlayerInventory,
+    discountBonus = 0,
+  ): { ok: boolean; message: string } {
+    const c = this.caravans.find((x) => x.id === caravanId && x.isSurplusPeddler);
+    if (!c) return { ok: false, message: 'Visiting surplus caravan is no longer available.' };
+    if (this.getStance(c.cityId) === 'hostile') {
+      return { ok: false, message: `${c.cityName} is Hostile.` };
+    }
+    const slot = c.cargo.find((x) => x.itemId === itemId);
+    const cleanQty = Math.max(1, Math.floor(qty));
+    if (!slot || slot.count < cleanQty) {
+      return { ok: false, message: `Caravan only carries ${slot?.count ?? 0}× ${getItemDef(itemId).name}.` };
+    }
+    const quote = this.quoteItem(itemId, c.cityId, 'buy_from_city', storage.getMarketStockCounts(buildings), discountBonus);
+    const totalFee = quote.unitFee * cleanQty;
+    if (playerStats.coins < totalFee) {
+      return { ok: false, message: `Need ${totalFee} Coins (have ${playerStats.coins}).` };
+    }
+    playerStats.spendCoins(totalFee);
+    this.ensureCityEconomy(c.cityId).coins += totalFee;
+    slot.count -= cleanQty;
+    if (slot.count <= 0) c.cargo = c.cargo.filter((x) => x.count > 0);
+    let left = storage.addItemToMarketChests(buildings, itemId, cleanQty);
+    if (left > 0) left = storage.addItemToTownChests(itemId, left);
+    if (left > 0) inventory.addItem(itemId, left);
+    this.adjustStanding(c.cityId, 3);
+    this.getCityState(c.cityId).tradesCompleted++;
+    this.emit();
+    return {
+      ok: true,
+      message: `Bought ${cleanQty}× ${getItemDef(itemId).name} from ${c.cityName} Caravan for ${totalFee} Coins!`,
+    };
+  }
+
+  /**
+   * Queues one or more outgoing NPC trade orders fulfilling a real city `MarketRequest` from the Market Chest.
+   * When 0 draft animals are free and >10 items are requested with multiple idle carts & villagers,
+   * splits into simultaneous 10-cap hand-pushed orders so multiple NPCs push carts together!
+   */
+  queuePlayerTradeOrder(
+    requestId: string,
+    buildings: BuildingManager,
+    storage: StorageManager,
+    autoTriggered = false,
+    livestock?: LivestockManager,
+    maxHandPushers = 1,
+  ): { ok: boolean; message: string; order?: PendingPlayerTradeOrder; orders?: PendingPlayerTradeOrder[] } {
+    const req = this.openRequests.find((r) => r.id === requestId && r.status === 'open');
+    if (!req) return { ok: false, message: 'City request is no longer open.' };
+    const spec = this.getCitySpec(req.requesterCityId);
+    if (!spec) return { ok: false, message: 'Destination city not found.' };
+    if (this.getStance(req.requesterCityId) === 'hostile') {
+      return { ok: false, message: `${spec.name} is Hostile! Restore peace before shipping.` };
+    }
+    if (getActiveMarketBuildings(buildings).length === 0) {
+      return { ok: false, message: 'Build a Market Depot Chest (B Build Menu) first!' };
+    }
+    const idleCarts = this.getIdleTradeCartIds(buildings);
+    if (idleCarts.length === 0) {
+      return { ok: false, message: 'Build a Trade Cart (B Build Menu) first!' };
+    }
+    const marketStock = storage.getMarketStockCounts(buildings);
+    const have = marketStock[req.itemId] ?? 0;
+    const alreadyQueued = this.getQueuedQtyForRequest(req.id);
+    const unqueuedNeed = Math.max(0, getRequestRemaining(req) - alreadyQueued);
+    const availForNew = Math.max(0, have - alreadyQueued);
+    const requestedQty = Math.min(unqueuedNeed, availForNew);
+    if (have <= 0) {
+      return { ok: false, message: `Store ${getItemDef(req.itemId).name} in your Market Chest first!` };
+    }
+    if (requestedQty <= 0) {
+      return { ok: false, message: 'All available stock for this request is already queued.' };
+    }
+
+    const draft = livestock?.getAvailableDraftAnimals(this.getReservedAnimalIds()) ?? { donkeys: [], horses: [] };
+    const batchPlan = computeOrderBatchPlan(
+      [{ requestId: req.id, itemId: req.itemId, count: requestedQty }],
+      idleCarts,
+      draft.donkeys.map((d) => d.id),
+      draft.horses.map((h) => h.id),
+      maxHandPushers,
+    );
+    if (!batchPlan.ok) return { ok: false, message: batchPlan.reason ?? 'Cannot queue trade order.' };
+
+    const created: PendingPlayerTradeOrder[] = [];
+    for (const batch of batchPlan.batches) {
+      const first = batch.items[0];
+      const order: PendingPlayerTradeOrder = {
+        id: `porder-${this.nextOrderCounter++}`,
+        requestId: first.requestId,
+        destCityId: req.requesterCityId,
+        itemId: first.itemId,
+        requestedQty: batch.totalLoad,
+        items: batch.items.map((it) => ({ ...it })),
+        assignedVillagerId: null,
+        autoTriggered,
+        createdAtSec: this.simTimeSec,
+        handPushed: batch.handPushed,
+        speedMult: batch.speedMult,
+      };
+      this.pendingPlayerOrders.push(order);
+      created.push(order);
+    }
+    this.emit();
+    const totalQueued = created.reduce((s, o) => s + o.requestedQty, 0);
+    const splitNote = created.length > 1 ? ` split across ${created.length} hand-pushed carts` : '';
+    return {
+      ok: true,
+      order: created[0],
+      orders: created,
+      message: `${autoTriggered ? 'Auto-queued (Vast Supply)' : 'Queued'} ${totalQueued}× ${getItemDef(req.itemId).name} → ${spec.name}${splitNote}!`,
+    };
+  }
+
+  /**
+   * Bundles multiple open City Requests for the SAME destination city into mixed-cargo cart(s)!
+   * With Horses/Donkeys available, packs items across requests together in 1 smart hitched caravan.
+   * With 0 draft animals and multiple idle carts + NPCs, splits across simultaneous hand-pushed carts.
+   */
+  queueCityBundleOrder(
+    destCityId: CityId,
+    buildings: BuildingManager,
+    storage: StorageManager,
+    livestock: LivestockManager,
+    requestIds?: readonly string[],
+    autoTriggered = false,
+    maxHandPushers = 1,
+  ): { ok: boolean; message: string; orders?: PendingPlayerTradeOrder[] } {
+    const spec = this.getCitySpec(destCityId);
+    if (!spec) return { ok: false, message: 'Destination city not found.' };
+    if (this.getStance(destCityId) === 'hostile') {
+      return { ok: false, message: `${spec.name} is Hostile! Restore peace before shipping.` };
+    }
+    if (getActiveMarketBuildings(buildings).length === 0) {
+      return { ok: false, message: 'Build a Market Depot Chest (B Build Menu) first!' };
+    }
+    const idleCarts = this.getIdleTradeCartIds(buildings);
+    if (idleCarts.length === 0) {
+      return { ok: false, message: 'Build a Trade Cart (B Build Menu) first!' };
+    }
+
+    const marketStock = storage.getMarketStockCounts(buildings);
+    const remainingMarket: Partial<Record<ItemId, number>> = { ...marketStock };
+    // Subtract items already promised to existing pending orders
+    for (const o of this.pendingPlayerOrders) {
+      for (const e of o.items) {
+        remainingMarket[e.itemId] = Math.max(0, (remainingMarket[e.itemId] ?? 0) - e.count);
+      }
+    }
+
+    const candidates = this.getOpenRequests().filter(
+      (r) => r.requesterCityId === destCityId && (!requestIds || requestIds.includes(r.id)),
+    );
+    const entries: CargoManifestEntry[] = [];
+    for (const req of candidates) {
+      const need = Math.max(0, getRequestRemaining(req) - this.getQueuedQtyForRequest(req.id));
+      const avail = remainingMarket[req.itemId] ?? 0;
+      const take = Math.min(need, avail);
+      if (take <= 0) continue;
+      entries.push({ requestId: req.id, itemId: req.itemId, count: take });
+      remainingMarket[req.itemId] = avail - take;
+    }
+    if (entries.length === 0) {
+      return { ok: false, message: `No unqueued Market Chest stock matches ${spec.name}'s open requests.` };
+    }
+
+    const draft = livestock.getAvailableDraftAnimals(this.getReservedAnimalIds());
+    const batchPlan = computeOrderBatchPlan(
+      entries,
+      idleCarts,
+      draft.donkeys.map((d) => d.id),
+      draft.horses.map((h) => h.id),
+      maxHandPushers,
+    );
+    if (!batchPlan.ok) return { ok: false, message: batchPlan.reason ?? 'Cannot bundle orders.' };
+
+    const created: PendingPlayerTradeOrder[] = [];
+    for (const batch of batchPlan.batches) {
+      const first = batch.items[0];
+      const order: PendingPlayerTradeOrder = {
+        id: `porder-${this.nextOrderCounter++}`,
+        requestId: first.requestId,
+        destCityId,
+        itemId: first.itemId,
+        requestedQty: batch.totalLoad,
+        items: batch.items.map((it) => ({ ...it })),
+        assignedVillagerId: null,
+        autoTriggered,
+        createdAtSec: this.simTimeSec,
+        handPushed: batch.handPushed,
+        speedMult: batch.speedMult,
+      };
+      this.pendingPlayerOrders.push(order);
+      created.push(order);
+    }
+    this.emit();
+    const label = created.length > 1 ? ` (${created.length} hand-pushed carts)` : ` (${entries.length} item types)`;
+    return {
+      ok: true,
+      orders: created,
+      message: `${autoTriggered ? 'Auto-bundled (Vast Supply)' : 'Bundled'} mixed cargo for ${spec.name}${label}: ${batchPlan.summary}!`,
+    };
+  }
+
+  /** Cancels a pending/staged trade order and cleanly releases its reserved cart & hitch-following animals */
+  cancelPlayerTradeOrder(orderId: string, livestock?: LivestockManager): boolean {
+    const idx = this.pendingPlayerOrders.findIndex((o) => o.id === orderId);
+    if (idx < 0) return false;
+    const [order] = this.pendingPlayerOrders.splice(idx, 1);
+    if (livestock) {
+      if (order.assignedVillagerId) {
+        livestock.clearHitchFollowersForVillager(order.assignedVillagerId);
+      }
+      if (order.stagedAnimalIds) {
+        for (const id of order.stagedAnimalIds) {
+          livestock.setHitchFollower(id, null);
+        }
+      }
+    }
+    this.emit();
+    return true;
+  }
+
+  /**
+   * Reserves built Trade Cart(s) and exact draft Horses/Donkeys for a villager who is about to
+   * physically walk to fetch the cart bay and hitch each animal before loading at the Market Chest.
+   */
+  beginOrderStaging(
+    orderId: string,
+    villagerId: string,
+    buildings: BuildingManager,
+    storage: StorageManager,
+    livestock: LivestockManager,
+  ): { ok: boolean; cartIds: string[]; animalIds: string[]; handPushed: boolean; reason?: string } {
+    const order = this.pendingPlayerOrders.find((o) => o.id === orderId);
+    if (!order) return { ok: false, cartIds: [], animalIds: [], handPushed: false, reason: 'Order not found.' };
+    if (order.stagedCartIds && order.stagedCartIds.length > 0) {
+      order.assignedVillagerId = villagerId;
+      return {
+        ok: true,
+        cartIds: [...order.stagedCartIds],
+        animalIds: [...(order.stagedAnimalIds ?? [])],
+        handPushed: Boolean(order.handPushed),
+      };
+    }
+
+    const idleCarts = this.getIdleTradeCartIds(buildings);
+    const marketStock = storage.getMarketStockCounts(buildings);
+    const totalAvail = order.items.reduce((sum, e) => sum + Math.min(e.count, marketStock[e.itemId] ?? 0), 0);
+    const draft = livestock.getAvailableDraftAnimals(this.getReservedAnimalIds());
+    const plan = planCaravanLogistics(
+      order.requestedQty,
+      totalAvail,
+      idleCarts,
+      draft.donkeys.map((d) => d.id),
+      draft.horses.map((h) => h.id),
+    );
+    if (!plan.ok) {
+      return { ok: false, cartIds: [], animalIds: [], handPushed: false, reason: plan.reason };
+    }
+    order.assignedVillagerId = villagerId;
+    order.stagedCartIds = [...plan.cartIds];
+    order.stagedAnimalIds = [...plan.donkeyIds, ...plan.horseIds];
+    order.stagedHitchedIds = [];
+    order.stagedCartsFetched = false;
+    order.handPushed = plan.handPushed;
+    order.speedMult = plan.speedMult;
+    this.emit();
+    return {
+      ok: true,
+      cartIds: [...order.stagedCartIds],
+      animalIds: [...order.stagedAnimalIds],
+      handPushed: plan.handPushed,
+    };
+  }
+
+  markOrderCartsFetched(orderId: string): void {
+    const order = this.pendingPlayerOrders.find((o) => o.id === orderId);
+    if (!order || order.stagedCartsFetched) return;
+    order.stagedCartsFetched = true;
+    this.emit();
+  }
+
+  /** Marks one staged animal hitched so it physically falls in line behind the Trader villager; returns next animal ID or null */
+  markOrderAnimalHitched(
+    orderId: string,
+    animalId: string,
+    villagerId: string,
+    livestock: LivestockManager,
+  ): string | null {
+    const order = this.pendingPlayerOrders.find((o) => o.id === orderId);
+    if (!order) return null;
+    if (!order.stagedHitchedIds) order.stagedHitchedIds = [];
+    if (!order.stagedHitchedIds.includes(animalId)) {
+      order.stagedHitchedIds.push(animalId);
+    }
+    livestock.setHitchFollower(animalId, villagerId);
+    const next = (order.stagedAnimalIds ?? []).find((id) => !order.stagedHitchedIds!.includes(id)) ?? null;
+    this.emit();
+    return next;
+  }
+
+  /**
+   * Called by a villager once they physically arrive at the built Market Depot Chest with their cart/team.
+   * Uses the staged carts/animals (or plans fresh if invoked directly without staging), withdraws REAL
+   * mixed cargo from Market Chest, hitches the animals, and launches the caravan directly from `(startTx, startTy)`.
+   */
+  launchNpcTradeCaravan(
+    orderId: string,
+    driver: DriverVillagerInfo,
+    buildings: BuildingManager,
+    storage: StorageManager,
+    livestock: LivestockManager,
+    discountBonus = 0,
+    startTx?: number,
+    startTy?: number,
+  ): { ok: boolean; reason?: string; caravan?: ActiveCaravan } {
+    const idx = this.pendingPlayerOrders.findIndex((o) => o.id === orderId);
+    if (idx < 0) return { ok: false, reason: 'Order no longer queued.' };
+    const order = this.pendingPlayerOrders[idx];
+    const spec = this.getCitySpec(order.destCityId);
+    if (!spec || this.getStance(order.destCityId) === 'hostile') {
+      livestock.clearHitchFollowersForVillager(driver.id);
+      this.pendingPlayerOrders.splice(idx, 1);
+      this.emit();
+      return { ok: false, reason: 'Destination hostile or unavailable.' };
+    }
+
+    const marketStock = storage.getMarketStockCounts(buildings);
+    const entries = (order.items && order.items.length > 0
+      ? order.items
+      : [{ requestId: order.requestId, itemId: order.itemId, count: order.requestedQty }]
+    )
+      .map((e) => {
+        const req = this.openRequests.find((r) => r.id === e.requestId && r.status === 'open');
+        const cap = req ? Math.min(e.count, getRequestRemaining(req), marketStock[e.itemId] ?? 0) : 0;
+        return { requestId: e.requestId, itemId: e.itemId, count: cap };
+      })
+      .filter((e) => e.count > 0);
+
+    if (entries.length === 0) {
+      livestock.clearHitchFollowersForVillager(driver.id);
+      this.pendingPlayerOrders.splice(idx, 1);
+      this.emit();
+      return { ok: false, reason: 'Market Chest ran empty or requests closed before loading.' };
+    }
+
+    const totalWanted = entries.reduce((sum, e) => sum + e.count, 0);
+    let cartIds: string[];
+    let donkeyIds: string[];
+    let horseIds: string[];
+    let handPushed: boolean;
+    let speedMult: number;
+    let maxCapacity: number;
+
+    if (order.stagedCartIds && order.stagedCartIds.length > 0) {
+      cartIds = [...order.stagedCartIds];
+      const stagedAnimals = order.stagedAnimalIds ?? [];
+      donkeyIds = stagedAnimals.filter((id) => livestock.getById(id)?.species === 'donkey');
+      horseIds = stagedAnimals.filter((id) => livestock.getById(id)?.species === 'horse');
+      handPushed = donkeyIds.length === 0 && horseIds.length === 0;
+      speedMult = order.speedMult ?? (handPushed ? 0.72 : 1.15);
+      maxCapacity = handPushed
+        ? HAND_PUSH_CART_CAPACITY
+        : donkeyIds.length * DONKEY_CART_CAPACITY + horseIds.length * HORSE_CART_CAPACITY;
+    } else {
+      const idleCarts = this.getIdleTradeCartIds(buildings);
+      const draft = livestock.getAvailableDraftAnimals(this.getReservedAnimalIds());
+      const plan = planCaravanLogistics(
+        totalWanted,
+        totalWanted,
+        idleCarts,
+        draft.donkeys.map((d) => d.id),
+        draft.horses.map((h) => h.id),
+      );
+      if (!plan.ok) {
+        this.pendingPlayerOrders.splice(idx, 1);
+        this.emit();
+        return { ok: false, reason: plan.reason };
+      }
+      cartIds = plan.cartIds;
+      donkeyIds = plan.donkeyIds;
+      horseIds = plan.horseIds;
+      handPushed = plan.handPushed;
+      speedMult = plan.speedMult;
+      maxCapacity = plan.totalLoad;
+    }
+
+    const { packed } = planMixedCargoManifest(entries, maxCapacity);
+    if (packed.length === 0) {
+      livestock.clearHitchFollowersForVillager(driver.id);
+      this.pendingPlayerOrders.splice(idx, 1);
+      this.emit();
+      return { ok: false, reason: 'Nothing fit onto the staged cart.' };
+    }
+
+    // Withdraw EXACT real mixed cargo from built Market Chest(s)
+    const cargoManifest: CargoManifestEntry[] = [];
+    const cargoByItem = new Map<ItemId, number>();
+    let paymentCoins = 0;
+    let totalTaken = 0;
+    for (const p of packed) {
+      const taken = storage.takeFromMarketChests(buildings, p.itemId, p.count);
+      if (taken <= 0) continue;
+      cargoManifest.push({ requestId: p.requestId, itemId: p.itemId, count: taken });
+      cargoByItem.set(p.itemId, (cargoByItem.get(p.itemId) ?? 0) + taken);
+      const quote = this.quoteItem(p.itemId, order.destCityId, 'sell_to_city', marketStock, discountBonus);
+      paymentCoins += Math.max(1, quote.unitFee * taken);
+      totalTaken += taken;
+      const req = this.openRequests.find((r) => r.id === p.requestId);
+      if (req) req.quantityInTransit += taken;
+    }
+
+    if (totalTaken <= 0) {
+      livestock.clearHitchFollowersForVillager(driver.id);
+      this.pendingPlayerOrders.splice(idx, 1);
+      this.emit();
+      return { ok: false, reason: 'Market Chest ran empty before loading.' };
+    }
+
+    const standingGain = Math.max(4, Math.min(14, 3 + Math.floor(totalTaken / 4) + (cargoManifest.length > 1 ? 2 : 0)));
+    const caravanId = `vcaravan-${spec.id}-${this.nextCaravanCounter++}`;
+    const hitchedIds = [...donkeyIds, ...horseIds];
+    livestock.clearHitchFollowersForVillager(driver.id);
+    if (hitchedIds.length > 0) {
+      livestock.markInTransit(hitchedIds, caravanId);
+    }
+
+    this.pendingPlayerOrders.splice(idx, 1);
+
+    const baseRoute = spec.caravanRoute;
+    const launchPt: TilePoint =
+      startTx !== undefined && startTy !== undefined
+        ? { tx: Math.round(startTx * 10) / 10, ty: Math.round(startTy * 10) / 10 }
+        : baseRoute[baseRoute.length - 1] ?? { tx: TOWN_CENTER_TX + 6, ty: TOWN_CENTER_TY + 6 };
+    const route: TilePoint[] =
+      startTx !== undefined && startTy !== undefined ? [...baseRoute, launchPt] : [...baseRoute];
+
+    const caravan: ActiveCaravan = {
+      id: caravanId,
+      cityId: spec.id,
+      cityName: spec.name,
+      bannerTintHex: 0xf6d878,
+      tx: launchPt.tx,
+      ty: launchPt.ty,
+      facing: 'NE',
+      state: 'to_city',
+      direction: 'outgoing',
+      destCityId: spec.id,
+      requestId: cargoManifest[0].requestId,
+      driverVillagerId: driver.id,
+      driverName: driver.name,
+      driverGender: driver.gender,
+      driverTintHex: driver.tintHex,
+      cartBuildingIds: cartIds,
+      hitchedAnimalIds: hitchedIds,
+      handPushed,
+      speedMult,
+      paymentCoins,
+      packDonkeys: donkeyIds.length,
+      draftHorses: horseIds.length,
+      expectedRewards: [],
+      expectedStandingGain: standingGain,
+      route,
+      routeIndex: Math.max(0, route.length - 2),
+      parkTimerSec: 8,
+      walkPhase: 0,
+      cargo: Array.from(cargoByItem.entries()).map(([itemId, count]) => ({ itemId, count })),
+      cargoManifest,
+      escortedBonusAwarded: true,
+    };
+    this.caravans.push(caravan);
+    this.emit();
+    return { ok: true, caravan };
+  }
+
   adjustStanding(
     cityId: CityId,
     delta: number,
@@ -373,57 +1101,6 @@ export class DiplomacyManager {
     const newStance = getStanceFromStanding(st.standing);
     this.emit();
     return { oldStance, newStance, standing: st.standing };
-  }
-
-  executeBarterTrade(
-    cityId: CityId,
-    offerId: string,
-    inventory: PlayerInventory,
-    storage: StorageManager,
-    inTown: boolean,
-    settlementDiscountBonus = 0,
-  ): { ok: boolean; message: string; stanceChanged?: { oldStance: DiplomaticStance; newStance: DiplomaticStance } } {
-    const spec = this.getCitySpec(cityId);
-    const cityName = spec?.name ?? cityId;
-    const st = this.getCityState(cityId);
-    const stance = getStanceFromStanding(st.standing);
-    if (stance === 'hostile') {
-      return { ok: false, message: `${cityName} is Hostile! Send Gifts/Reparations to restore peace before trading.` };
-    }
-    const offer = CITY_TRADE_OFFERS[cityId].find((o) => o.id === offerId);
-    if (!offer) return { ok: false, message: 'Trade offer unavailable.' };
-
-    if (offer.minStance && STANCE_RANK[stance] < STANCE_RANK[offer.minStance]) {
-      return { ok: false, message: `Requires ${offer.minStance.toUpperCase()} standing with ${cityName}.` };
-    }
-
-    const giveCount = getEffectiveGiveCount(offer, stance, settlementDiscountBonus);
-    const have = storage.getAvailableCount(offer.giveItem, inventory, inTown);
-    if (have < giveCount) {
-      return {
-        ok: false,
-        message: `Need ${giveCount}× ${getItemDef(offer.giveItem).name} (have ${have}).`,
-      };
-    }
-
-    storage.consumeAvailable(offer.giveItem, giveCount, inventory, inTown);
-    const leftover = inventory.addItem(offer.receiveItem, offer.receiveCount);
-    if (leftover > 0 && inTown) {
-      storage.addItemToTownChests(offer.receiveItem, leftover);
-    }
-
-    st.tradesCompleted++;
-    const change = this.adjustStanding(cityId, offer.standingGain);
-    const recName = getItemDef(offer.receiveItem).name;
-    const msg =
-      change.oldStance !== change.newStance
-        ? `Traded with ${cityName} for ${offer.receiveCount}× ${recName}! Stance is now ${change.newStance.toUpperCase()}!`
-        : `Traded with ${cityName}: +${offer.receiveCount}× ${recName} (+${offer.standingGain} Standing).`;
-    return {
-      ok: true,
-      message: msg,
-      stanceChanged: change.oldStance !== change.newStance ? { oldStance: change.oldStance, newStance: change.newStance } : undefined,
-    };
   }
 
   sendGift(
@@ -452,6 +1129,8 @@ export class DiplomacyManager {
     }
 
     storage.consumeAvailable(gift.itemId, gift.count, inventory, inTown);
+    // Real conservation: gifted items enter the receiving city's actual stockpile!
+    addCityStock(this.ensureCityEconomy(cityId), gift.itemId, gift.count);
     const wasHostile = this.getStance(cityId) === 'hostile';
     const change = this.adjustStanding(cityId, gift.standingGain);
     const verb = wasHostile ? 'Peace reparations delivered to' : 'Sent gift to';
@@ -493,8 +1172,8 @@ export class DiplomacyManager {
     if (st.alliedAidCooldownSec > 0) {
       return { ok: false, message: `Allied aid ready in ${Math.ceil(st.alliedAidCooldownSec)}s.` };
     }
-    st.alliedAidCooldownSec = ALLIED_AID_COOLDOWN_SEC;
     if (raidActive) {
+      st.alliedAidCooldownSec = ALLIED_AID_COOLDOWN_SEC;
       this.emit();
       return {
         ok: true,
@@ -502,20 +1181,34 @@ export class DiplomacyManager {
         message: `${cityName} dispatched 2 Allied Vanguard Guards to defend your village!`,
       };
     }
-    const gift: Array<[ItemId, number]> = [
-      ['timber_log', 6],
-      ['rough_stone', 4],
-      ['iron_ingot', 2],
-    ];
-    for (const [itemId, count] of gift) {
+
+    // Draw supplies strictly from the allied city's REAL surplus
+    const eco = this.ensureCityEconomy(cityId);
+    const shipped: Array<[ItemId, number]> = [];
+    for (const itemId of TRADABLE_MARKET_ITEMS) {
+      const avail = getCityAvailableForTrade(eco, itemId);
+      if (avail >= 4) {
+        const take = Math.min(6, avail);
+        takeCityStock(eco, itemId, take);
+        shipped.push([itemId, take]);
+        if (shipped.length >= 2) break;
+      }
+    }
+    if (shipped.length === 0) {
+      return { ok: false, message: `${cityName} has no surplus stock to spare right now.` };
+    }
+    st.alliedAidCooldownSec = ALLIED_AID_COOLDOWN_SEC;
+    const parts: string[] = [];
+    for (const [itemId, count] of shipped) {
       const left = inTown ? storage.addItemToTownChests(itemId, count) : count;
       if (left > 0) inventory.addItem(itemId, left);
+      parts.push(`${count}× ${getItemDef(itemId).name}`);
     }
     this.emit();
     return {
       ok: true,
       mode: 'supplies',
-      message: `${cityName} sent an Allied Supply Cache (6 Timber, 4 Stone, 2 Iron Ingots)!`,
+      message: `${cityName} sent real surplus supplies (${parts.join(', ')})!`,
     };
   }
 
@@ -523,6 +1216,19 @@ export class DiplomacyManager {
     const idx = this.caravans.findIndex((c) => c.id === caravanId);
     if (idx < 0) return null;
     const [caravan] = this.caravans.splice(idx, 1);
+    // Cleanly release reserved `quantityInTransit` on any linked MarketRequest(s)
+    if (caravan.cargoManifest && caravan.cargoManifest.length > 0) {
+      for (const m of caravan.cargoManifest) {
+        const req = this.openRequests.find((r) => r.id === m.requestId);
+        if (req) req.quantityInTransit = Math.max(0, req.quantityInTransit - m.count);
+      }
+    } else if (caravan.requestId) {
+      const req = this.openRequests.find((r) => r.id === caravan.requestId);
+      if (req) {
+        const qty = caravan.cargo.reduce((s, it) => s + (it.itemId === req.itemId ? it.count : 0), 0);
+        req.quantityInTransit = Math.max(0, req.quantityInTransit - qty);
+      }
+    }
     const st = this.getCityState(caravan.cityId);
     st.caravansAmbushed++;
     st.standing = Math.min(-35, Math.max(-100, st.standing - 45));
@@ -550,38 +1256,265 @@ export class DiplomacyManager {
     if (changed) this.emit();
   }
 
+  /**
+   * Spawns a real Surplus Peddler caravan ONLY if the city genuinely holds >= VAST_SURPLUS_CITY_THRESHOLD
+   * above its reserve on at least one item (deducts the real batch from city stock!).
+   */
   spawnCaravanNow(cityId?: CityId): ActiveCaravan | null {
     const candidates = cityId
       ? this.citySpecs.filter((c) => c.id === cityId)
       : this.citySpecs.filter((c) => this.getStance(c.id) !== 'hostile');
     if (candidates.length === 0) return null;
-    const spec = candidates[Math.floor(Math.random() * candidates.length)];
-    const start = spec.caravanRoute[0] ?? { tx: spec.centerTx, ty: spec.centerTy + 4.5 };
+
+    for (const spec of candidates) {
+      const eco = this.ensureCityEconomy(spec.id);
+      if (this.getCityCartsInUse(spec.id) >= eco.cartsTotal) continue;
+      const surplusItem = TRADABLE_MARKET_ITEMS.map((itemId) => ({
+        itemId,
+        avail: getCityAvailableForTrade(eco, itemId),
+      }))
+        .filter((x) => x.avail >= VAST_SURPLUS_CITY_THRESHOLD)
+        .sort((a, b) => b.avail - a.avail)[0];
+      if (!surplusItem) continue;
+
+      const batch = takeCityStock(eco, surplusItem.itemId, Math.min(12, surplusItem.avail));
+      const start = spec.caravanRoute[0] ?? { tx: spec.centerTx, ty: spec.centerTy + 4.5 };
+      const caravan: ActiveCaravan = {
+        id: `caravan-surplus-${spec.id}-${this.nextCaravanCounter++}`,
+        cityId: spec.id,
+        cityName: spec.name,
+        bannerTintHex: spec.bannerTintHex,
+        tx: start.tx,
+        ty: start.ty,
+        facing: 'SE',
+        state: 'to_village',
+        direction: 'incoming',
+        originCityId: spec.id,
+        isSurplusPeddler: true,
+        route: spec.caravanRoute,
+        routeIndex: Math.min(1, spec.caravanRoute.length - 1),
+        parkTimerSec: CARAVAN_PARK_DURATION_SEC,
+        walkPhase: 0,
+        cargo: [{ itemId: surplusItem.itemId, count: batch }],
+        escortedBonusAwarded: false,
+      };
+      this.caravans.push(caravan);
+      this.emit();
+      return caravan;
+    }
+    return null;
+  }
+
+  /**
+   * Dispatches an outgoing Village Trade Caravan selling raised livestock (uses real built Trade Cart
+   * if available, otherwise Pack Donkey/Horse herd drive). Hitched draft animals return safely!
+   */
+  dispatchVillageCaravan(
+    cityId: CityId,
+    livestock: LivestockManager,
+    animalIdsToSell: readonly string[],
+    buildings?: BuildingManager,
+  ): { ok: boolean; message: string; caravan?: ActiveCaravan } {
+    const spec = this.getCitySpec(cityId);
+    if (!spec) return { ok: false, message: 'City not found.' };
+    if (this.getStance(cityId) === 'hostile') {
+      return { ok: false, message: `${spec.name} is Hostile! Restore peace before dispatching a caravan.` };
+    }
+    const routeBonus = livestock.getTradeRouteBonuses();
+    const trimmedIds = animalIdsToSell.slice(0, routeBonus.maxLivestockPerDrive);
+    if (trimmedIds.length === 0) {
+      return {
+        ok: false,
+        message: 'Select a raised adult animal to sell! For item trade routes, use the City Requests tab.',
+      };
+    }
+    const idleCarts = buildings ? this.getIdleTradeCartIds(buildings) : [];
+    const caravanId = `vcaravan-live-${spec.id}-${this.nextCaravanCounter++}`;
+    const manifested = livestock.markInTransit(trimmedIds, caravanId);
+    const rewardTotals = new Map<ItemId, number>();
+    let standingGain = 0;
+    const destEco = this.ensureCityEconomy(cityId);
+
+    for (const a of manifested) {
+      const r = LIVESTOCK_DEFS[a.species].sellRewards[cityId];
+      // Pay from real city stock if available, otherwise coins equivalent!
+      const avail = getCityAvailableForTrade(destEco, r.itemId);
+      const fromStock = Math.min(r.count, avail);
+      if (fromStock > 0) {
+        takeCityStock(destEco, r.itemId, fromStock);
+        rewardTotals.set(r.itemId, (rewardTotals.get(r.itemId) ?? 0) + fromStock);
+      }
+      standingGain += r.standingGain;
+    }
+
+    const expectedRewards = Array.from(rewardTotals.entries()).map(([itemId, count]) => ({ itemId, count }));
+    const route = spec.caravanRoute;
+    const start = route[route.length - 1] ?? { tx: TOWN_CENTER_TX + 6, ty: TOWN_CENTER_TY + 6 };
     const caravan: ActiveCaravan = {
-      id: `caravan-${spec.id}-${this.nextCaravanCounter++}`,
+      id: caravanId,
       cityId: spec.id,
       cityName: spec.name,
-      bannerTintHex: spec.bannerTintHex,
+      bannerTintHex: 0xf6d878,
       tx: start.tx,
       ty: start.ty,
-      facing: 'SE',
-      state: 'to_village',
-      route: spec.caravanRoute,
-      routeIndex: Math.min(1, spec.caravanRoute.length - 1),
-      parkTimerSec: CARAVAN_PARK_DURATION_SEC,
+      facing: 'NE',
+      state: 'to_city',
+      direction: 'outgoing',
+      destCityId: spec.id,
+      cartBuildingIds: idleCarts.length > 0 ? [idleCarts[0]] : [],
+      hitchedAnimalIds: [],
+      packDonkeys: routeBonus.donkeys,
+      draftHorses: routeBonus.horses,
+      speedMult: routeBonus.outgoingSpeedMult,
+      livestockManifest: manifested.map((m) => ({ animalId: m.id, species: m.species, name: m.name })),
+      expectedRewards,
+      expectedStandingGain: standingGain,
+      route,
+      routeIndex: Math.max(0, route.length - 2),
+      parkTimerSec: 8,
       walkPhase: 0,
-      cargo: CARAVAN_CARGO_TABLE[spec.id].map((it) => ({ ...it })),
-      escortedBonusAwarded: false,
+      cargo: expectedRewards.map((it) => ({ ...it })),
+      escortedBonusAwarded: true,
     };
     this.caravans.push(caravan);
     this.emit();
-    return caravan;
+    return {
+      ok: true,
+      caravan,
+      message: `Dispatched livestock drive to ${spec.name} carrying ${manifested.map((m) => m.name).join(', ')}!`,
+    };
   }
 
-  update(dt: number, storage: StorageManager, caravanIntervalMult = 1.0): DiplomacyEvent[] {
-    const events: DiplomacyEvent[] = [];
+  private tryDispatchInterCityCaravan(): DiplomacyEvent | null {
+    const open = this.getOpenRequests();
+    if (open.length === 0) return null;
 
-    // 1. Allied cooldowns & periodic supply tributes
+    for (const req of open) {
+      const destSpec = this.getCitySpec(req.requesterCityId);
+      if (!destSpec || this.getStance(destSpec.id) === 'hostile') continue;
+      const destEco = this.ensureCityEconomy(destSpec.id);
+      const remaining = getRequestRemaining(req);
+      if (remaining <= 0) continue;
+
+      for (const originSpec of this.citySpecs) {
+        if (originSpec.id === destSpec.id) continue;
+        if (this.getStance(originSpec.id) === 'hostile') continue;
+        const originEco = this.ensureCityEconomy(originSpec.id);
+        if (this.getCityCartsInUse(originSpec.id) >= originEco.cartsTotal) continue;
+
+        const avail = getCityAvailableForTrade(originEco, req.itemId);
+        if (avail < 3) continue;
+
+        const shipQty = Math.min(remaining, avail, 14);
+        const quote = computeScarcityQuote(
+          req.itemId,
+          destEco,
+          this.getAllCityEconomies(),
+          this.openRequests,
+          {},
+          'sell_to_city',
+        );
+        const maxAffordable = quote.unitFee > 0 ? Math.floor(destEco.coins / quote.unitFee) : shipQty;
+        const finalQty = Math.min(shipQty, maxAffordable > 0 ? maxAffordable : 0);
+        if (finalQty < 2) continue;
+
+        // Real conservation: deduct from origin city stockpile now!
+        takeCityStock(originEco, req.itemId, finalQty);
+        req.quantityInTransit += finalQty;
+        const paymentCoins = finalQty * quote.unitFee;
+        const route = buildInterCityRoute(originSpec, destSpec, this.nextCaravanCounter * 19);
+        const start = route[0] ?? { tx: originSpec.centerTx, ty: originSpec.centerTy + 4 };
+        const caravan: ActiveCaravan = {
+          id: `icaravan-${originSpec.id}-${destSpec.id}-${this.nextCaravanCounter++}`,
+          cityId: originSpec.id,
+          cityName: originSpec.name,
+          bannerTintHex: originSpec.bannerTintHex,
+          tx: start.tx,
+          ty: start.ty,
+          facing: 'SE',
+          state: 'to_city',
+          direction: 'inter_city',
+          originCityId: originSpec.id,
+          destCityId: destSpec.id,
+          requestId: req.id,
+          packDonkeys: 1,
+          draftHorses: 0,
+          paymentCoins,
+          route,
+          routeIndex: 1,
+          parkTimerSec: 4,
+          walkPhase: 0,
+          cargo: [{ itemId: req.itemId, count: finalQty }],
+          escortedBonusAwarded: true,
+        };
+        this.caravans.push(caravan);
+        this.emit();
+        return {
+          type: 'inter_city_trade',
+          cityId: originSpec.id,
+          cityName: originSpec.name,
+          tx: caravan.tx,
+          ty: caravan.ty,
+          message: `${originSpec.name} dispatched ${finalQty}× ${getItemDef(req.itemId).name} to fulfill ${destSpec.name}'s request.`,
+        };
+      }
+    }
+    return null;
+  }
+
+  private tryAutoQueueVastSupplyPlayerOrders(
+    buildings: BuildingManager,
+    storage: StorageManager,
+    livestock?: LivestockManager,
+  ): DiplomacyEvent[] {
+    const events: DiplomacyEvent[] = [];
+    if (getActiveMarketBuildings(buildings).length === 0) return events;
+    if (this.getIdleTradeCartIds(buildings).length === 0) return events;
+
+    const marketStock = storage.getMarketStockCounts(buildings);
+    const byCity = new Map<CityId, string[]>();
+    for (const req of this.getOpenRequests()) {
+      if (this.getStance(req.requesterCityId) === 'hostile') continue;
+      const have = marketStock[req.itemId] ?? 0;
+      if (have < VAST_SUPPLY_PLAYER_THRESHOLD) continue;
+      if (this.getQueuedQtyForRequest(req.id) >= getRequestRemaining(req)) continue;
+      const list = byCity.get(req.requesterCityId) ?? [];
+      list.push(req.id);
+      byCity.set(req.requesterCityId, list);
+    }
+
+    for (const [cityId, reqIds] of byCity.entries()) {
+      if (this.getIdleTradeCartIds(buildings).length === 0) break;
+      const res =
+        livestock && reqIds.length > 1
+          ? this.queueCityBundleOrder(cityId, buildings, storage, livestock, reqIds, true, 1)
+          : this.queuePlayerTradeOrder(reqIds[0], buildings, storage, true, livestock, 1);
+      if (res.ok) {
+        const spec = this.getCitySpec(cityId);
+        events.push({
+          type: 'player_order_queued',
+          cityId,
+          cityName: spec?.name ?? cityId,
+          message: res.message,
+        });
+      }
+    }
+    return events;
+  }
+
+  update(
+    dt: number,
+    storage: StorageManager,
+    _caravanIntervalMult = 1.0,
+    livestock?: LivestockManager,
+    inventory?: PlayerInventory,
+    buildings?: BuildingManager,
+    playerStats?: PlayerStats,
+  ): DiplomacyEvent[] {
+    const events: DiplomacyEvent[] = [];
+    this.simTimeSec += dt;
+
+    // 1. Allied cooldowns & real-surplus-only tributes
     for (const spec of this.citySpecs) {
       const st = this.getCityState(spec.id);
       if (st.alliedAidCooldownSec > 0) {
@@ -591,43 +1524,80 @@ export class DiplomacyManager {
         st.tributeTimerSec -= dt;
         if (st.tributeTimerSec <= 0) {
           st.tributeTimerSec = ALLIED_TRIBUTE_INTERVAL_SEC;
-          const tributeItem: ItemId =
-            spec.id === 'ironhold' ? 'iron_ingot' : spec.id === 'thornwatch' ? 'wild_hide' : 'root_stew';
-          const tributeCount = spec.id === 'ironhold' ? 2 : 3;
-          storage.addItemToTownChests(tributeItem, tributeCount);
-          events.push({
-            type: 'allied_tribute',
-            cityId: spec.id,
-            cityName: spec.name,
-            message: `Allied city ${spec.name} delivered ${tributeCount}× ${getItemDef(tributeItem).name} to Town Storage!`,
-          });
+          const eco = this.ensureCityEconomy(spec.id);
+          const surplus = TRADABLE_MARKET_ITEMS.map((itemId) => ({
+            itemId,
+            avail: getCityAvailableForTrade(eco, itemId),
+          }))
+            .filter((x) => x.avail >= ALLIED_TRIBUTE_SURPLUS_THRESHOLD)
+            .sort((a, b) => b.avail - a.avail)[0];
+          if (surplus) {
+            const count = Math.min(4, surplus.avail);
+            takeCityStock(eco, surplus.itemId, count);
+            storage.addItemToTownChests(surplus.itemId, count);
+            events.push({
+              type: 'allied_tribute',
+              cityId: spec.id,
+              cityName: spec.name,
+              message: `Allied city ${spec.name} sent ${count}× ${getItemDef(surplus.itemId).name} from its vast surplus!`,
+            });
+          }
         }
       }
     }
 
-    // 2. Periodic caravan spawning from non-hostile neighboring cities
-    if (this.caravans.length === 0 && this.citySpecs.length > 0) {
-      this.caravanSpawnTimerSec -= dt;
-      if (this.caravanSpawnTimerSec <= 0) {
-        this.caravanSpawnTimerSec = Math.max(45, CARAVAN_SPAWN_INTERVAL_SEC * Math.max(0.5, caravanIntervalMult));
+    // 2. Real City Production / Refinement / Consumption Cycle & Open Requests
+    this.economyTimerSec -= dt;
+    if (this.economyTimerSec <= 0) {
+      this.economyTimerSec = ECONOMY_CYCLE_INTERVAL_SEC;
+      tickCityEconomyCycle(this.economies.values());
+      this.refreshOpenRequests();
+      if (buildings) {
+        events.push(...this.tryAutoQueueVastSupplyPlayerOrders(buildings, storage, livestock));
+      }
+      this.emit();
+    }
+
+    // 3. Inter-City Real-Resource Fulfillment Caravans
+    this.interCityTimerSec -= dt;
+    if (this.interCityTimerSec <= 0) {
+      this.interCityTimerSec = INTER_CITY_FULFILL_INTERVAL_SEC;
+      const icEv = this.tryDispatchInterCityCaravan();
+      if (icEv) events.push(icEv);
+    }
+
+    // 4. Unsolicited Surplus Peddler ONLY when a city has VAST SURPLUS (>= 36 above reserve)
+    this.surplusCheckTimerSec -= dt;
+    if (this.surplusCheckTimerSec <= 0) {
+      this.surplusCheckTimerSec = SURPLUS_PEDDLER_CHECK_INTERVAL_SEC;
+      const hasIncoming = this.caravans.some((c) => c.direction === 'incoming' && c.isSurplusPeddler);
+      if (!hasIncoming) {
         this.spawnCaravanNow();
       }
     }
 
-    // 3. Advance active physical caravans along their curved dirt highways
+    // 5. Advance active physical caravans along highways & inter-city routes
     for (let i = this.caravans.length - 1; i >= 0; i--) {
       const c = this.caravans[i];
+      const isOutgoing = c.direction === 'outgoing';
+      const isInterCity = c.direction === 'inter_city';
+
       if (c.state === 'parked') {
         c.parkTimerSec -= dt;
         if (c.parkTimerSec <= 0) {
-          c.state = 'to_city';
-          c.routeIndex = Math.max(0, c.route.length - 2);
-          events.push({
-            type: 'caravan_departed',
-            cityId: c.cityId,
-            cityName: c.cityName,
-            message: `The ${c.cityName} Trade Caravan departed back along the highway.`,
-          });
+          if (isOutgoing) {
+            c.state = 'to_village';
+            c.routeIndex = Math.min(1, c.route.length - 1);
+          } else {
+            c.state = 'to_city';
+            c.routeIndex = Math.max(0, c.route.length - 2);
+            events.push({
+              type: 'caravan_departed',
+              cityId: c.cityId,
+              cityName: c.cityName,
+              message: `The ${c.cityName} Trade Caravan departed back along the highway.`,
+            });
+          }
         }
         continue;
       }
@@ -640,13 +1610,98 @@ export class DiplomacyManager {
       const dx = wp.tx - c.tx;
       const dy = wp.ty - c.ty;
       const dist = Math.hypot(dx, dy);
+
       if (dist <= 0.35) {
         c.tx = wp.tx;
         c.ty = wp.ty;
-        if (c.state === 'to_village') {
+
+        if (isInterCity) {
           if (c.routeIndex < c.route.length - 1) {
             c.routeIndex++;
           } else {
+            // Inter-city caravan arrived at destination city!
+            const destId = c.destCityId ?? c.cityId;
+            const origId = c.originCityId ?? c.cityId;
+            const destEco = this.ensureCityEconomy(destId);
+            const origEco = this.ensureCityEconomy(origId);
+            const paid = Math.min(destEco.coins, c.paymentCoins ?? 0);
+            destEco.coins -= paid;
+            origEco.coins += paid;
+            for (const item of c.cargo) {
+              addCityStock(destEco, item.itemId, item.count);
+              if (c.requestId) {
+                const req = this.openRequests.find((r) => r.id === c.requestId);
+                if (req) {
+                  req.quantityInTransit = Math.max(0, req.quantityInTransit - item.count);
+                  req.quantityFulfilled += item.count;
+                  if (req.quantityFulfilled >= req.quantityRequested) req.status = 'fulfilled';
+                }
+              }
+            }
+            this.caravans.splice(i, 1);
+            this.emit();
+          }
+          continue;
+        }
+
+        if (c.state === 'to_village') {
+          if (c.routeIndex < c.route.length - 1) {
+            c.routeIndex++;
+          } else if (isOutgoing) {
+            // Outgoing Village Caravan returned home!
+            if (livestock) {
+              livestock.releaseFromCaravan(c.id, c.tx, c.ty);
+            }
+            const summaryParts: string[] = [];
+            if ((c.paymentCoins ?? 0) > 0 && playerStats) {
+              playerStats.addCoins(c.paymentCoins!);
+              summaryParts.push(`+${c.paymentCoins} Coins`);
+            }
+            const rewards = c.expectedRewards ?? [];
+            for (const r of rewards) {
+              let left = storage.addItemToTownChests(r.itemId, r.count);
+              if (left > 0 && inventory) inventory.addItem(r.itemId, left);
+              summaryParts.push(`${r.count}× ${getItemDef(r.itemId).name}`);
+            }
+            const gain = c.expectedStandingGain ?? 5;
+            this.adjustStanding(c.cityId, gain);
+            this.getCityState(c.cityId).tradesCompleted++;
+            events.push({
+              type: 'village_caravan_returned',
+              cityId: c.cityId,
+              cityName: c.cityName,
+              tx: c.tx,
+              ty: c.ty,
+              driverVillagerId: c.driverVillagerId,
+              message: `Village Caravan returned from ${c.cityName}! ${summaryParts.join(', ')} (+${gain} Standing).`,
+            });
+            this.caravans.splice(i, 1);
+            this.emit();
+          } else if (c.deliverToMarketChest) {
+            // Ordered goods delivered directly into player's built Market Chest!
+            const deliveredParts: string[] = [];
+            for (const item of c.cargo) {
+              let left = buildings ? storage.addItemToMarketChests(buildings, item.itemId, item.count) : item.count;
+              if (left > 0) left = storage.addItemToTownChests(item.itemId, left);
+              if (left > 0 && inventory) inventory.addItem(item.itemId, left);
+              deliveredParts.push(`${item.count}× ${getItemDef(item.itemId).name}`);
+            }
+            c.cargo = [];
+            this.adjustStanding(c.cityId, 3);
+            this.getCityState(c.cityId).caravansWelcomed++;
+            events.push({
+              type: 'caravan_arrived',
+              cityId: c.cityId,
+              cityName: c.cityName,
+              tx: c.tx,
+              ty: c.ty,
+              message: `${c.cityName} delivered your order (${deliveredParts.join(', ')}) to Market Chest (+3 Standing)!`,
+            });
+            c.state = 'to_city';
+            c.routeIndex = Math.max(0, c.route.length - 2);
+            this.emit();
+          } else {
+            // Surplus Peddler arrived and parks to sell its REAL cargo
             c.state = 'parked';
             c.parkTimerSec = CARAVAN_PARK_DURATION_SEC;
             const st = this.getCityState(c.cityId);
@@ -661,26 +1716,108 @@ export class DiplomacyManager {
               cityName: c.cityName,
               tx: c.tx,
               ty: c.ty,
-              message: `${c.cityName} Trade Caravan arrived at camp! Press E beside it to trade (+4 Standing).`,
+              message: `${c.cityName} Surplus Caravan arrived! Press E beside it to buy real surplus stock (+4 Standing).`,
             });
           }
         } else {
+          // state === 'to_city'
           if (c.routeIndex > 0) {
             c.routeIndex--;
+          } else if (isOutgoing) {
+            // Outgoing caravan reached destination city!
+            const destEco = this.ensureCityEconomy(c.destCityId ?? c.cityId);
+            if (c.livestockManifest && c.livestockManifest.length > 0 && livestock && inventory) {
+              const soldIds = new Set(c.livestockManifest.map((m) => m.animalId));
+              const res = livestock.completeSoldInTransit(c.id, storage, inventory, soldIds);
+              if (res.soldCount > 0) {
+                events.push({
+                  type: 'village_caravan_delivered',
+                  cityId: c.cityId,
+                  cityName: c.cityName,
+                  tx: c.tx,
+                  ty: c.ty,
+                  message: `Village Caravan delivered ${res.soldCount} animal${res.soldCount === 1 ? '' : 's'} to ${c.cityName} — heading home!`,
+                });
+              }
+            }
+            // Deliver REAL item cargo (mixed-cargo manifest aware!) into destination city's stockpile & draw real coin payment!
+            const deliveredParts: string[] = [];
+            for (const item of c.cargo) {
+              addCityStock(destEco, item.itemId, item.count);
+              deliveredParts.push(`${item.count}× ${getItemDef(item.itemId).name}`);
+            }
+            if (c.cargoManifest && c.cargoManifest.length > 0) {
+              for (const m of c.cargoManifest) {
+                const req = this.openRequests.find((r) => r.id === m.requestId);
+                if (req) {
+                  req.quantityInTransit = Math.max(0, req.quantityInTransit - m.count);
+                  req.quantityFulfilled += m.count;
+                  if (req.quantityFulfilled >= req.quantityRequested) req.status = 'fulfilled';
+                }
+              }
+            } else if (c.requestId) {
+              for (const item of c.cargo) {
+                const req = this.openRequests.find((r) => r.id === c.requestId);
+                if (req) {
+                  req.quantityInTransit = Math.max(0, req.quantityInTransit - item.count);
+                  req.quantityFulfilled += item.count;
+                  if (req.quantityFulfilled >= req.quantityRequested) req.status = 'fulfilled';
+                }
+              }
+            }
+            if ((c.paymentCoins ?? 0) > 0) {
+              const paid = Math.min(destEco.coins, c.paymentCoins!);
+              destEco.coins -= paid;
+              c.paymentCoins = paid;
+            }
+            if (deliveredParts.length > 0) {
+              events.push({
+                type: 'village_caravan_delivered',
+                cityId: c.cityId,
+                cityName: c.cityName,
+                tx: c.tx,
+                ty: c.ty,
+                message: `Delivered ${deliveredParts.join(', ')} to ${c.cityName} — returning home with ${c.paymentCoins ?? 0} Coins!`,
+              });
+            }
+            c.cargo = [];
+            c.state = 'parked';
+            c.parkTimerSec = 6;
+            this.emit();
           } else {
+            // Returning incoming Surplus Peddler returns any unsold real cargo to its home city!
+            if (c.isSurplusPeddler && c.cargo.length > 0) {
+              const origEco = this.ensureCityEconomy(c.originCityId ?? c.cityId);
+              for (const item of c.cargo) {
+                addCityStock(origEco, item.itemId, item.count);
+              }
+            }
             this.caravans.splice(i, 1);
+            this.emit();
           }
         }
       } else {
-        const step = Math.min(dist, CARAVAN_SPEED_TILES_PER_SEC * dt);
+        const mult = c.speedMult ?? 1.0;
+        const speed = CARAVAN_SPEED_TILES_PER_SEC * mult;
+        const step = Math.min(dist, speed * dt);
         c.tx += (dx / dist) * step;
         c.ty += (dy / dist) * step;
         c.facing = facingFromDelta(dx, dy, c.facing);
-        c.walkPhase += dt * 8.5;
+        c.walkPhase += dt * 8.5 * Math.max(0.75, Math.min(1.4, mult));
       }
     }
 
     return events;
+  }
+
+  getCityStockSummary(cityId: CityId): Array<{ itemId: ItemId; stock: number; reserve: number; available: number }> {
+    const eco = this.ensureCityEconomy(cityId);
+    return TRADABLE_MARKET_ITEMS.map((itemId) => ({
+      itemId,
+      stock: getCityStock(eco, itemId),
+      reserve: getCityReserve(eco, itemId),
+      available: getCityAvailableForTrade(eco, itemId),
+    })).filter((x) => x.stock > 0 || x.reserve > 0);
   }
 
   findNearbyEnvoy(playerTx: number, playerTy: number, maxDist = 2.2): NeighborCitySpec | null {
@@ -700,6 +1837,7 @@ export class DiplomacyManager {
     let best: ActiveCaravan | null = null;
     let bestD = maxDist;
     for (const c of this.caravans) {
+      if (c.direction === 'inter_city') continue;
       const d = Math.hypot(c.tx - playerTx, c.ty - playerTy);
       if (d < bestD) {
         bestD = d;
@@ -720,14 +1858,43 @@ export class DiplomacyManager {
         ...c,
         route: c.route.map((p) => ({ ...p })),
         cargo: c.cargo.map((it) => ({ ...it })),
+        cargoManifest: c.cargoManifest ? c.cargoManifest.map((m) => ({ ...m })) : undefined,
+        cartBuildingIds: c.cartBuildingIds ? [...c.cartBuildingIds] : undefined,
+        hitchedAnimalIds: c.hitchedAnimalIds ? [...c.hitchedAnimalIds] : undefined,
       })),
-      caravanSpawnTimerSec: Math.round(this.caravanSpawnTimerSec),
+      caravanSpawnTimerSec: Math.round(this.surplusCheckTimerSec),
       nextCaravanCounter: this.nextCaravanCounter,
+      economy: {
+        economies: this.getAllCityEconomies().map((e) => ({
+          ...e,
+          stock: { ...e.stock },
+          reserveTargets: { ...e.reserveTargets },
+        })),
+        openRequests: this.openRequests.map((r) => ({ ...r })),
+        marketStockRules: this.marketStockRules.map((r) => ({ ...r })),
+        pendingPlayerOrders: this.pendingPlayerOrders.map((o) => ({
+          ...o,
+          items: o.items.map((it) => ({ ...it })),
+          stagedCartIds: o.stagedCartIds ? [...o.stagedCartIds] : undefined,
+          stagedAnimalIds: o.stagedAnimalIds ? [...o.stagedAnimalIds] : undefined,
+          stagedHitchedIds: o.stagedHitchedIds ? [...o.stagedHitchedIds] : undefined,
+        })),
+        economyTimerSec: Math.round(this.economyTimerSec),
+        interCityTimerSec: Math.round(this.interCityTimerSec),
+        surplusCheckTimerSec: Math.round(this.surplusCheckTimerSec),
+        nextRequestCounter: this.nextRequestCounter,
+        nextOrderCounter: this.nextOrderCounter,
+      },
     };
   }
 
   deserialize(saved?: DiplomacySaveState): void {
     this.caravans.length = 0;
+    this.openRequests.length = 0;
+    this.marketStockRules.length = 0;
+    this.pendingPlayerOrders.length = 0;
+    this.economies.clear();
+
     if (!saved) {
       this.reset();
       return;
@@ -751,18 +1918,69 @@ export class DiplomacyManager {
               tributeTimerSec: ALLIED_TRIBUTE_INTERVAL_SEC,
             },
       );
+      const savedEco = saved.economy?.economies?.find((e) => e.cityId === c.id);
+      if (savedEco) {
+        this.economies.set(c.id, {
+          ...savedEco,
+          stock: { ...savedEco.stock },
+          reserveTargets: { ...savedEco.reserveTargets },
+        });
+      } else {
+        this.economies.set(c.id, createInitialCityEconomy(c.id));
+      }
     }
+
+    if (saved.economy) {
+      if (Array.isArray(saved.economy.openRequests)) {
+        for (const r of saved.economy.openRequests) this.openRequests.push({ ...r });
+      }
+      if (Array.isArray(saved.economy.marketStockRules)) {
+        for (const r of saved.economy.marketStockRules) this.marketStockRules.push({ ...r });
+      }
+      if (Array.isArray(saved.economy.pendingPlayerOrders)) {
+        for (const o of saved.economy.pendingPlayerOrders) {
+          this.pendingPlayerOrders.push({
+            ...o,
+            items:
+              Array.isArray(o.items) && o.items.length > 0
+                ? o.items.map((it) => ({ ...it }))
+                : [{ requestId: o.requestId, itemId: o.itemId, count: o.requestedQty }],
+            stagedCartIds: o.stagedCartIds ? [...o.stagedCartIds] : undefined,
+            stagedAnimalIds: o.stagedAnimalIds ? [...o.stagedAnimalIds] : undefined,
+            stagedHitchedIds: o.stagedHitchedIds ? [...o.stagedHitchedIds] : undefined,
+          });
+        }
+      }
+      this.economyTimerSec =
+        typeof saved.economy.economyTimerSec === 'number'
+          ? saved.economy.economyTimerSec
+          : ECONOMY_CYCLE_INTERVAL_SEC;
+      this.interCityTimerSec =
+        typeof saved.economy.interCityTimerSec === 'number'
+          ? saved.economy.interCityTimerSec
+          : INTER_CITY_FULFILL_INTERVAL_SEC;
+      this.surplusCheckTimerSec =
+        typeof saved.economy.surplusCheckTimerSec === 'number'
+          ? saved.economy.surplusCheckTimerSec
+          : SURPLUS_PEDDLER_CHECK_INTERVAL_SEC;
+      this.nextRequestCounter = Math.max(1, Math.floor(saved.economy.nextRequestCounter ?? 1));
+      this.nextOrderCounter = Math.max(1, Math.floor(saved.economy.nextOrderCounter ?? 1));
+    } else {
+      this.refreshOpenRequests();
+    }
+
     if (Array.isArray(saved.caravans)) {
       for (const c of saved.caravans) {
         this.caravans.push({
           ...c,
           route: c.route.map((p) => ({ ...p })),
           cargo: c.cargo.map((it) => ({ ...it })),
+          cargoManifest: c.cargoManifest ? c.cargoManifest.map((m) => ({ ...m })) : undefined,
+          cartBuildingIds: c.cartBuildingIds ? [...c.cartBuildingIds] : undefined,
+          hitchedAnimalIds: c.hitchedAnimalIds ? [...c.hitchedAnimalIds] : undefined,
         });
       }
     }
-    this.caravanSpawnTimerSec =
-      typeof saved.caravanSpawnTimerSec === 'number' ? saved.caravanSpawnTimerSec : 55;
     this.nextCaravanCounter = Math.max(1, Math.floor(saved.nextCaravanCounter ?? 1));
     this.emit();
   }

@@ -13,6 +13,7 @@ export interface HudCallbacks {
   onOpenMap?: () => void;
   onOpenTownBoard?: () => void;
   onOpenDiplomacy?: () => void;
+  onOpenLivestock?: () => void;
   onOpenSkills?: () => void;
   onStartRaidNow?: () => void;
   onDebugDamage?: (amount: number) => void;
@@ -20,6 +21,7 @@ export interface HudCallbacks {
   onDebugTriggerRaid?: () => void;
   onDebugEndRaid?: () => void;
   onDebugSpawnCaravan?: () => void;
+  onDebugSpawnHerd?: () => void;
 }
 
 export class PrototypeHud {
@@ -34,10 +36,12 @@ export class PrototypeHud {
   private readonly hpFillEl: HTMLElement;
   private readonly hpTextEl: HTMLElement;
   private readonly defBadgeEl: HTMLElement;
+  private readonly coinsBadgeEl: HTMLElement;
   private readonly xpLevelEl: HTMLElement;
   private readonly xpPanelEl: HTMLElement;
   private readonly xpFillEl: HTMLElement;
   private readonly xpTextEl: HTMLElement;
+  private readonly mountedPillEl: HTMLElement;
   private readonly debugHpStripEl: HTMLElement;
   private readonly raidBannerEl: HTMLElement;
   private readonly raidBannerTitleEl: HTMLElement;
@@ -94,11 +98,20 @@ export class PrototypeHud {
     const diploBtn = document.createElement('button');
     diploBtn.type = 'button';
     diploBtn.className = 'pixel-btn hud-diplo-btn';
-    diploBtn.textContent = 'Diplo [K]';
-    diploBtn.title = 'Open Highland Diplomacy & Trade Hall (K)';
+    diploBtn.textContent = 'Market [K]';
+    diploBtn.title = 'Open Highland Market, City Requests & Diplomacy Hall (K)';
     diploBtn.addEventListener('click', () => {
       diploBtn.blur();
       callbacks.onOpenDiplomacy?.();
+    });
+    const barnBtn = document.createElement('button');
+    barnBtn.type = 'button';
+    barnBtn.className = 'pixel-btn hud-barn-btn';
+    barnBtn.textContent = 'Barn [L]';
+    barnBtn.title = 'Open Barn & Livestock Manager (L)';
+    barnBtn.addEventListener('click', () => {
+      barnBtn.blur();
+      callbacks.onOpenLivestock?.();
     });
     const skillsBtn = document.createElement('button');
     skillsBtn.type = 'button';
@@ -118,7 +131,7 @@ export class PrototypeHud {
       menuBtn.blur();
       callbacks.onOpenSystemMenu();
     });
-    titlePanel.append(townBtn, diploBtn, skillsBtn, mapBtn, menuBtn);
+    titlePanel.append(townBtn, barnBtn, diploBtn, skillsBtn, mapBtn, menuBtn);
 
     // Hero Vitality (HP) Bar right below Title Badge
     this.hpBarPanelEl = document.createElement('div');
@@ -141,6 +154,11 @@ export class PrototypeHud {
     this.hpFillEl = this.hpBarPanelEl.querySelector('.hud-hp-fill') as HTMLElement;
     this.hpTextEl = this.hpBarPanelEl.querySelector('.hud-hp-text') as HTMLElement;
     this.defBadgeEl = this.hpBarPanelEl.querySelector('.hud-def-badge') as HTMLElement;
+    this.coinsBadgeEl = document.createElement('span');
+    this.coinsBadgeEl.className = 'hud-coins-badge';
+    this.coinsBadgeEl.textContent = '50c';
+    this.coinsBadgeEl.title = 'Trade Coins (used on Market Exchange [K])';
+    this.hpBarPanelEl.appendChild(this.coinsBadgeEl);
 
     // Compact F3-only HP test buttons (hidden during normal play; visible only when F3 Debug Overlay is ON!)
     this.debugHpStripEl = document.createElement('div');
@@ -199,7 +217,16 @@ export class PrototypeHud {
       xpBtn.blur();
       callbacks.onDebugGrantXp?.();
     });
-    this.debugHpStripEl.append(dmg25, faintBtn, xpBtn, raidTestBtn, raidEndBtn, caravanBtn);
+    const herdBtn = document.createElement('button');
+    herdBtn.type = 'button';
+    herdBtn.className = 'pixel-btn hud-dbg-btn';
+    herdBtn.textContent = '+Herd';
+    herdBtn.title = 'F3 Debug: Spawn 1 adult of every livestock species nearby';
+    herdBtn.addEventListener('click', () => {
+      herdBtn.blur();
+      callbacks.onDebugSpawnHerd?.();
+    });
+    this.debugHpStripEl.append(dmg25, faintBtn, xpBtn, raidTestBtn, raidEndBtn, caravanBtn, herdBtn);
     this.hpBarPanelEl.appendChild(this.debugHpStripEl);
 
     // Compact RPG Level & XP Bar right beneath HP Bar
@@ -220,7 +247,12 @@ export class PrototypeHud {
     this.xpFillEl = xpPanel.querySelector('.hud-xp-fill') as HTMLElement;
     this.xpTextEl = xpPanel.querySelector('.hud-xp-text') as HTMLElement;
 
-    topLeftStack.append(titlePanel, this.hpBarPanelEl, xpPanel);
+    this.mountedPillEl = document.createElement('div');
+    this.mountedPillEl.className = 'pixel-panel hud-def-badge hidden';
+    this.mountedPillEl.style.alignSelf = 'flex-start';
+    this.mountedPillEl.style.padding = '3px 8px';
+
+    topLeftStack.append(titlePanel, this.hpBarPanelEl, xpPanel, this.mountedPillEl);
 
     // Top-Right: Environment Controls (Season, Time, Weather, Zoom)
     const envPanel = document.createElement('div');
@@ -349,7 +381,7 @@ export class PrototypeHud {
       <span><span class="keycap">I</span> Pack</span>
       <span><span class="keycap">B</span> Build</span>
       <span><span class="keycap">V</span> Town</span>
-      <span><span class="keycap">K</span> Diplo</span>
+      <span><span class="keycap">K</span> Market</span>
       <span><span class="keycap">M</span> Map</span>
       <span><span class="keycap">F5</span> Save</span>
       <span><span class="keycap">Esc</span> Menu</span>
@@ -429,6 +461,10 @@ export class PrototypeHud {
     }
   }
 
+  updateCoins(coins: number): void {
+    this.coinsBadgeEl.textContent = `${Math.max(0, Math.floor(coins))}c`;
+  }
+
   updateProgression(level: number, xp: number, xpToNext: number, skillPoints: number): void {
     const pct = Math.max(0, Math.min(100, Math.round((xp / Math.max(1, xpToNext)) * 100)));
     this.xpLevelEl.textContent = `Lv. ${level}`;
@@ -436,6 +472,15 @@ export class PrototypeHud {
     this.xpTextEl.textContent =
       skillPoints > 0 ? `${xp}/${xpToNext} XP · ${skillPoints} SP [T]` : `${xp} / ${xpToNext} XP`;
     this.xpPanelEl.classList.toggle('has-sp', skillPoints > 0);
+  }
+
+  updateMountedStatus(horseName: string | null): void {
+    if (horseName) {
+      this.mountedPillEl.textContent = `Riding ${horseName} [Q Dismount]`;
+      this.mountedPillEl.classList.remove('hidden');
+    } else {
+      this.mountedPillEl.classList.add('hidden');
+    }
   }
 
   updateRaidBanner(snap: RaidHudSnapshot): void {

@@ -1,0 +1,760 @@
+import type { ItemId } from './items';
+import type { CityId, NeighborCitySpec, TilePoint } from './worldgen/types';
+
+/**
+ * Pure TypeScript Real-Resource Trade Economy, Scarcity Pricing & Smart Cart Logistics (`src/sim/`).
+ * Zero PixiJS / DOM dependencies — solo-first, multiplayer & headless server ready!
+ *
+ * Confirmed Design Rules:
+ *  - Every traded item comes from a city's REAL stockpile or the player's built Market Chest.
+ *  - Fees are computed strictly from SCARCITY (local supply vs. reserve + regional supply/demand),
+ *    NEVER from hardcoded item rarity tiers.
+ *  - Nothing dispatches automatically unless there is a VAST SUPPLY (player >= 30 in Market Chest,
+ *    NPC city >= 36 surplus above reserve, allied tribute >= 24 surplus).
+ *  - Outgoing village shipments use built Trade Carts & hitched Horses/Donkeys (or hand-pushed by NPC
+ *    at 10 cap / 0.72x speed when no draft animals are available).
+ */
+
+export const TRADABLE_MARKET_ITEMS: readonly ItemId[] = [
+  'timber_log',
+  'rough_stone',
+  'iron_ore',
+  'iron_ingot',
+  'silver_ore',
+  'silver_ingot',
+  'gold_ore',
+  'gold_ingot',
+  'highland_crystal',
+  'wild_hide',
+  'raw_meat',
+  'roasted_meat',
+  'turnip_seed',
+  'wheat_seed',
+  'carrot_seed',
+  'turnip',
+  'wheat',
+  'carrot',
+  'root_stew',
+  'berry_tart',
+  'fresh_egg',
+  'wool_fleece',
+  'fresh_milk',
+  'highland_cheese',
+  'highland_omelet',
+  'animal_feed',
+];
+
+/** Identical neutral base fee for EVERY item — zero rarity weighting! */
+export const BASE_SCARCITY_UNIT_FEE = 10;
+
+/** Vast-supply thresholds required before any automatic trade dispatch can occur */
+export const VAST_SUPPLY_PLAYER_THRESHOLD = 30;
+export const VAST_SURPLUS_CITY_THRESHOLD = 36;
+export const ALLIED_TRIBUTE_SURPLUS_THRESHOLD = 24;
+
+/** Real cart capacities & travel speed multipliers */
+export const HAND_PUSH_CART_CAPACITY = 10;
+export const HAND_PUSH_SPEED_MULT = 0.72;
+export const HORSE_CART_CAPACITY = 20;
+export const HORSE_SPEED_MULT = 1.5;
+export const DONKEY_CART_CAPACITY = 30;
+export const DONKEY_SPEED_MULT = 1.15;
+
+export const MAX_CITY_STOCK_PER_ITEM = 120;
+export const MAX_OPEN_REQUESTS_PER_CITY = 3;
+
+export type ScarcityLabel = 'Vast Surplus' | 'Abundant' | 'Balanced' | 'Tight' | 'Scarce' | 'Critical';
+
+export interface CityEconomyState {
+  cityId: CityId;
+  stock: Partial<Record<ItemId, number>>;
+  reserveTargets: Partial<Record<ItemId, number>>;
+  coins: number;
+  cartsTotal: number;
+  cycleCount: number;
+}
+
+export interface MarketRequest {
+  id: string;
+  requesterCityId: CityId;
+  itemId: ItemId;
+  quantityRequested: number;
+  quantityInTransit: number;
+  quantityFulfilled: number;
+  createdAtSec: number;
+  status: 'open' | 'fulfilled' | 'cancelled';
+}
+
+export interface MarketStockRule {
+  itemId: ItemId;
+  enabled: boolean;
+  keepInTown: number;
+}
+
+export interface CargoManifestEntry {
+  readonly requestId: string;
+  readonly itemId: ItemId;
+  count: number;
+}
+
+export interface PendingPlayerTradeOrder {
+  id: string;
+  requestId: string;
+  destCityId: CityId;
+  itemId: ItemId;
+  requestedQty: number;
+  items: CargoManifestEntry[];
+  assignedVillagerId: string | null;
+  autoTriggered: boolean;
+  createdAtSec: number;
+  // Physical staging fields (cart fetching & animal hitching)
+  stagedCartIds?: string[];
+  stagedAnimalIds?: string[];
+  stagedHitchedIds?: string[];
+  stagedCartsFetched?: boolean;
+  handPushed?: boolean;
+  speedMult?: number;
+}
+
+export interface ScarcityQuote {
+  readonly unitFee: number;
+  readonly scarcityLabel: ScarcityLabel;
+  readonly scarcityMult: number;
+  readonly regionalSurplus: number;
+  readonly regionalDemand: number;
+  readonly explanation: string;
+}
+
+export interface LogisticsPlanSuccess {
+  readonly ok: true;
+  readonly totalLoad: number;
+  readonly cartIds: string[];
+  readonly donkeyIds: string[];
+  readonly horseIds: string[];
+  readonly handPushed: boolean;
+  readonly speedMult: number;
+  readonly summary: string;
+}
+
+export interface LogisticsPlanFailure {
+  readonly ok: false;
+  readonly reason: string;
+}
+
+export type LogisticsPlan = LogisticsPlanSuccess | LogisticsPlanFailure;
+
+interface CityEconomyTemplate {
+  readonly coins: number;
+  readonly cartsTotal: number;
+  readonly stock: Partial<Record<ItemId, number>>;
+  readonly reserveTargets: Partial<Record<ItemId, number>>;
+  readonly production: ReadonlyArray<{ itemId: ItemId; amount: number; everyCycles?: number }>;
+  readonly refinements: ReadonlyArray<{
+    inputs: ReadonlyArray<{ itemId: ItemId; amount: number }>;
+    output: { itemId: ItemId; amount: number };
+  }>;
+  readonly consumption: ReadonlyArray<{ itemId: ItemId; amount: number }>;
+}
+
+const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
+  oakhaven: {
+    coins: 260,
+    cartsTotal: 2,
+    stock: {
+      timber_log: 54,
+      wheat: 46,
+      turnip: 32,
+      carrot: 28,
+      turnip_seed: 26,
+      wheat_seed: 24,
+      carrot_seed: 18,
+      fresh_egg: 26,
+      root_stew: 18,
+      berry_tart: 16,
+      animal_feed: 18,
+      rough_stone: 5,
+      iron_ore: 3,
+      iron_ingot: 2,
+      wild_hide: 3,
+      raw_meat: 2,
+    },
+    reserveTargets: {
+      timber_log: 16,
+      wheat: 14,
+      turnip: 10,
+      carrot: 10,
+      turnip_seed: 8,
+      wheat_seed: 8,
+      carrot_seed: 6,
+      fresh_egg: 8,
+      root_stew: 6,
+      berry_tart: 6,
+      animal_feed: 6,
+      rough_stone: 14,
+      iron_ore: 12,
+      iron_ingot: 8,
+      wild_hide: 10,
+      raw_meat: 8,
+    },
+    production: [
+      { itemId: 'timber_log', amount: 5 },
+      { itemId: 'wheat', amount: 5 },
+      { itemId: 'turnip', amount: 4 },
+      { itemId: 'carrot', amount: 3 },
+      { itemId: 'turnip_seed', amount: 2 },
+      { itemId: 'wheat_seed', amount: 2 },
+      { itemId: 'carrot_seed', amount: 1, everyCycles: 2 },
+      { itemId: 'fresh_egg', amount: 3 },
+    ],
+    refinements: [
+      {
+        inputs: [
+          { itemId: 'turnip', amount: 1 },
+          { itemId: 'carrot', amount: 1 },
+        ],
+        output: { itemId: 'root_stew', amount: 1 },
+      },
+      {
+        inputs: [{ itemId: 'wheat', amount: 2 }],
+        output: { itemId: 'berry_tart', amount: 1 },
+      },
+      {
+        inputs: [
+          { itemId: 'wheat', amount: 1 },
+          { itemId: 'turnip', amount: 1 },
+        ],
+        output: { itemId: 'animal_feed', amount: 2 },
+      },
+    ],
+    consumption: [
+      { itemId: 'timber_log', amount: 2 },
+      { itemId: 'wheat', amount: 2 },
+      { itemId: 'rough_stone', amount: 1 },
+      { itemId: 'iron_ore', amount: 1 },
+      { itemId: 'wild_hide', amount: 1 },
+    ],
+  },
+  ironhold: {
+    coins: 300,
+    cartsTotal: 2,
+    stock: {
+      rough_stone: 58,
+      iron_ore: 48,
+      silver_ore: 26,
+      gold_ore: 16,
+      iron_ingot: 24,
+      silver_ingot: 14,
+      gold_ingot: 8,
+      timber_log: 6,
+      wheat: 4,
+      turnip: 3,
+      root_stew: 2,
+      wild_hide: 3,
+      highland_cheese: 1,
+    },
+    reserveTargets: {
+      rough_stone: 16,
+      iron_ore: 14,
+      silver_ore: 8,
+      gold_ore: 6,
+      iron_ingot: 8,
+      silver_ingot: 4,
+      gold_ingot: 2,
+      timber_log: 16,
+      wheat: 14,
+      turnip: 10,
+      root_stew: 8,
+      wild_hide: 10,
+      highland_cheese: 6,
+    },
+    production: [
+      { itemId: 'rough_stone', amount: 6 },
+      { itemId: 'iron_ore', amount: 5 },
+      { itemId: 'silver_ore', amount: 3 },
+      { itemId: 'gold_ore', amount: 2, everyCycles: 2 },
+    ],
+    refinements: [
+      {
+        inputs: [
+          { itemId: 'iron_ore', amount: 2 },
+          { itemId: 'timber_log', amount: 1 },
+        ],
+        output: { itemId: 'iron_ingot', amount: 1 },
+      },
+      {
+        inputs: [
+          { itemId: 'silver_ore', amount: 2 },
+          { itemId: 'timber_log', amount: 1 },
+        ],
+        output: { itemId: 'silver_ingot', amount: 1 },
+      },
+      {
+        inputs: [
+          { itemId: 'gold_ore', amount: 2 },
+          { itemId: 'timber_log', amount: 1 },
+        ],
+        output: { itemId: 'gold_ingot', amount: 1 },
+      },
+    ],
+    consumption: [
+      { itemId: 'wheat', amount: 2 },
+      { itemId: 'turnip', amount: 1 },
+      { itemId: 'root_stew', amount: 1 },
+      { itemId: 'timber_log', amount: 2 },
+      { itemId: 'wild_hide', amount: 1 },
+      { itemId: 'rough_stone', amount: 2 },
+    ],
+  },
+  thornwatch: {
+    coins: 240,
+    cartsTotal: 2,
+    stock: {
+      wild_hide: 52,
+      raw_meat: 40,
+      timber_log: 38,
+      wool_fleece: 30,
+      highland_crystal: 18,
+      roasted_meat: 22,
+      wheat: 4,
+      rough_stone: 5,
+      iron_ingot: 2,
+      iron_ore: 3,
+      root_stew: 2,
+      fresh_milk: 1,
+    },
+    reserveTargets: {
+      wild_hide: 14,
+      raw_meat: 12,
+      timber_log: 12,
+      wool_fleece: 8,
+      highland_crystal: 6,
+      roasted_meat: 8,
+      wheat: 14,
+      rough_stone: 14,
+      iron_ingot: 10,
+      iron_ore: 10,
+      root_stew: 8,
+      fresh_milk: 6,
+    },
+    production: [
+      { itemId: 'wild_hide', amount: 5 },
+      { itemId: 'raw_meat', amount: 4 },
+      { itemId: 'timber_log', amount: 4 },
+      { itemId: 'wool_fleece', amount: 3 },
+      { itemId: 'highland_crystal', amount: 2, everyCycles: 2 },
+    ],
+    refinements: [
+      {
+        inputs: [
+          { itemId: 'raw_meat', amount: 1 },
+          { itemId: 'timber_log', amount: 1 },
+        ],
+        output: { itemId: 'roasted_meat', amount: 1 },
+      },
+    ],
+    consumption: [
+      { itemId: 'wheat', amount: 2 },
+      { itemId: 'rough_stone', amount: 2 },
+      { itemId: 'iron_ingot', amount: 1 },
+      { itemId: 'iron_ore', amount: 1 },
+      { itemId: 'roasted_meat', amount: 1 },
+    ],
+  },
+};
+
+export function createInitialCityEconomy(cityId: CityId): CityEconomyState {
+  const tpl = CITY_ECONOMY_TEMPLATES[cityId];
+  return {
+    cityId,
+    stock: { ...tpl.stock },
+    reserveTargets: { ...tpl.reserveTargets },
+    coins: tpl.coins,
+    cartsTotal: tpl.cartsTotal,
+    cycleCount: 0,
+  };
+}
+
+export function getCityStock(city: CityEconomyState, itemId: ItemId): number {
+  return Math.max(0, Math.floor(city.stock[itemId] ?? 0));
+}
+
+export function getCityReserve(city: CityEconomyState, itemId: ItemId): number {
+  return Math.max(0, Math.floor(city.reserveTargets[itemId] ?? 0));
+}
+
+export function getCityAvailableForTrade(city: CityEconomyState, itemId: ItemId): number {
+  return Math.max(0, getCityStock(city, itemId) - getCityReserve(city, itemId));
+}
+
+export function getCityShortfall(city: CityEconomyState, itemId: ItemId): number {
+  return Math.max(0, getCityReserve(city, itemId) - getCityStock(city, itemId));
+}
+
+export function addCityStock(city: CityEconomyState, itemId: ItemId, amount: number): void {
+  if (amount <= 0) return;
+  const next = Math.min(MAX_CITY_STOCK_PER_ITEM, getCityStock(city, itemId) + Math.floor(amount));
+  city.stock[itemId] = next;
+}
+
+export function takeCityStock(city: CityEconomyState, itemId: ItemId, amount: number): number {
+  if (amount <= 0) return 0;
+  const cur = getCityStock(city, itemId);
+  const taken = Math.min(cur, Math.floor(amount));
+  city.stock[itemId] = cur - taken;
+  return taken;
+}
+
+/**
+ * Advances real production, input-gated refinement, and consumption for every city economy.
+ * Refinements ONLY run when all real input items are present in `city.stock`.
+ */
+export function tickCityEconomyCycle(cities: Iterable<CityEconomyState>): void {
+  for (const city of cities) {
+    const tpl = CITY_ECONOMY_TEMPLATES[city.cityId];
+    if (!tpl) continue;
+    city.cycleCount += 1;
+
+    // 1. Primary production
+    for (const prod of tpl.production) {
+      if (prod.everyCycles && city.cycleCount % prod.everyCycles !== 0) continue;
+      addCityStock(city, prod.itemId, prod.amount);
+    }
+
+    // 2. Real input-gated refinement (e.g. Iron Ore + Timber -> Iron Ingot)
+    for (const ref of tpl.refinements) {
+      const canRun = ref.inputs.every((inp) => getCityStock(city, inp.itemId) >= inp.amount);
+      if (!canRun) continue;
+      for (const inp of ref.inputs) {
+        takeCityStock(city, inp.itemId, inp.amount);
+      }
+      addCityStock(city, ref.output.itemId, ref.output.amount);
+    }
+
+    // 3. Real local consumption (creates ongoing need & demand pressure!)
+    for (const cons of tpl.consumption) {
+      takeCityStock(city, cons.itemId, cons.amount);
+    }
+
+    // Gentle civic coin circulation so cities stay liquid without printing runaway wealth
+    if (city.coins < 120) {
+      city.coins = Math.min(180, city.coins + 8);
+    } else if (city.coins < 400) {
+      city.coins += 2;
+    }
+  }
+}
+
+export function getRequestRemaining(req: MarketRequest): number {
+  return Math.max(0, req.quantityRequested - req.quantityFulfilled - req.quantityInTransit);
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function classifyScarcityLabel(mult: number): ScarcityLabel {
+  if (mult <= 0.62) return 'Vast Surplus';
+  if (mult <= 0.88) return 'Abundant';
+  if (mult <= 1.22) return 'Balanced';
+  if (mult <= 1.65) return 'Tight';
+  if (mult <= 2.2) return 'Scarce';
+  return 'Critical';
+}
+
+/**
+ * Pure scarcity-based unit fee calculation (ZERO rarity weighting!).
+ * Two completely different items with identical stock, reserve, and regional demand
+ * produce the EXACT same unit fee.
+ */
+export function computeScarcityQuote(
+  itemId: ItemId,
+  targetCity: CityEconomyState,
+  allCities: readonly CityEconomyState[],
+  openRequests: readonly MarketRequest[],
+  playerMarketStock: Partial<Record<ItemId, number>>,
+  mode: 'buy_from_city' | 'sell_to_city',
+  discountBonus = 0,
+): ScarcityQuote {
+  const stock = getCityStock(targetCity, itemId);
+  const reserve = getCityReserve(targetCity, itemId);
+  const surplus = Math.max(0, stock - reserve);
+
+  let localMult: number;
+  if (mode === 'buy_from_city') {
+    if (surplus >= 30) localMult = 0.5;
+    else if (surplus >= 15) localMult = 0.8;
+    else if (surplus >= 6) localMult = 1.1;
+    else if (surplus >= 1) localMult = 1.6 + (6 - surplus) * 0.08;
+    else {
+      // Below reserve or out of stock
+      const deficitRatio = reserve > 0 ? clamp((reserve - stock) / reserve, 0, 1) : 1;
+      localMult = 1.5 + deficitRatio * 1.3;
+    }
+  } else {
+    // Selling to target city: higher payout when city is short of this item
+    if (stock < reserve) {
+      const deficitRatio = reserve > 0 ? clamp((reserve - stock) / reserve, 0, 1) : 1;
+      localMult = 1.5 + deficitRatio * 1.3;
+    } else if (surplus >= 30) {
+      localMult = 0.5;
+    } else if (surplus >= 15) {
+      localMult = 0.8;
+    } else if (surplus >= 6) {
+      localMult = 1.1;
+    } else {
+      localMult = 1.45;
+    }
+  }
+
+  let regionalSurplus = Math.max(0, Math.floor(playerMarketStock[itemId] ?? 0));
+  for (const c of allCities) {
+    regionalSurplus += getCityAvailableForTrade(c, itemId);
+  }
+  let regionalDemand = 0;
+  for (const r of openRequests) {
+    if (r.status === 'open' && r.itemId === itemId) {
+      regionalDemand += getRequestRemaining(r);
+    }
+  }
+
+  const regionalMult = Math.sqrt(clamp((regionalDemand + 4) / (regionalSurplus + 4), 0.65, 2.25));
+  const rawMult = clamp(localMult * regionalMult, 0.35, 4.2);
+  const effectiveMult =
+    mode === 'buy_from_city'
+      ? Math.max(0.35, rawMult * Math.max(0.55, 1 - Math.max(0, discountBonus)))
+      : rawMult * (1 + Math.max(0, discountBonus) * 0.25);
+
+  const unitFee = Math.max(1, Math.round(BASE_SCARCITY_UNIT_FEE * effectiveMult));
+  const scarcityLabel = classifyScarcityLabel(rawMult);
+
+  const explanation =
+    mode === 'buy_from_city'
+      ? `Local surplus: ${surplus} (stock ${stock} / reserve ${reserve}) · Regional surplus: ${regionalSurplus} vs demand: ${regionalDemand}`
+      : `City stock: ${stock} / reserve ${reserve} · Regional surplus: ${regionalSurplus} vs demand: ${regionalDemand}`;
+
+  return {
+    unitFee,
+    scarcityLabel,
+    scarcityMult: Math.round(rawMult * 100) / 100,
+    regionalSurplus,
+    regionalDemand,
+    explanation,
+  };
+}
+
+/**
+ * Smart real-logistics planner for outgoing village trade carts.
+ *
+ * Rules:
+ *  - Requires at least 1 idle built Trade Cart.
+ *  - If 0 Horses & 0 Donkeys are available, allocates 1 cart pushed by hand by the NPC
+ *    (cap 10, speed 0.72x).
+ *  - Otherwise picks the minimum number of built carts and exact right number of
+ *    Donkeys (30 cap, 1.15x, preferred when remaining cargo > 20) and Horses (20 cap, 1.50x).
+ *  - Never hitches extra unused animals.
+ */
+export function planCaravanLogistics(
+  desiredQty: number,
+  availableInMarketChest: number,
+  idleCartIds: readonly string[],
+  availableDonkeyIds: readonly string[],
+  availableHorseIds: readonly string[],
+): LogisticsPlan {
+  if (idleCartIds.length === 0) {
+    return { ok: false, reason: 'Build a Trade Cart (B Build Menu) first!' };
+  }
+  const target = Math.min(Math.floor(desiredQty), Math.floor(availableInMarketChest));
+  if (target <= 0) {
+    return { ok: false, reason: 'No matching cargo available in your Market Chest!' };
+  }
+
+  // No draft animals available -> NPC pushes 1 cart themselves!
+  if (availableDonkeyIds.length === 0 && availableHorseIds.length === 0) {
+    const totalLoad = Math.min(target, HAND_PUSH_CART_CAPACITY);
+    return {
+      ok: true,
+      totalLoad,
+      cartIds: [idleCartIds[0]],
+      donkeyIds: [],
+      horseIds: [],
+      handPushed: true,
+      speedMult: HAND_PUSH_SPEED_MULT,
+      summary: `1 Cart · NPC Hand-Pushed (${totalLoad}/${HAND_PUSH_CART_CAPACITY} · ${HAND_PUSH_SPEED_MULT.toFixed(2)}×)`,
+    };
+  }
+
+  const cartIds: string[] = [];
+  const donkeyIds: string[] = [];
+  const horseIds: string[] = [];
+  let remaining = target;
+  let speedSum = 0;
+  let freeCartIdx = 0;
+  let freeDonkeyIdx = 0;
+  let freeHorseIdx = 0;
+
+  while (remaining > 0 && freeCartIdx < idleCartIds.length) {
+    const hasDonkey = freeDonkeyIdx < availableDonkeyIds.length;
+    const hasHorse = freeHorseIdx < availableHorseIds.length;
+
+    if (hasDonkey && (remaining > HORSE_CART_CAPACITY || !hasHorse)) {
+      cartIds.push(idleCartIds[freeCartIdx++]);
+      donkeyIds.push(availableDonkeyIds[freeDonkeyIdx++]);
+      remaining -= Math.min(remaining, DONKEY_CART_CAPACITY);
+      speedSum += DONKEY_SPEED_MULT;
+    } else if (hasHorse) {
+      cartIds.push(idleCartIds[freeCartIdx++]);
+      horseIds.push(availableHorseIds[freeHorseIdx++]);
+      remaining -= Math.min(remaining, HORSE_CART_CAPACITY);
+      speedSum += HORSE_SPEED_MULT;
+    } else {
+      // Animals exhausted, load one final hand-pushed cart if cargo remains
+      cartIds.push(idleCartIds[freeCartIdx++]);
+      remaining -= Math.min(remaining, HAND_PUSH_CART_CAPACITY);
+      speedSum += HAND_PUSH_SPEED_MULT;
+      break;
+    }
+  }
+
+  const totalLoad = target - remaining;
+  const avgSpeed = cartIds.length > 0 ? Math.round((speedSum / cartIds.length) * 100) / 100 : 1;
+  const parts: string[] = [`${cartIds.length} Cart${cartIds.length === 1 ? '' : 's'}`];
+  if (donkeyIds.length > 0) parts.push(`${donkeyIds.length} Donkey${donkeyIds.length === 1 ? '' : 's'}`);
+  if (horseIds.length > 0) parts.push(`${horseIds.length} Horse${horseIds.length === 1 ? '' : 's'}`);
+  const handCount = cartIds.length - donkeyIds.length - horseIds.length;
+  if (handCount > 0) parts.push('Hand-Pushed');
+
+  return {
+    ok: true,
+    totalLoad,
+    cartIds,
+    donkeyIds,
+    horseIds,
+    handPushed: donkeyIds.length === 0 && horseIds.length === 0,
+    speedMult: avgSpeed,
+    summary: `${parts.join(' · ')} (${totalLoad} load · ${avgSpeed.toFixed(2)}×)`,
+  };
+}
+
+/**
+ * Packs a list of candidate mixed-cargo request entries into `maxCapacity`,
+ * preserving order across item types so one Donkey/Horse cart can carry multiple requested items.
+ */
+export function planMixedCargoManifest(
+  entries: readonly CargoManifestEntry[],
+  maxCapacity: number,
+): { packed: CargoManifestEntry[]; totalPacked: number } {
+  const packed: CargoManifestEntry[] = [];
+  let remainingCap = Math.max(0, Math.floor(maxCapacity));
+  let totalPacked = 0;
+  for (const e of entries) {
+    if (remainingCap <= 0) break;
+    const take = Math.min(remainingCap, Math.max(0, Math.floor(e.count)));
+    if (take <= 0) continue;
+    packed.push({ requestId: e.requestId, itemId: e.itemId, count: take });
+    remainingCap -= take;
+    totalPacked += take;
+  }
+  return { packed, totalPacked };
+}
+
+/**
+ * Splits a manifest across multiple simultaneous hand-pushed batches (10 cap each, 0.72x speed)
+ * when 0 draft animals are available and multiple built Trade Carts + idle NPCs exist!
+ * When at least 1 Donkey or Horse is available, keeps everything together in 1 smart hitched batch.
+ */
+export function computeOrderBatchPlan(
+  entries: readonly CargoManifestEntry[],
+  idleCartIds: readonly string[],
+  availableDonkeyIds: readonly string[],
+  availableHorseIds: readonly string[],
+  maxHandPushers = 1,
+): {
+  ok: boolean;
+  reason?: string;
+  batches: Array<{ items: CargoManifestEntry[]; totalLoad: number; handPushed: boolean; speedMult: number }>;
+  summary: string;
+} {
+  if (idleCartIds.length === 0) {
+    return { ok: false, reason: 'Build a Trade Cart (B Build Menu) first!', batches: [] , summary: 'Build a Trade Cart first!' };
+  }
+  const totalDesired = entries.reduce((sum, e) => sum + Math.max(0, Math.floor(e.count)), 0);
+  if (totalDesired <= 0) {
+    return { ok: false, reason: 'No matching cargo available in your Market Chest!', batches: [], summary: 'Stock Market Chest first!' };
+  }
+
+  // Animals available -> 1 smart hitched caravan batch using minimum carts & exact animals needed
+  if (availableDonkeyIds.length > 0 || availableHorseIds.length > 0) {
+    const plan = planCaravanLogistics(totalDesired, totalDesired, idleCartIds, availableDonkeyIds, availableHorseIds);
+    if (!plan.ok) return { ok: false, reason: plan.reason, batches: [], summary: plan.reason };
+    const { packed, totalPacked } = planMixedCargoManifest(entries, plan.totalLoad);
+    return {
+      ok: true,
+      batches: [{ items: packed, totalLoad: totalPacked, handPushed: plan.handPushed, speedMult: plan.speedMult }],
+      summary: plan.summary,
+    };
+  }
+
+  // 0 animals available -> split across up to min(idleCarts, maxHandPushers) simultaneous hand-pushed NPCs!
+  const maxBatches = Math.min(idleCartIds.length, Math.max(1, Math.floor(maxHandPushers)));
+  const pool = entries.map((e) => ({ ...e }));
+  const batches: Array<{ items: CargoManifestEntry[]; totalLoad: number; handPushed: boolean; speedMult: number }> = [];
+
+  for (let b = 0; b < maxBatches; b++) {
+    const { packed, totalPacked } = planMixedCargoManifest(pool, HAND_PUSH_CART_CAPACITY);
+    if (totalPacked <= 0) break;
+    batches.push({
+      items: packed,
+      totalLoad: totalPacked,
+      handPushed: true,
+      speedMult: HAND_PUSH_SPEED_MULT,
+    });
+    for (const p of packed) {
+      const target = pool.find((x) => x.requestId === p.requestId && x.itemId === p.itemId);
+      if (target) target.count -= p.count;
+    }
+  }
+
+  if (batches.length === 0) {
+    return { ok: false, reason: 'No matching cargo available in your Market Chest!', batches: [], summary: 'Stock Market Chest first!' };
+  }
+  const grandTotal = batches.reduce((s, b) => s + b.totalLoad, 0);
+  const summary =
+    batches.length === 1
+      ? `1 Cart · NPC Hand-Pushed (${grandTotal}/${HAND_PUSH_CART_CAPACITY} · ${HAND_PUSH_SPEED_MULT.toFixed(2)}×)`
+      : `${batches.length} NPCs × 1 Hand-Pushed Cart (${grandTotal} load · ${HAND_PUSH_SPEED_MULT.toFixed(2)}×)`;
+  return { ok: true, batches, summary };
+}
+
+/**
+ * Builds a smooth curved 9-point route directly between two Neighboring City plazas
+ * so NPC cities send real physical caravans to one another along the Highland roads.
+ */
+export function buildInterCityRoute(
+  fromCity: NeighborCitySpec,
+  toCity: NeighborCitySpec,
+  seedSalt = 17,
+): TilePoint[] {
+  const startTx = fromCity.centerTx;
+  const startTy = fromCity.centerTy + 4.0;
+  const endTx = toCity.centerTx;
+  const endTy = toCity.centerTy + 4.0;
+
+  const dx = endTx - startTx;
+  const dy = endTy - startTy;
+  const len = Math.max(0.01, Math.hypot(dx, dy));
+  const nx = -dy / len;
+  const ny = dx / len;
+  const bend = (((seedSalt + fromCity.centerTx + toCity.centerTy) % 13) - 6) * 0.7;
+
+  const pts: TilePoint[] = [];
+  const steps = 8;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const arch = Math.sin(t * Math.PI) * bend;
+    pts.push({
+      tx: Math.round((startTx + dx * t + nx * arch) * 10) / 10,
+      ty: Math.round((startTy + dy * t + ny * arch) * 10) / 10,
+    });
+  }
+  return pts;
+}

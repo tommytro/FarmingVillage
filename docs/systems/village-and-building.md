@@ -71,17 +71,25 @@
   - Damaged structures show diegetic cracks + overhead HP bar and can be repaired via **Builder's Hammer**, **`Haul & Build` villagers**, or **Quick Repair** (`1` Timber / Stone in Building UI).
   - Victory awards player XP (`45 + wave × 20`) plus `+15` Guard XP & `+6` Friendship to surviving residents. Full raid/building HP/stolen-loot state persists in delta JSON Save/Load.
 
-## 5. Neighboring Cities, Trade Caravans & Diplomacy v1 (`src/sim/diplomacy.ts`, `src/sim/worldgen/cities.ts`, `src/ui/diplomacyUi.ts`)
-- **3 Seeded Neighboring Cities** (`WORLD_GEN_VERSION = 4`), connected by curved dirt **Caravan Highways**:
-  - **Oakhaven** (*Timber & Grain Market Town*, Envoy **Alderman Corwin**): seeds & cooked provisions.
-  - **Ironhold** (*Highland Quarry & Smithy Town*, Envoy **Warden Astrid**): iron/silver/gold ingots & ore.
-  - **Thornwatch** (*Border Keep & Ranger Town*, Envoy **Captain Torin**): hides, game meat, crystals & **`Silver-Edged Highland Sword`** (Allied).
-- **Dynamic Diplomatic Stances** (`-100..+100`, opened via **`K` / `Diplo [K]`** or **`[E]`** at Envoys / Caravans):
-  - **Allied (`60+`)**: `-25%` barter cost, periodic supply tributes to Town Storage, and **`Call Allied Aid`** (dispatches **2 temporary Allied Vanguard Guards** during active raids, or an immediate supply cache in peace; `180s` cooldown).
-  - **Friendly (`20..59`)**: `-15%` barter cost, unlocks higher-tier specialty trades.
-  - **Neutral (`-24..19`)**: standard barter rates; welcome passing caravans for `+4` standing; repelling bandit raids grants `+5` (`+8` Thornwatch).
-  - **Hostile (`≤ -25`)**: trade locked; launches **`Rival City Warband`** raids from the city's compass direction via `RaidManager`; restore peace with **Gold/Iron/Timber Peace Reparations**.
-- **Physical Trade Caravans**: Travel along curved highways from non-hostile cities to the village edge (`~115s` interval), park for `45s` to trade (`[E]`), or can be **Ambushed** for their cargo loot at a `-45` standing penalty (instantly turns the city Hostile). Full standing/caravan/cooldown state persists in delta JSON Save/Load.
+## 5. Neighboring Cities, Real-Resource Trade Routes & Diplomacy (`src/sim/diplomacy.ts`, `src/sim/tradeEconomy.ts`, `src/sim/worldgen/cities.ts`, `src/ui/diplomacyUi.ts`)
+- **3 Seeded Neighboring Cities** (`WORLD_GEN_VERSION = 4`+, curved Caravan Highways + inter-city trade roads):
+  - **Oakhaven** (*Timber & Grain Market Town*, Envoy **Alderman Corwin**): produces timber, crops, seeds, eggs; refines stew/tarts/feed from real inputs; needs stone, ore, ingots, hides, meat.
+  - **Ironhold** (*Highland Quarry & Smithy Town*, Envoy **Warden Astrid**): produces stone, iron/silver/gold ore; smelts ingots from real ore + timber; needs timber, crops, stew, hides, cheese.
+  - **Thornwatch** (*Border Keep & Ranger Town*, Envoy **Captain Torin**): produces hides, meat, timber, wool, crystals; roasts meat from real meat + timber; needs wheat, stone, iron, stew, milk.
+- **Strict Real-Resource & Scarcity Economy (`src/sim/tradeEconomy.ts`)**:
+  - Zero fabricated trade items or rarity-weighted prices. Every city tracks real `stock`, `reserveTargets`, `coins`, and `cartsTotal` (`20s` production/refinement/consumption cycle).
+  - **Pure Scarcity Fee Pricing**: Identical `BASE_SCARCITY_UNIT_FEE = 10` for every item, scaled strictly by local surplus/shortfall vs. reserve and regional supply/demand pressure.
+  - **Inter-City Fulfillment**: Non-hostile cities post up to `3` open `MarketRequest`s for genuine shortfalls and dispatch physical `inter_city` caravans to supply one another using real surplus and real coin payments.
+  - **Vast-Supply Auto-Only Thresholds**: Unsolicited city Surplus Peddlers only depart at **`≥ 36`** surplus above reserve; Allied supply tributes only fire at **`≥ 24`** surplus; Player Market Chest requests only auto-queue at **`≥ 30`** matching stock.
+- **Player-Built Market Depot Chest & Trade Carts (`B` Build Menu, `category: 'economy'`, `TEMP` sprites pending 429 quota reset)**:
+  - **Market Depot Chest** (`2×2`, `180 HP`, `8` hits, `12` Timber + `6` Stone + `2` Iron Ingot): isolated 18-slot trade chest excluded from crafting/building storage pulls. Required to receive ordered city goods and fulfill City Requests. Includes **NPC Market Chest Stocking Rules** (`Off` / `Keep 0, 5, 10, 20`) inside **`Market [K]`**.
+  - **Wooden Trade Cart** (`2×1`, `120 HP`, `6` hits, `10` Timber + `2` Iron Ingot + `2` Wild Hide): each built cart provides 1 physical cart for outgoing NPC caravans (dimmed in town while out on the road).
+- **Smart NPC Cart & Draft Animal Logistics (`Trader` Duty & `Market & Trade` Task Board Priority)**:
+  - Traders stock the Market Chest from regular Town Chest excess, then **physically stage each trip**: walk to the built **`trade_cart` bay** to roll it out (`trade_fetch_cart`), walk to each needed **Horse/Donkey** to hitch it (`trade_hitch_animals`, with hitched animals trailing behind the NPC), walk to the **Market Chest** to load crates (`trade_load_cart`, showing the pushed cart sprite in front of the NPC), and launch right from the Market Chest (`trade_caravan`).
+  - **Mixed-Cargo Bundling & Multi-NPC Hand-Pushing**: Multiple open requests for the same city can be bundled into one mixed-cargo cart (`Bundle & Dispatch` in `Market [K]`, crediting all bundled requests on arrival). With zero free Horses/Donkeys, large orders split across multiple idle built carts and NPCs pushing 10-cap carts simultaneously (`0.72×` speed). Staged orders can be cancelled cleanly before departure, releasing carts & animals, and ambushing a caravan cleanly releases reserved `quantityInTransit`.
+  - **Exact Animal Hitching**: Minimum built carts & exact **Pack Donkeys (`30` cap, `1.15×` speed)** / **Highland Horses (`20` cap, `1.50×` speed)** needed for the cargo — never wasting idle animals.
+  - **Hand-Pushed Fallback**: With zero free Horses or Donkeys, the NPC **pushes 1 built cart themselves** (`10` cap, `0.72×` speed), rendered directly in front of the NPC.
+- **Dynamic Diplomatic Stances** (`-100..+100`, opened via **`K` / `Market [K]`** or **`[E]`** at Envoys / Caravans): Allied/Friendly scarcity fee discounts, real-stock Diplomatic Gifts/Peace Reparations, Allied Vanguard raid reinforcements & real-surplus tributes, Rival City Warband raids, and Caravan Ambush (`-45` Hostile). Full economy, stocks, requests, stocking rules, pending orders, caravans, and player `coins` persist in delta JSON Save/Load.
 
 ## 6. Village-to-City Expansion & Settlement Milestones (`src/sim/settlement.ts`, `src/sim/buildings.ts`)
   - **Blacksmith Forge** (`3×3`, `240 HP`, `12` hits, `12` Timber + `14` Stone + `4` Iron Ingot; uses `workshop_tier0.png`): unlocks **bulk smelting (`3` Ore → `2` Ingots)**, **`Highland Steel Sword` (`24 ATK`)**, and full forged arms/armor crafting (`[E]`).
@@ -93,3 +101,23 @@
     - **Frontier Village**: `24t` boundary, `+2` beds, `+8%` work speed, `-10%` barter cost, `0.82×` caravan interval.
     - **Market Town**: `30t` boundary, `+4` beds, `+15%` work speed, `-15%` barter cost, `0.75×` caravan interval.
     - **Highland City**: `38t` boundary, `+6` beds, `+25%` work speed, `-20%` barter cost, `0.68×` caravan interval.
+
+## 7. Farm Animals, Livestock, NPC Ranchers & Trade-Route Animals (`src/sim/livestock.ts`, `src/ui/livestockUi.ts`, `src/world/livestockRenderer.ts`)
+- **5 Livestock Species** *(currently honest Guardrail-#5 `TEMP` placeholders reusing tinted `enemy_boar_*` / `enemy_wolf_*` & `workshop_tier0` / `cottage_tier1` PNGs pending 429 image-gen quota reset)*:
+  - **Highland Chicken** (Coop): produces **Fresh Farm Egg** (`45s`); cooks into **Highland Omelet** (`+40 HP`).
+  - **Highland Sheep** (Barn): produces **Highland Wool Fleece** (`65s`); crafts wool **Travel Satchel** & high-value barter trades.
+  - **Highland Cow** (Barn): produces **Fresh Highland Milk** (`75s`); presses into **Highland Cheese** (`+55 HP`, high barter value).
+  - **Pack Donkey** (Stable): built-in **18-slot Saddlebag chest**; boosts villager hauling loads (**`+2` items/trip per `town_haul` adult**, max `+6`); boosts Trade Route cargo payout (**`+35%` each**) & livestock drive capacity (`+1`).
+  - **Highland Horse** (Stable): built-in **18-slot Saddlebag chest**; **mountable (`[E]`/`Barn [L]`, `[Q]` dismount, `1.55×` speed / `1.75×` on Paved Roads; auto-dismounts before entering interiors/caves)**; speeds outgoing Trade Route caravans (**`+30%` each**) & tightens incoming caravan intervals (`-12%` each).
+- **Shelters (`B` Build Menu, `category: 'livestock'`, `[E]` opens Barn & Livestock Manager `[L]`)**:
+  - **Wooden Chicken Coop** (`3×2`, `160 HP`, `4` Chickens).
+  - **Timber Livestock Barn** (`4×3`, `260 HP`, `4` Sheep/Cows, `1` Rancher bed) → upgrades to **Highland Grand Barn** (`360 HP`, `8` Sheep/Cows, `2` beds).
+  - **Highland Horse Stable** (`4×3`, `260 HP`, `4` Donkeys/Horses, `1` Stablehand bed).
+- **Care, Breeding & NPC Rancher Management**:
+  - Tame wild herds in **3 seeded Pasture Glades** with **Animal Feed** (crafted from Wheat + Turnip/Carrot) or matching crops, or buy from neighboring cities in **`Diplo [K]`**.
+  - Happy (`>= 70`) sheltered adults of the same species automatically **breed juveniles** (`juvenile → adult`) when open shelter capacity exists.
+  - **Town Task Board (`V`)** adds **`Tend Livestock`** priority & **`Rancher`** NPC duty (`Civilian | Rancher | Guard | Soldier` toggle, pasture-green/amber crest, **`Gentle Hands`** `1.5×` speed synergy). Ranchers automatically collect ready produce into Town Chests (`Master` rank `+1`), pull feed from Town Chests for hungry animals, and groom herds for happiness/breeding.
+- **Livestock Market & Outgoing Trade Route Caravans (`src/sim/diplomacy.ts`, `src/ui/diplomacyUi.ts`)**:
+  - Buy/sell raised adult animals per city, with **`+25% Live Delivery Bonus`** when selling an animal following you directly to a City Envoy or visiting Caravan (saddlebags safely evacuate to Town Storage/Pack first).
+  - Dispatch physical **`outgoing` Village Trade Caravans** along curved highways pulling trailing Pack Donkeys & Horses, delivering livestock/cargo to the city plaza and returning home with boosted barter rewards & Standing.
+  - Persists cleanly in delta JSON Save/Load (`world.livestock`, backwards-compatible with legacy saves).

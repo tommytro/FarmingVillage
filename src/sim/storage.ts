@@ -1,3 +1,4 @@
+import { getMarketChestId, getActiveMarketBuildings, isMarketChestId, type BuildingManager } from './buildings';
 import { QUICKBAR_SIZE, type ItemStack, type PlayerInventory } from './inventory';
 import { getItemDef, type ItemId } from './items';
 import type { StorageChestSaveState, StorageSaveState } from './saveSchema';
@@ -275,11 +276,70 @@ export class StorageManager {
     this.emit();
   }
 
-  /** Returns only chests belonging to the player's Town (excludes distant Bandit Fortress & Camp loot chests!) */
+  /** Returns only chests belonging to the player's Town (excludes Bandit loot chests & dedicated Market Chests!) */
   getTownChests(): StorageChest[] {
     return Array.from(this.chests.values()).filter(
-      (c) => !isBanditLootChestId(c.id) && isInsideTownBoundary(c.tx, c.ty, c.scene),
+      (c) =>
+        !isBanditLootChestId(c.id) &&
+        !isMarketChestId(c.id) &&
+        isInsideTownBoundary(c.tx, c.ty, c.scene),
     );
+  }
+
+  /** Returns all dedicated built-in Market Depot Chests for completed, standing `market_chest` buildings */
+  getMarketChests(buildings: BuildingManager): StorageChest[] {
+    const out: StorageChest[] = [];
+    for (const b of getActiveMarketBuildings(buildings)) {
+      const id = getMarketChestId(b.id);
+      const chest = this.ensureBuiltInChest(id, `Market Depot Chest #${out.length + 1}`, b.tx + 1.0, b.ty + 1.0);
+      out.push(chest);
+    }
+    return out;
+  }
+
+  /** Aggregates exact real item counts currently stored inside built Market Depot Chests */
+  getMarketStockCounts(buildings: BuildingManager): Partial<Record<ItemId, number>> {
+    const counts: Partial<Record<ItemId, number>> = {};
+    for (const chest of this.getMarketChests(buildings)) {
+      for (const s of chest.slots) {
+        if (!s || s.count <= 0) continue;
+        counts[s.itemId] = (counts[s.itemId] ?? 0) + s.count;
+      }
+    }
+    return counts;
+  }
+
+  /** Counts `itemId` across regular Town Storage Chests (excluding Market Chests & Bandit loot chests) */
+  getTownChestItemCount(itemId: ItemId): number {
+    let total = 0;
+    for (const chest of this.getTownChests()) {
+      for (const s of chest.slots) {
+        if (s && s.itemId === itemId) total += s.count;
+      }
+    }
+    return total;
+  }
+
+  /** Withdraws up to `count` of `itemId` from built Market Chests. Returns actual amount removed. */
+  takeFromMarketChests(buildings: BuildingManager, itemId: ItemId, count: number): number {
+    let remaining = Math.max(0, Math.floor(count));
+    if (remaining <= 0) return 0;
+    for (const chest of this.getMarketChests(buildings)) {
+      if (remaining <= 0) break;
+      const taken = this.removeItemFromChest(chest.id, itemId, remaining);
+      remaining -= taken;
+    }
+    return Math.max(0, Math.floor(count)) - remaining;
+  }
+
+  /** Deposits items across built Market Chests; returns leftover count that did not fit. */
+  addItemToMarketChests(buildings: BuildingManager, itemId: ItemId, count: number): number {
+    let remaining = Math.max(0, Math.floor(count));
+    for (const chest of this.getMarketChests(buildings)) {
+      if (remaining <= 0) break;
+      remaining = this.addItemToChest(chest.id, itemId, remaining);
+    }
+    return remaining;
   }
 
   /** Finds the first Town Storage Chest containing at least 1 of `itemId` (for hauling Villagers) */
@@ -472,6 +532,7 @@ export class StorageManager {
       let chestMutated = false;
       for (const chest of this.chests.values()) {
         if (remaining <= 0) break;
+        if (isBanditLootChestId(chest.id) || isMarketChestId(chest.id)) continue;
         if (!isInsideTownBoundary(chest.tx, chest.ty, chest.scene)) continue;
         for (let i = chest.slots.length - 1; i >= 0 && remaining > 0; i--) {
           const s = chest.slots[i];

@@ -35,6 +35,7 @@ export class PlayerStats {
   bonusAttackPower = 0;
   skillRanks: Partial<Record<SkillId, number>> = {};
   equippedArmor: ItemId | null = null;
+  coins = 50;
   invulnTimer = 0;
 
   private readonly listeners = new Set<PlayerStatsListener>();
@@ -83,6 +84,21 @@ export class PlayerStats {
       if (typeof v === 'number' && v > 0) out[k] = Math.floor(v);
     }
     return out;
+  }
+
+  addCoins(amount: number): void {
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    this.coins = Math.max(0, Math.floor(this.coins + amount));
+    this.emit();
+  }
+
+  spendCoins(amount: number): boolean {
+    const clean = Math.max(0, Math.floor(amount));
+    if (clean <= 0) return true;
+    if (this.coins < clean) return false;
+    this.coins -= clean;
+    this.emit();
+    return true;
   }
 
   getArmorStats(): { bonusMaxHp: number; defense: number } {
@@ -240,6 +256,7 @@ export class PlayerStats {
     bonusAttackPower?: number,
     skillRanks?: Record<string, number>,
     equippedArmor?: ItemId | null,
+    coins?: number,
   ): void {
     const cleanLevel = typeof level === 'number' && Number.isFinite(level) ? Math.max(1, Math.floor(level)) : 1;
     const cleanRanks: Partial<Record<SkillId, number>> = {};
@@ -271,6 +288,7 @@ export class PlayerStats {
         : (cleanLevel - 1) * 2;
     this.maxHp = cleanMax;
     this.hp = cleanHp;
+    this.coins = typeof coins === 'number' && Number.isFinite(coins) ? Math.max(0, Math.floor(coins)) : 50;
     this.invulnTimer = 0;
     this.emit();
   }
