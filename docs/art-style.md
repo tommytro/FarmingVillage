@@ -40,8 +40,10 @@ This document is the authoritative source of truth for resolution, grid geometry
 - **Vertical Elevation Steps (Z-Axis)**:
   - **Half-Step** *(curbs, stair treads, low borders)*: **`12 px`** vertical.
   - **Full Elevation Step** *(stone retaining walls, terraces, cliffs)*: **`24 px`** vertical.
-  - **1-Story Exterior Wall Height**: **`40–46 px`** (doorways ~`24 × 36` px).
-  - **2-Story Exterior Wall Height**: **`76–88 px`** + pitched roof.
+  - **1:1 Human-Scale Architecture Standard *(Confirmed)***: Every structure (tents, cottages, town buildings, palisades, stone walls, gatehouses, workbenches) MUST be authored at true **1:1 human proportion** against the `~50 px` tall adult character (never miniature/dollhouse scale!).
+    - **1-Story Exterior Wall Height**: **`58–68 px`** (doorways **`~30–36 × 48–54 px`** so a `50 px` hero fits naturally through doors!).
+    - **2-Story Exterior Wall Height**: **`105–125 px`** + pitched roof.
+    - **Fortifications**: Timber palisade walls `~64–70 px` tall (above human head height), Stone Fortress battlement walls `~88–100 px` tall, Stone Gatehouse archways `~74–82 px` clear height.
 
 ---
 
@@ -56,8 +58,11 @@ This document is the authoritative source of truth for resolution, grid geometry
 | **Enemies / Bosses** | `1 × 1` to `2 × 2` | `64 × 64` up to `96 × 96` cell | Bottom-center | Distinct silhouettes & combat readability accents |
 | **Small Props** *(barrel, crate, pot, crop)* | `1 × 1` (or sub-tile) | `22–34 × 24–32` px | Bottom-center | Barrel ~22×30px, crate ~28×30px, pots ~32×30px |
 | **Medium Props** *(well, cart, lantern, stall)* | `1 × 1` to `2 × 2` | `29–64 × 46–64` px | Footprint bottom-center | Well ~47×58px, handcart ~57×46px, lantern post ~29×60px |
-| **Starter Cottage (1-Story)** | `3 × 3` or `4 × 3` | `~180–205 × 160–186` px | Footprint bottom-center | Compact exterior; interior handled via scene transition |
-| **Town / City Building (2-Story)** | `4 × 4` to `5 × 4` | `~220–270 × 200–250` px | Footprint bottom-center | Inn, smithy, guild hall, market hall, manor |
+| **Starter Camp Tent / Large Tent** | `3 × 3` / `4 × 3` | **`~168 × 134`** / **`~212 × 180`** px | Footprint bottom-center | True 1:1 human-scale flaps & pavilions (`~45–60 px` entrance height) |
+| **Starter Cottage (1-Story Small House)** | `4 × 4` | **`~284 × 260`** px | Footprint bottom-center | True 1:1 doorway (`~50 px` tall matching hero); spacious interior via transition |
+| **Town / City Building (2-Story)** | `5 × 5` to `6 × 5` | **`~320–400 × 300–360`** px | Footprint bottom-center | Inn, smithy, guild hall, market hall, manor — monumental 1:1 scale |
+| **Timber Palisade / Timber Gate** | `~2.8` tiles / `3` tiles | **`96 × 102`** / **`162 × 175`** px | Diagonal base center (`0.804`/`0.809`) | Towering above `50 px` warriors; clear `~64 px` war-gate archway |
+| **Stone Fortress Wall / Stone Gatehouse** | `~3.8` tiles / `4` tiles | **`138 × 154`** / **`196 × 262`** px | Diagonal base center (`0.795`/`0.828`) | Massive medieval stone battlements & twin-towered gatehouse (`~76 px` archway) |
 | **Cypress / Slender Tree** | `1 × 1` | `~28–34 × 92–100` px | Trunk base center | Vertical accent without blocking streets |
 | **Olive Oak / Broadleaf Tree** | `1 × 1` trunk (`2 × 2` canopy) | `~100–116 × 120–132` px | Trunk base center | Alpha-fades smoothly when player walks behind canopy |
 

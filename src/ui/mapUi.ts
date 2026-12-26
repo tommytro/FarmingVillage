@@ -14,7 +14,11 @@ import {
 } from '../sim/storage';
 import { VILLAGER_TRAITS, type VillagerManager } from '../sim/villagers';
 import {
-  WORLD_POIS,
+  sampleProceduralWaterAt,
+  type FortressOutlineSpec,
+  type WaterBodySpec,
+} from '../sim/worldGen';
+import {
   type CustomMapPin,
   type PoiCategory,
   type WorldMapState,
@@ -26,6 +30,10 @@ export interface MapSnapshot {
   season: Season;
   bounds: CameraBounds;
   pondTile: { tx: number; ty: number };
+  waterBodies: readonly WaterBodySpec[];
+  seedHash: number;
+  worldSeed: string;
+  fortressOutlines: readonly FortressOutlineSpec[];
   sampleGroundAtWorld: (wx: number, wy: number) => GroundKind;
   trees: Array<{ tx: number; ty: number; isYoung: boolean }>;
   playerTx: number;
@@ -312,14 +320,14 @@ export class MapUi {
     this.hitTargets = [];
 
     const exploredPct = this.mapState.getExploredPercent();
+    const allPois = this.mapState.getPois();
     const discoveredList = this.mapState.getDiscoveredPois();
     const pinCount = this.mapState.getCustomPins().length;
-    this.metaEl.textContent = `Explored ${exploredPct}% · Landmarks ${discoveredList.length}/${WORLD_POIS.length} · Pins ${pinCount} · ${snap.locationLabel}`;
+    this.metaEl.textContent = `Seed: ${snap.worldSeed} · Explored ${exploredPct}% · Landmarks ${discoveredList.length}/${allPois.length} · Pins ${pinCount} · ${snap.locationLabel}`;
     this.clearPinsBtn.disabled = pinCount === 0;
 
-    // 1. Paint Crisp 2x2 Cartographic Terrain + Exploration Fog of War
+    // 1. Paint Crisp 2x2 Cartographic Terrain + Procedural Ponds/Lakes + Exploration Fog of War
     const step = 3;
-    const pondScr = tileToScreen(snap.pondTile.tx, snap.pondTile.ty, 0);
     const isWinter = snap.season === 'winter';
     const isAutumn = snap.season === 'autumn';
     const isSpring = snap.season === 'spring';
@@ -343,9 +351,12 @@ export class MapUi {
           ctx.fillRect(cx, cy, step, step);
           continue;
         }
-        // Check crystalline forest pond inside revealed region
-        if (Math.hypot((wx - pondScr.x) / 100, (wy - (pondScr.y - 2)) / 44) < 1.0) {
-          ctx.fillStyle = isWinter ? '#BFD4E0' : '#528C94';
+        // Render exact organic shape of EVERY procedural Pond & Highland Lake inside revealed region!
+        const ws = sampleProceduralWaterAt(snap.waterBodies, tile.x, tile.y, snap.seedHash);
+        if (ws.inWater) {
+          ctx.fillStyle = isWinter ? '#BFD4E0' : ws.depth > 0.5 ? '#356878' : '#528C94';
+        } else if (ws.inShore) {
+          ctx.fillStyle = isWinter ? '#AEB8BE' : '#8E8C7E';
         } else {
           const gKind = snap.sampleGroundAtWorld(wx, wy);
           ctx.fillStyle = groundColors[gKind];
@@ -431,15 +442,20 @@ export class MapUi {
       });
     }
 
-    // 5b. Walled Far-NE Bandit King's Fortress Perimeter Outline (shown once revealed from fog!)
-    if (this.mapState.isTileRevealed(96, 38) || this.mapState.isTileRevealed(96, 43)) {
-      const f1 = this.worldToCanvas(tileToScreen(91, 33, 0).x, tileToScreen(91, 33, 0).y);
-      const f2 = this.worldToCanvas(tileToScreen(101, 33, 0).x, tileToScreen(101, 33, 0).y);
-      const f3 = this.worldToCanvas(tileToScreen(101, 43, 0).x, tileToScreen(101, 43, 0).y);
-      const f4 = this.worldToCanvas(tileToScreen(91, 43, 0).x, tileToScreen(91, 43, 0).y);
+    // 5b. Walled Timber & Massive Stone Fortress Perimeter Outlines (shown once revealed from fog!)
+    for (const fo of snap.fortressOutlines) {
+      const fCenterTx = (fo.minTx + fo.maxTx) * 0.5;
+      const fCenterTy = (fo.minTy + fo.maxTy) * 0.5;
+      if (!this.mapState.isTileRevealed(fCenterTx, fCenterTy) && !this.mapState.isTileRevealed(fCenterTx, fo.maxTy)) {
+        continue;
+      }
+      const f1 = this.worldToCanvas(tileToScreen(fo.minTx, fo.minTy, 0).x, tileToScreen(fo.minTx, fo.minTy, 0).y);
+      const f2 = this.worldToCanvas(tileToScreen(fo.maxTx, fo.minTy, 0).x, tileToScreen(fo.maxTx, fo.minTy, 0).y);
+      const f3 = this.worldToCanvas(tileToScreen(fo.maxTx, fo.maxTy, 0).x, tileToScreen(fo.maxTx, fo.maxTy, 0).y);
+      const f4 = this.worldToCanvas(tileToScreen(fo.minTx, fo.maxTy, 0).x, tileToScreen(fo.minTx, fo.maxTy, 0).y);
       ctx.save();
-      ctx.strokeStyle = '#6E4730';
-      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = fo.style === 'stone' ? '#C7C5B5' : '#6E4730';
+      ctx.lineWidth = fo.style === 'stone' ? 3.0 : 2.5;
       ctx.beginPath();
       ctx.moveTo(f1.x, f1.y);
       ctx.lineTo(f2.x, f2.y);
@@ -725,7 +741,7 @@ export class MapUi {
       `;
       this.poiListEl.appendChild(row);
     }
-    const undiscoveredCount = WORLD_POIS.length - discovered.length;
+    const undiscoveredCount = Math.max(0, this.mapState.getPois().length - discovered.length);
     if (undiscoveredCount > 0) {
       const hint = document.createElement('div');
       hint.className = 'map-poi-undiscovered';

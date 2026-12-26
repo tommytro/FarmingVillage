@@ -58,7 +58,7 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
         tier: 0,
         name: "Adventurer's Tent",
         description: 'Compact canvas expedition tent for your opening nights in the forest clearing.',
-        footprintTiles: { w: 2, h: 2 },
+        footprintTiles: { w: 3, h: 3 },
         exteriorPropKind: 'campTent',
         interiorId: 'camp-tent',
         perks: ['Cozy starter camp shelter', 'Hanging travel pack access'],
@@ -68,7 +68,7 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
         name: 'Large Expedition Tent',
         description:
           'Expanded canvas pavilion with side awning, warm camp lantern, and a much roomier interior with storage.',
-        footprintTiles: { w: 3, h: 2 },
+        footprintTiles: { w: 4, h: 3 },
         exteriorPropKind: 'largeTent',
         interiorId: 'large-tent',
         upgradeCost: [
@@ -93,7 +93,7 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
         tier: 0,
         name: 'Small House Plan',
         description: 'Staked foundation plan awaiting timber, highland stone, and iron fittings.',
-        footprintTiles: { w: 3, h: 3 },
+        footprintTiles: { w: 4, h: 4 },
         exteriorPropKind: 'smallHouse',
         perks: ['Ready for material delivery'],
       },
@@ -102,7 +102,7 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
         name: 'Small House',
         description:
           'A sturdy permanent highland cottage with stone foundation, plaster walls, and tiled roof.',
-        footprintTiles: { w: 3, h: 3 },
+        footprintTiles: { w: 4, h: 4 },
         exteriorPropKind: 'smallHouse',
         interiorId: 'small-house',
         upgradeCost: [

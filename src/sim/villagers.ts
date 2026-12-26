@@ -304,7 +304,14 @@ export class VillagerManager {
   private gatherSpotCursor = 0;
   private listeners = new Set<() => void>();
 
-  constructor() {
+  private captiveSpawnTx = CAPTIVE_CAMP_TX;
+  private captiveSpawnTy = CAPTIVE_CAMP_TY;
+
+  constructor(captiveSpawn?: { tx: number; ty: number }) {
+    if (captiveSpawn) {
+      this.captiveSpawnTx = captiveSpawn.tx;
+      this.captiveSpawnTy = captiveSpawn.ty;
+    }
     this.reset();
   }
 
@@ -317,7 +324,16 @@ export class VillagerManager {
     for (const fn of this.listeners) fn();
   }
 
-  reset(): void {
+  setCaptiveSpawn(tx: number, ty: number): void {
+    this.captiveSpawnTx = tx;
+    this.captiveSpawnTy = ty;
+  }
+
+  reset(captiveSpawn?: { tx: number; ty: number }): void {
+    if (captiveSpawn) {
+      this.captiveSpawnTx = captiveSpawn.tx;
+      this.captiveSpawnTy = captiveSpawn.ty;
+    }
     this.villagers.length = 0;
     this.taskPriorities = {
       build: 'high',
@@ -329,7 +345,7 @@ export class VillagerManager {
     this.visitorArrivalTimer = 10;
     this.gatherSpotCursor = 0;
 
-    // Unique-trait captive traveler Elara held at the NE Bandit Scout Camp!
+    // Unique-trait captive traveler Elara held at the seeded Bandit Scout Captive Outpost!
     const elaraTrait = VILLAGER_TRAITS.gentle_hands;
     this.villagers.push(
       this.createRecord({
@@ -340,8 +356,8 @@ export class VillagerManager {
         trait: 'gentle_hands',
         status: 'captive',
         homeBuildingId: null,
-        tx: CAPTIVE_CAMP_TX,
-        ty: CAPTIVE_CAMP_TY,
+        tx: this.captiveSpawnTx,
+        ty: this.captiveSpawnTy,
         facing: 'SW',
         hp: 80 + elaraTrait.bonusMaxHp,
         maxHp: 80 + elaraTrait.bonusMaxHp,

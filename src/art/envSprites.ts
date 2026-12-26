@@ -24,7 +24,12 @@ export type EnvPropKind =
   | 'palisadeWall'
   | 'banditGateClosed'
   | 'banditGateOpen'
+  | 'stoneFortWall'
+  | 'stoneGateClosed'
+  | 'stoneGateOpen'
   | 'banditTreasureChest'
+  | 'pondCattails'
+  | 'pondLilyPads'
   | 'boulderCluster'
   | 'ironOreNode'
   | 'fallenLog'
@@ -59,7 +64,12 @@ export interface EnvTextureSet {
   palisadeWall: Texture;
   banditGateClosed: Texture;
   banditGateOpen: Texture;
+  stoneFortWall: Texture;
+  stoneGateClosed: Texture;
+  stoneGateOpen: Texture;
   banditTreasureChest: Texture;
+  pondCattails: Texture;
+  pondLilyPads: Texture;
   forestPond: Texture;
   boulderCluster: Texture;
   ironOreNode: Texture;
@@ -89,12 +99,12 @@ export interface EnvTextureSet {
   shadows: Record<EnvPropKind, GroundShadowAsset>;
 }
 
-/** Smooth radial warm window glows for Small House (`cottage_tier1.png`, 199x182) at dusk & night */
+/** Smooth radial warm window glows for Small House (`cottage_tier1.png`, 284x260 1:1 human scale) at dusk & night */
 function buildSmallHouseGlow(w: number, h: number): Texture {
   const glow = new PixelBuffer(w, h);
   const windows = [
-    { cx: 105, cy: 132, rx: 14, ry: 14 },
-    { cx: 170, cy: 102, rx: 22, ry: 18 },
+    { cx: 150, cy: 188, rx: 20, ry: 20 },
+    { cx: 243, cy: 146, rx: 30, ry: 26 },
   ];
   for (const win of windows) {
     for (let y = win.cy - win.ry; y <= win.cy + win.ry; y++) {
@@ -109,22 +119,22 @@ function buildSmallHouseGlow(w: number, h: number): Texture {
   return glow.toTexture();
 }
 
-/** Smooth radial warm glow for Large Expedition Tent (hanging lantern at (111, 54) + open entrance spill at (102, 84)) */
+/** Smooth radial warm glow for Large Expedition Tent (`212x180`, hanging lantern + open entrance spill) */
 function buildLargeTentGlow(w: number, h: number): Texture {
   const glow = new PixelBuffer(w, h);
   // Hanging amber lantern glow
-  for (let y = 30; y <= 78; y++) {
-    for (let x = 87; x <= 135; x++) {
-      const d = Math.hypot((x - 111) / 24, (y - 54) / 24);
+  for (let y = 44; y <= 116; y++) {
+    for (let x = 128; x <= 200; x++) {
+      const d = Math.hypot((x - 164) / 36, (y - 80) / 36);
       if (d >= 1) continue;
       const col = d < 0.25 ? PALETTE.ivory : PALETTE.amberBase;
       glow.px(x, y, col, Math.pow(1 - d, 1.7) * 0.78);
     }
   }
   // Warm interior doorway spill
-  for (let y = 66; y <= 104; y++) {
-    for (let x = 76; x <= 128; x++) {
-      const d = Math.hypot((x - 102) / 26, (y - 84) / 19);
+  for (let y = 96; y <= 152; y++) {
+    for (let x = 112; x <= 190; x++) {
+      const d = Math.hypot((x - 151) / 38, (y - 124) / 28);
       if (d >= 1) continue;
       glow.px(x, y, PALETTE.amberBase, Math.pow(1 - d, 1.8) * 0.5);
     }
@@ -132,14 +142,14 @@ function buildLargeTentGlow(w: number, h: number): Texture {
   return glow.toTexture();
 }
 
-/** Smooth radial warm hearth glow spilling softly from the open tent flap (camp_tent.png 118x94) */
+/** Smooth radial warm hearth glow spilling softly from the open tent flap (`camp_tent.png` 168x134) */
 function buildTentGlow(w: number, h: number): Texture {
   const glow = new PixelBuffer(w, h);
-  const cx = 80;
-  const cy = 62;
-  for (let y = cy - 16; y <= cy + 16; y++) {
-    for (let x = cx - 22; x <= cx + 22; x++) {
-      const d = Math.hypot((x - cx) / 22, (y - cy) / 16);
+  const cx = 114;
+  const cy = 88;
+  for (let y = cy - 23; y <= cy + 23; y++) {
+    for (let x = cx - 31; x <= cx + 31; x++) {
+      const d = Math.hypot((x - cx) / 31, (y - cy) / 23);
       if (d >= 1) continue;
       glow.px(x, y, PALETTE.amberBase, Math.pow(1 - d, 1.8) * 0.55);
     }
@@ -261,9 +271,34 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     groundContactAO: true,
   });
 
+  const stoneFortWall = buildSpriteTextureFromImage(atlas.stoneFortWall, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
+  const stoneGateClosed = buildSpriteTextureFromImage(atlas.stoneGateClosed, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
+  const stoneGateOpen = buildSpriteTextureFromImage(atlas.stoneGateOpen, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
   const banditTreasureChest = buildSpriteTextureFromImage(atlas.banditTreasureChest, {
     winterRoofSnow: isWinter,
     groundContactAO: true,
+  });
+
+  const pondCattails = buildSpriteTextureFromImage(atlas.pondCattails, {
+    seasonFoliage: season,
+    winterRoofSnow: isWinter,
+  });
+
+  const pondLilyPads = buildSpriteTextureFromImage(atlas.pondLilyPads, {
+    seasonFoliage: season,
+    winterRoofSnow: isWinter,
   });
 
   // Handcrafted isometric forest pond sprite (sits flush in ground layer—no cast shadow!)
@@ -391,61 +426,61 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
       mode: 'grounded',
       sunDx: 0.4,
       sunDy: 0.2,
-      maxCastHeight: 54,
+      maxCastHeight: 76,
       footprints: [
         {
           kind: 'poly',
           pts: [
-            [14, 65],
-            [60, 86],
-            [105, 65],
-            [60, 46],
+            [20, 93],
+            [85, 123],
+            [150, 93],
+            [85, 66],
           ],
-          sourceBox: { x0: 11, y0: 0, x1: 110, y1: 88 },
+          sourceBox: { x0: 16, y0: 0, x1: 156, y1: 126 },
           fillAlpha: 152,
         },
-        { kind: 'ellipse', cx: 4, cy: 66, rx: 3, ry: 1.8, fillAlpha: 130, contactOnly: true },
-        { kind: 'ellipse', cx: 25, cy: 79, rx: 3, ry: 1.8, fillAlpha: 130, contactOnly: true },
-        { kind: 'ellipse', cx: 50, cy: 91, rx: 3.5, ry: 2, fillAlpha: 135, contactOnly: true },
-        { kind: 'ellipse', cx: 114, cy: 64, rx: 3, ry: 1.8, fillAlpha: 130, contactOnly: true },
+        { kind: 'ellipse', cx: 6, cy: 94, rx: 4, ry: 2.5, fillAlpha: 130, contactOnly: true },
+        { kind: 'ellipse', cx: 36, cy: 113, rx: 4, ry: 2.5, fillAlpha: 130, contactOnly: true },
+        { kind: 'ellipse', cx: 71, cy: 130, rx: 5, ry: 2.8, fillAlpha: 135, contactOnly: true },
+        { kind: 'ellipse', cx: 162, cy: 91, rx: 4, ry: 2.5, fillAlpha: 130, contactOnly: true },
       ],
     }),
     largeTent: buildGroundShadowAsset(atlas.largeTent, 0.5, 0.92, {
       mode: 'grounded',
       sunDx: 0.4,
       sunDy: 0.2,
-      maxCastHeight: 62,
+      maxCastHeight: 92,
       footprints: [
         {
           kind: 'poly',
           pts: [
-            [17, 82],
-            [75, 111],
-            [129, 85],
-            [71, 56],
+            [25, 121],
+            [111, 164],
+            [191, 125],
+            [105, 83],
           ],
-          sourceBox: { x0: 12, y0: 0, x1: 134, y1: 114 },
+          sourceBox: { x0: 18, y0: 0, x1: 198, y1: 168 },
           fillAlpha: 154,
         },
-        { kind: 'ellipse', cx: 5, cy: 83, rx: 3, ry: 1.8, fillAlpha: 130, contactOnly: true },
-        { kind: 'ellipse', cx: 32, cy: 100, rx: 3, ry: 1.8, fillAlpha: 130, contactOnly: true },
-        { kind: 'ellipse', cx: 63, cy: 117, rx: 3.5, ry: 2, fillAlpha: 135, contactOnly: true },
-        { kind: 'ellipse', cx: 140, cy: 82, rx: 3, ry: 1.8, fillAlpha: 130, contactOnly: true },
+        { kind: 'ellipse', cx: 7, cy: 122, rx: 4, ry: 2.5, fillAlpha: 130, contactOnly: true },
+        { kind: 'ellipse', cx: 47, cy: 148, rx: 4, ry: 2.5, fillAlpha: 130, contactOnly: true },
+        { kind: 'ellipse', cx: 93, cy: 173, rx: 5, ry: 2.8, fillAlpha: 135, contactOnly: true },
+        { kind: 'ellipse', cx: 206, cy: 121, rx: 4, ry: 2.5, fillAlpha: 130, contactOnly: true },
       ],
     }),
     constructionScaffolding: buildGroundShadowAsset(atlas.constructionScaffolding, 0.5, 0.92, {
       mode: 'grounded',
       sunDx: 0.38,
       sunDy: 0.2,
-      maxCastHeight: 56,
+      maxCastHeight: 84,
       footprints: [
         {
           kind: 'poly',
           pts: [
-            [6, 98],
-            [52, 122],
-            [124, 92],
-            [76, 68],
+            [9, 145],
+            [77, 180],
+            [183, 136],
+            [112, 100],
           ],
           fillAlpha: 132,
         },
@@ -455,17 +490,17 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
       mode: 'grounded',
       sunDx: 0.36,
       sunDy: 0.18,
-      maxCastHeight: 78,
+      maxCastHeight: 112,
       footprints: [
         {
           kind: 'poly',
           pts: [
-            [8, 158],
-            [44, 179],
-            [86, 174],
-            [192, 128],
-            [148, 96],
-            [42, 134],
+            [11, 226],
+            [63, 256],
+            [123, 249],
+            [274, 183],
+            [211, 137],
+            [60, 191],
           ],
           fillAlpha: 156,
         },
@@ -699,26 +734,47 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
       maxCastHeight: 28,
       southShadowDepth: 4,
     }),
-    palisadeWall: buildGroundShadowAsset(atlas.palisadeWall, 0.5, 0.8, {
+    palisadeWall: buildGroundShadowAsset(atlas.palisadeWall, 0.5, 0.804, {
       mode: 'grounded',
       sunDx: 0.36,
       sunDy: 0.2,
-      maxCastHeight: 42,
-      southShadowDepth: 5,
-    }),
-    banditGateClosed: buildGroundShadowAsset(atlas.banditGateClosed, 0.5, 0.8, {
-      mode: 'grounded',
-      sunDx: 0.36,
-      sunDy: 0.2,
-      maxCastHeight: 54,
+      maxCastHeight: 62,
       southShadowDepth: 6,
     }),
-    banditGateOpen: buildGroundShadowAsset(atlas.banditGateOpen, 0.5, 0.8, {
+    banditGateClosed: buildGroundShadowAsset(atlas.banditGateClosed, 0.5, 0.809, {
       mode: 'grounded',
       sunDx: 0.36,
       sunDy: 0.2,
-      maxCastHeight: 54,
-      southShadowDepth: 6,
+      maxCastHeight: 82,
+      southShadowDepth: 8,
+    }),
+    banditGateOpen: buildGroundShadowAsset(atlas.banditGateOpen, 0.5, 0.809, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.2,
+      maxCastHeight: 82,
+      southShadowDepth: 8,
+    }),
+    stoneFortWall: buildGroundShadowAsset(atlas.stoneFortWall, 0.5, 0.795, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.2,
+      maxCastHeight: 96,
+      southShadowDepth: 9,
+    }),
+    stoneGateClosed: buildGroundShadowAsset(atlas.stoneGateClosed, 0.5, 0.828, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.2,
+      maxCastHeight: 122,
+      southShadowDepth: 10,
+    }),
+    stoneGateOpen: buildGroundShadowAsset(atlas.stoneGateOpen, 0.5, 0.828, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.2,
+      maxCastHeight: 122,
+      southShadowDepth: 10,
     }),
     banditTreasureChest: buildGroundShadowAsset(atlas.banditTreasureChest, 0.5, 0.88, {
       mode: 'grounded',
@@ -726,6 +782,20 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
       sunDy: 0.18,
       maxCastHeight: 24,
       southShadowDepth: 5,
+    }),
+    pondCattails: buildGroundShadowAsset(atlas.pondCattails, 0.5, 0.9, {
+      mode: 'grounded',
+      sunDx: 0.3,
+      sunDy: 0.18,
+      maxCastHeight: 20,
+      southShadowDepth: 4,
+    }),
+    pondLilyPads: buildGroundShadowAsset(atlas.pondLilyPads, 0.5, 0.5, {
+      mode: 'grounded',
+      sunDx: 0.1,
+      sunDy: 0.1,
+      maxCastHeight: 2,
+      southShadowDepth: 1,
     }),
   };
 
@@ -748,7 +818,12 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     palisadeWall,
     banditGateClosed,
     banditGateOpen,
+    stoneFortWall,
+    stoneGateClosed,
+    stoneGateOpen,
     banditTreasureChest,
+    pondCattails,
+    pondLilyPads,
     forestPond,
     boulderCluster,
     ironOreNode,

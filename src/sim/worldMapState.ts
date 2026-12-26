@@ -143,20 +143,37 @@ export class WorldMapState {
   readonly width: number;
   readonly height: number;
   private readonly revealed: Uint8Array;
+  private pois: readonly WorldPoiDef[] = WORLD_POIS;
   private readonly discoveredPois = new Set<string>();
   private readonly customPins: CustomMapPin[] = [];
   private nextPinCounter = 1;
   private lastRevealTileX = -999;
   private lastRevealTileY = -999;
 
-  constructor(width = 180, height = 180) {
+  constructor(width = 180, height = 180, pois: readonly WorldPoiDef[] = WORLD_POIS) {
     this.width = width;
     this.height = height;
+    this.pois = pois;
     this.revealed = new Uint8Array(width * height);
     this.reset(89.2, 90.2);
   }
 
-  reset(startTx = 89.2, startTy = 90.2): void {
+  /** Replaces active map POIs with the current seeded world's dynamically generated landmarks! */
+  setPois(pois: readonly WorldPoiDef[]): void {
+    this.pois = pois;
+    for (const poi of this.pois) {
+      if (poi.discoveredByDefault) {
+        this.discoveredPois.add(poi.id);
+      }
+    }
+  }
+
+  getPois(): readonly WorldPoiDef[] {
+    return this.pois;
+  }
+
+  reset(startTx = 89.2, startTy = 90.2, pois?: readonly WorldPoiDef[]): void {
+    if (pois) this.pois = pois;
     this.revealed.fill(0);
     this.discoveredPois.clear();
     this.customPins.length = 0;
@@ -164,7 +181,7 @@ export class WorldMapState {
     this.lastRevealTileX = -999;
     this.lastRevealTileY = -999;
 
-    for (const poi of WORLD_POIS) {
+    for (const poi of this.pois) {
       if (poi.discoveredByDefault) {
         this.discoveredPois.add(poi.id);
       }
@@ -184,7 +201,7 @@ export class WorldMapState {
   }
 
   getDiscoveredPois(): WorldPoiDef[] {
-    return WORLD_POIS.filter((p) => this.discoveredPois.has(p.id));
+    return this.pois.filter((p) => this.discoveredPois.has(p.id));
   }
 
   getCustomPins(): readonly CustomMapPin[] {
@@ -217,7 +234,7 @@ export class WorldMapState {
     }
 
     const newlyDiscovered: WorldPoiDef[] = [];
-    for (const poi of WORLD_POIS) {
+    for (const poi of this.pois) {
       if (this.discoveredPois.has(poi.id)) continue;
       if (Math.hypot(playerTx - poi.tx, playerTy - poi.ty) <= poi.discoverRadius) {
         this.discoveredPois.add(poi.id);
@@ -339,7 +356,7 @@ export class WorldMapState {
     for (const id of saved.discoveredPoiIds) {
       this.discoveredPois.add(id);
     }
-    for (const poi of WORLD_POIS) {
+    for (const poi of this.pois) {
       if (poi.discoveredByDefault) this.discoveredPois.add(poi.id);
     }
     for (const pin of saved.customPins) {

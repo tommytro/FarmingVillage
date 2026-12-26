@@ -43,12 +43,17 @@ export const SPRITE_PATHS = {
   villagerMaleNE: '/assets/sprites/villager_male_ne.png',
   townTaskBoard: '/assets/sprites/town_task_board.png',
   captivePost: '/assets/sprites/captive_post.png',
-  // Walled NE Bandit Fortress Structures & Loot Chest (Palette-Locked Clear-Sky Highland 40)
+  // Walled Bandit Fortress Structures, Stone Citadels, Shoreline Accents & Loot Chest (Palette-Locked Clear-Sky Highland 40)
   palisadeWall: '/assets/sprites/palisade_wall.png',
   banditGateClosed: '/assets/sprites/bandit_gate_closed.png',
   banditGateOpen: '/assets/sprites/bandit_gate_open.png',
+  stoneFortWall: '/assets/sprites/stone_fort_wall.png',
+  stoneGateClosed: '/assets/sprites/stone_gate_closed.png',
+  stoneGateOpen: '/assets/sprites/stone_gate_open.png',
   banditTreasureChest: '/assets/sprites/bandit_treasure_chest.png',
-  // Wild Animals, Bandit Swordsmen, Bandit Archers & Bandit King Boss Turnarounds (Palette-Locked Clear-Sky Highland 40)
+  pondCattails: '/assets/sprites/pond_cattails.png',
+  pondLilyPads: '/assets/sprites/pond_lily_pads.png',
+  // Wild Animals, Bandit Swordsmen, Archers, Elite Knights, Crossbowmen & Bandit King Boss Turnarounds
   enemyBoarSE: '/assets/sprites/enemy_boar_se.png',
   enemyBoarNE: '/assets/sprites/enemy_boar_ne.png',
   enemyWolfSE: '/assets/sprites/enemy_wolf_se.png',
@@ -57,6 +62,10 @@ export const SPRITE_PATHS = {
   enemyBanditNE: '/assets/sprites/enemy_bandit_ne.png',
   enemyArcherSE: '/assets/sprites/enemy_archer_se.png',
   enemyArcherNE: '/assets/sprites/enemy_archer_ne.png',
+  enemyBanditKnightSE: '/assets/sprites/enemy_bandit_knight_se.png',
+  enemyBanditKnightNE: '/assets/sprites/enemy_bandit_knight_ne.png',
+  enemyCrossbowSE: '/assets/sprites/enemy_crossbow_se.png',
+  enemyCrossbowNE: '/assets/sprites/enemy_crossbow_ne.png',
   enemyBanditKingSE: '/assets/sprites/enemy_bandit_king_se.png',
   enemyBanditKingNE: '/assets/sprites/enemy_bandit_king_ne.png',
   // 1x Palette-Locked Collectible World Pickups
@@ -88,11 +97,13 @@ export const SPRITE_PATHS = {
   cropCarrot1: '/assets/sprites/crop_carrot_1.png',
   cropCarrot2: '/assets/sprites/crop_carrot_2.png',
   cropCarrot3: '/assets/sprites/crop_carrot_3.png',
-  // Seamless Palette-Locked Forest Ground Swatches
+  // Seamless Palette-Locked Forest Ground & Procedural Water Swatches
   forestGrass: '/assets/terrain/forest_grass.png',
   forestMoss: '/assets/terrain/forest_moss.png',
   forestDirt: '/assets/terrain/forest_dirt.png',
   forestStones: '/assets/terrain/forest_stones.png',
+  forestWater: '/assets/terrain/forest_water.png',
+  forestWaterShore: '/assets/terrain/forest_water_shore.png',
   // Palette-Locked Building Interiors (Separate Interior Scene Transitions)
   tentInterior: '/assets/interiors/tent_interior.png',
   largeTentInterior: '/assets/interiors/large_tent_interior.png',

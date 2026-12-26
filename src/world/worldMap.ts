@@ -20,7 +20,15 @@ import type { ItemId } from '../sim/items';
 import type { DroppedPackRecord } from '../sim/playerStats';
 import type { DynamicPropSaveState, PropOverrideSaveState, WorldSaveState } from '../sim/saveSchema';
 import { isBanditLootChestId, type StorageChest, type StorageManager } from '../sim/storage';
-import { CAPTIVE_CAMP_TX, CAPTIVE_CAMP_TY, TASK_BOARD_TX, TASK_BOARD_TY, type VillagerManager } from '../sim/villagers';
+import type { VillagerManager } from '../sim/villagers';
+import {
+  generateWorldBlueprint,
+  sampleProceduralWaterAt,
+  type FortressGateSpec,
+  type FortressOutlineSpec,
+  type GeneratedWorldBlueprint,
+  type WaterBodySpec,
+} from '../sim/worldGen';
 import type { WorldMapState } from '../sim/worldMapState';
 import type { ShadowLightState } from './environment';
 import type { WalkableWorld } from './interiorScene';
@@ -57,18 +65,18 @@ export interface RawColliderSpec {
   ry: number;
 }
 
-/** Pixel-measured ground footprint colliders inside unpadded public/assets/sprites/*.png */
+/** Pixel-measured ground footprint colliders inside unpadded public/assets/sprites/*.png (1:1 Human Scale!) */
 const SPRITE_COLLIDERS: Partial<Record<PropDef['kind'], RawColliderSpec>> = {
-  campTent: { cx: 59, cy: 66, rx: 38, ry: 18 },
-  largeTent: { cx: 76, cy: 84, rx: 52, ry: 25 },
-  constructionScaffolding: { cx: 64, cy: 96, rx: 46, ry: 22 },
-  smallHouse: { cx: 108, cy: 132, rx: 82, ry: 38 },
+  campTent: { cx: 84, cy: 94, rx: 54, ry: 26 },
+  largeTent: { cx: 113, cy: 124, rx: 77, ry: 37 },
+  constructionScaffolding: { cx: 95, cy: 142, rx: 68, ry: 32 },
+  smallHouse: { cx: 154, cy: 189, rx: 117, ry: 54 },
   campfire: { cx: 21, cy: 45, rx: 17, ry: 8 },
   campBench: { cx: 34, cy: 31, rx: 28, ry: 13 },
   campSupplies: { cx: 28, cy: 32, rx: 21, ry: 11 },
   storageChest: { cx: 16, cy: 23, rx: 14, ry: 7 },
-  workbench: { cx: 32, cy: 38, rx: 29, ry: 13 },
-  townTaskBoard: { cx: 21, cy: 48, rx: 18, ry: 8 },
+  workbench: { cx: 42, cy: 51, rx: 38, ry: 17 },
+  townTaskBoard: { cx: 29, cy: 65, rx: 24, ry: 11 },
   captivePost: { cx: 11.5, cy: 38, rx: 10, ry: 5 },
   banditTreasureChest: { cx: 17, cy: 25, rx: 16, ry: 8 },
   boulderCluster: { cx: 28, cy: 31, rx: 21, ry: 10 },
@@ -99,7 +107,12 @@ export interface PropDef {
     | 'palisadeWall'
     | 'banditGateClosed'
     | 'banditGateOpen'
+    | 'stoneFortWall'
+    | 'stoneGateClosed'
+    | 'stoneGateOpen'
     | 'banditTreasureChest'
+    | 'pondCattails'
+    | 'pondLilyPads'
     | 'boulderCluster'
     | 'ironOreNode'
     | 'fallenLog'
@@ -248,7 +261,8 @@ export class WorldMap implements WalkableWorld {
   readonly centerTy = 90;
   readonly tiles: MapTile[][] = [];
   readonly props: PropDef[] = [];
-  banditGateOpen = false;
+  /** Tracks which interactive Timber & Stone Fortress Gates are swung open */
+  readonly openGateIds = new Set<string>();
 
   readonly groundLayer = new Container();
   readonly terrainChunkLayer = new Container();
@@ -290,11 +304,16 @@ export class WorldMap implements WalkableWorld {
   /** Tight player boots footprint in 2:1 logical pixels (matches 17px wide hero_se boots!) */
   readonly playerCollider = { rx: 7, ry: 3.5 };
 
-  // Forest pond anchor (spaced peacefully southeast of camp with open meadow & path between!)
-  private readonly pondTile = { tx: 96.0, ty: 92.8 };
+  /** Active deterministic seeded procedural world blueprint (`src/sim/worldGen.ts`) */
+  blueprint: GeneratedWorldBlueprint;
 
-  constructor(atlas: RawImageAtlas, season: Season) {
+  // Forest pond anchor (seeded cleanly along the central clearing rim per world!)
+  private pondTile = { tx: 96.0, ty: 92.8 };
+
+  constructor(atlas: RawImageAtlas, season: Season, blueprint?: GeneratedWorldBlueprint) {
     this.atlas = atlas;
+    this.blueprint = blueprint ?? generateWorldBlueprint('HIGHLAND-1001', this.width, this.height);
+    this.pondTile = { tx: this.blueprint.pondTile.tx, ty: this.blueprint.pondTile.ty };
     this.objectLayer.sortableChildren = true;
     this.glowLayer.sortableChildren = true;
     this.placementGhostSprite.visible = false;
@@ -333,24 +352,31 @@ export class WorldMap implements WalkableWorld {
   }
 
   private generateForestClearingLayout(): void {
+    const bp = this.blueprint;
     const cx = this.centerTx;
     const cy = this.centerTy;
+    this.pondTile = { tx: bp.pondTile.tx, ty: bp.pondTile.ty };
+    const seedSalt = bp.seedHash & 0xffff;
 
-    // 1. Base terrain: massive 180x180 Highland Valley (5600x3200 world px) with huge uncrowded wilderness between every camp & glade!
+    // 1. Base terrain: seeded 180x180 Highland Valley (5600x3200 world px) with central clearing & seeded meadow glades!
     for (let y = 0; y < this.height; y++) {
       const row: MapTile[] = [];
       for (let x = 0; x < this.width; x++) {
         const dx = (x - (cx + 0.8)) / 14.5;
         const dy = (y - (cy + 0.5)) / 12.5;
-        const n = (hash2D(x, y, 31) - 0.5) * 0.22;
+        const n = (hash2D(x, y, 31 + seedSalt) - 0.5) * 0.24;
         const dist = Math.hypot(dx, dy) + n;
-        const westGlade = Math.hypot((x - 66) / 7.5, (y - 96) / 6.5) + n;
-        const eastQuarry = Math.hypot((x - 116) / 7.5, (y - 92) / 6.5) + n;
-        const southGlade = Math.hypot((x - 92) / 6.8, (y - 117) / 6.0) + n;
-        const kind: GroundKind =
-          dist <= 0.96 || westGlade <= 0.92 || eastQuarry <= 0.88 || southGlade <= 0.85 ? 'grass' : 'moss';
+        let isMeadow = dist <= 0.96;
+        if (!isMeadow) {
+          for (const g of bp.meadowGlades) {
+            if (Math.hypot((x - g.cx) / g.rx, (y - g.cy) / g.ry) + n <= 0.9) {
+              isMeadow = true;
+              break;
+            }
+          }
+        }
         row.push({
-          kind,
+          kind: isMeadow ? 'grass' : 'moss',
           elevation: 0,
           solid: false,
         });
@@ -390,6 +416,9 @@ export class WorldMap implements WalkableWorld {
             const ny = ty + oy;
             if (nx >= 2 && ny >= 2 && nx < this.width - 2 && ny < this.height - 2) {
               if (Math.hypot(ox, oy) <= halfWidth + 0.2) {
+                // Keep every procedural pond & lake basin clean and untouched by roads!
+                const ws = sampleProceduralWaterAt(bp.waterBodies, nx + 0.5, ny + 0.5, bp.seedHash);
+                if (ws.inWater || ws.inShore) continue;
                 this.tiles[ny][nx].kind = 'dirt';
                 this.tiles[ny][nx].solid = false;
               }
@@ -411,380 +440,91 @@ export class WorldMap implements WalkableWorld {
       }
     };
 
-    // Main winding Highland Roads connecting Camp (90,90) outward to all 5 Bandit Camps & Glades!
-    // NE Highway: Camp (90,90) -> Mid-NE Scout Outpost (93,69) -> Far-NE Bandit King's Fortress Gate (96,43)
-    paintDirtRoad(cx + 1, cy - 2, 93, 69, 1);
-    paintDirtRoad(93, 69, 96, 43, 1);
-    // NW / West Trail: Camp -> Western Timber Glade (66,96) -> Western Raider Stockade (54,82)
-    paintDirtRoad(cx - 4, cy, 66, 94, 0);
-    paintDirtRoad(66, 94, 54, 83, 1);
-    // South / SW Frontier Trail: Camp -> Southern Wolf Glade (90,115) -> Southern Toll Camp (82,128)
-    paintDirtRoad(cx - 1, cy + 4, 88, 114, 0);
-    paintDirtRoad(88, 114, 82, 128, 1);
-    // East / SE Quarry Road: Camp -> Eastern Quarry Ridge (116,92) -> Eastern Quarry Raider Camp (132,88)
-    paintDirtRoad(cx + 5, cy + 1, 116, 92, 0);
-    paintDirtRoad(116, 92, 132, 88, 1);
-
-    // Bandit Camp Courtyard Pads
-    // Camp #1: Mid-NE Scout Outpost
-    paintClearingPad(93.5, 69.0, 4.0, 3.6, false);
-    // Camp #2: Far-NE Walled Bandit King's Fortress (tx 91..101, ty 33..43)
-    for (let fy = 33; fy <= 43; fy++) {
-      for (let fx = 91; fx <= 101; fx++) {
-        this.tiles[fy][fx].kind = 'dirt';
+    // 3. Paint all procedurally routed organic curved dirt roads & camp courtyards
+    for (const seg of bp.roads) {
+      paintDirtRoad(seg.x0, seg.y0, seg.x1, seg.y1, seg.halfWidth);
+    }
+    for (const pad of bp.clearingPads) {
+      paintClearingPad(pad.cx, pad.cy, pad.rx, pad.ry, pad.stoneCore);
+    }
+    for (const rect of bp.rectPads) {
+      for (let fy = Math.max(2, rect.minTy); fy <= Math.min(this.height - 3, rect.maxTy); fy++) {
+        for (let fx = Math.max(2, rect.minTx); fx <= Math.min(this.width - 3, rect.maxTx); fx++) {
+          this.tiles[fy][fx].kind = rect.fullStoneCourtyard ? 'stones' : 'dirt';
+        }
+      }
+      if (
+        !rect.fullStoneCourtyard &&
+        rect.stoneMinTx !== undefined &&
+        rect.stoneMaxTx !== undefined &&
+        rect.stoneMinTy !== undefined &&
+        rect.stoneMaxTy !== undefined
+      ) {
+        for (let fy = Math.max(2, rect.stoneMinTy); fy <= Math.min(this.height - 3, rect.stoneMaxTy); fy++) {
+          for (let fx = Math.max(2, rect.stoneMinTx); fx <= Math.min(this.width - 3, rect.stoneMaxTx); fx++) {
+            this.tiles[fy][fx].kind = 'stones';
+          }
+        }
+      }
+      if (rect.gateApproachTiles) {
+        for (const gt of rect.gateApproachTiles) {
+          if (gt.tx >= 2 && gt.ty >= 2 && gt.tx < this.width - 2 && gt.ty < this.height - 2) {
+            this.tiles[gt.ty][gt.tx].kind = 'stones';
+          }
+        }
       }
     }
-    for (let fy = 35; fy <= 39; fy++) {
-      for (let fx = 94; fx <= 98; fx++) {
-        this.tiles[fy][fx].kind = 'stones';
-      }
-    }
-    this.tiles[43][95].kind = 'stones';
-    this.tiles[43][96].kind = 'stones';
-    this.tiles[43][97].kind = 'stones';
-    this.tiles[44][96].kind = 'stones';
 
-    // Camp #3: Western Raider Stockade (54, 82)
-    paintClearingPad(54.0, 82.0, 4.6, 4.2, true);
-    // Camp #4: Southern Toll Camp (82, 128)
-    paintClearingPad(82.0, 128.0, 4.6, 4.2, true);
-    // Camp #5: Eastern Quarry Raider Camp (132, 88)
-    paintClearingPad(132.0, 88.0, 4.8, 4.4, true);
-
-    // 4. Spacious Starting Camp Centerpiece Props (centered around 90, 90!)
-    this.props.push({
-      id: 'camp-tent',
-      kind: 'campTent',
-      tx: 87.4,
-      ty: 87.4,
-      anchorX: 0.48,
-      anchorY: 0.92,
-      depthBias: 110,
-      occluder: true,
-      occludeBox: { dx: -56, dy: -82, w: 112, h: 66 },
-    });
-
-    this.props.push({
-      id: 'camp-fire',
-      kind: 'campfire',
-      tx: 90.6,
-      ty: 89.4,
-      anchorX: 0.5,
-      anchorY: 0.92,
-      depthBias: 24,
-    });
-
-    this.props.push({
-      id: 'camp-supplies',
-      kind: 'campSupplies',
-      tx: 85.0,
-      ty: 88.8,
-      anchorX: 0.5,
-      anchorY: 0.92,
-    });
-
-    this.props.push({
-      id: 'camp-bench',
-      kind: 'campBench',
-      tx: 87.8,
-      ty: 91.8,
-      anchorX: 0.5,
-      anchorY: 0.92,
-    });
-
-    // Rustic Highland Town Task Board (E to manage Villager Priorities & Roster, or press V anytime!)
-    this.props.push({
-      id: 'town-task-board',
-      kind: 'townTaskBoard',
-      tx: TASK_BOARD_TX,
-      ty: TASK_BOARD_TY,
-      anchorX: 0.5,
-      anchorY: 0.92,
-      depthBias: 18,
-    });
-
-    // =========================================================================
-    // BANDIT CAMP #1 — Mid-NE Bandit Scout Outpost (Captive Elara at ~92.2, 69.2)
-    // =========================================================================
-    this.props.push({
-      id: 'bandit-outpost-fire',
-      kind: 'campfire',
-      tx: 93.8,
-      ty: 68.8,
-      anchorX: 0.5,
-      anchorY: 0.92,
-      depthBias: 20,
-    });
-    this.props.push({
-      id: 'bandit-outpost-supplies',
-      kind: 'campSupplies',
-      tx: 93.0,
-      ty: 68.0,
-      anchorX: 0.5,
-      anchorY: 0.92,
-    });
-    this.props.push({
-      id: 'bandit-captive-post',
-      kind: 'captivePost',
-      tx: CAPTIVE_CAMP_TX + 0.45,
-      ty: CAPTIVE_CAMP_TY - 0.15,
-      anchorX: 0.5,
-      anchorY: 0.92,
-      depthBias: 12,
-    });
-
-    // =========================================================================
-    // BANDIT CAMP #2 — FAR-NE WALLED BANDIT KING'S FORTRESS (tx 91..101, ty 33..43)
-    // =========================================================================
-    for (const wx of [92.0, 94.0, 96.0, 98.0, 100.0]) {
-      this.props.push({
-        id: `fort-wall-nw-${wx}`,
-        kind: 'palisadeWall',
-        tx: wx,
-        ty: 33.0,
-        anchorX: 0.5,
-        anchorY: 0.8,
-        depthBias: 8,
-      });
-    }
-    for (const wy of [34.0, 36.0, 38.0, 40.0, 42.0]) {
-      this.props.push({
-        id: `fort-wall-sw-${wy}`,
-        kind: 'palisadeWall',
-        tx: 91.0,
-        ty: wy,
-        anchorX: 0.5,
-        anchorY: 0.8,
-        flipX: true,
-        depthBias: 8,
-      });
-    }
-    for (const wy of [34.0, 36.0, 38.0, 40.0, 42.0]) {
-      this.props.push({
-        id: `fort-wall-ne-${wy}`,
-        kind: 'palisadeWall',
-        tx: 101.0,
-        ty: wy,
-        anchorX: 0.5,
-        anchorY: 0.8,
-        flipX: true,
-        depthBias: 8,
-      });
-    }
-    for (const wx of [92.0, 93.5, 98.5, 100.0]) {
-      this.props.push({
-        id: `fort-wall-se-${wx}`,
-        kind: 'palisadeWall',
-        tx: wx,
-        ty: 43.0,
-        anchorX: 0.5,
-        anchorY: 0.8,
-        depthBias: 10,
-      });
-    }
-    this.props.push({
-      id: 'bandit-fortress-gate',
-      kind: this.banditGateOpen ? 'banditGateOpen' : 'banditGateClosed',
-      tx: 96.0,
-      ty: 43.0,
-      anchorX: 0.5,
-      anchorY: 0.8,
-      depthBias: 16,
-      occluder: true,
-      occludeBox: { dx: -52, dy: -94, w: 104, h: 68 },
-    });
-    this.props.push({
-      id: 'fort-war-campfire',
-      kind: 'campfire',
-      tx: 96.0,
-      ty: 38.6,
-      anchorX: 0.5,
-      anchorY: 0.92,
-      depthBias: 20,
-    });
-    this.props.push({
-      id: 'fort-supplies-w',
-      kind: 'campSupplies',
-      tx: 93.0,
-      ty: 35.0,
-      anchorX: 0.5,
-      anchorY: 0.92,
-    });
-    this.props.push({
-      id: 'fort-supplies-e',
-      kind: 'campSupplies',
-      tx: 99.2,
-      ty: 35.2,
-      anchorX: 0.5,
-      anchorY: 0.92,
-    });
-    this.props.push({
-      id: 'fort-bench-e',
-      kind: 'campBench',
-      tx: 99.0,
-      ty: 40.4,
-      anchorX: 0.5,
-      anchorY: 0.92,
-    });
-
-    // =========================================================================
-    // BANDIT CAMP #3 — WESTERN RAIDER STOCKADE (54.0, 82.0 — NW Timberlands!)
-    // =========================================================================
-    for (const wx of [52.0, 54.0, 56.0]) {
-      this.props.push({
-        id: `west-camp-wall-nw-${wx}`,
-        kind: 'palisadeWall',
-        tx: wx,
-        ty: 79.0,
-        anchorX: 0.5,
-        anchorY: 0.8,
-        depthBias: 8,
-      });
-    }
-    for (const wy of [80.0, 82.0, 84.0]) {
-      this.props.push({
-        id: `west-camp-wall-sw-${wy}`,
-        kind: 'palisadeWall',
-        tx: 51.0,
-        ty: wy,
-        anchorX: 0.5,
-        anchorY: 0.8,
-        flipX: true,
-        depthBias: 8,
-      });
-    }
-    this.props.push({ id: 'west-camp-fire', kind: 'campfire', tx: 54.2, ty: 82.2, anchorX: 0.5, anchorY: 0.92, depthBias: 20 });
-    this.props.push({ id: 'west-camp-supplies', kind: 'campSupplies', tx: 55.8, ty: 80.6, anchorX: 0.5, anchorY: 0.92 });
-    this.props.push({ id: 'west-camp-bench', kind: 'campBench', tx: 52.4, ty: 82.8, anchorX: 0.5, anchorY: 0.92 });
-
-    // =========================================================================
-    // BANDIT CAMP #4 — SOUTHERN TOLL CAMP (82.0, 128.0 — SW Frontier Trail!)
-    // =========================================================================
-    this.props.push({ id: 'south-camp-wall-l', kind: 'palisadeWall', tx: 80.0, ty: 125.5, anchorX: 0.5, anchorY: 0.8, depthBias: 8 });
-    this.props.push({ id: 'south-camp-wall-r', kind: 'palisadeWall', tx: 85.2, ty: 125.5, anchorX: 0.5, anchorY: 0.8, depthBias: 8 });
-    for (const wy of [126.5, 128.5, 130.5]) {
-      this.props.push({
-        id: `south-camp-wall-sw-${wy}`,
-        kind: 'palisadeWall',
-        tx: 79.0,
-        ty: wy,
-        anchorX: 0.5,
-        anchorY: 0.8,
-        flipX: true,
-        depthBias: 8,
-      });
-    }
-    this.props.push({ id: 'south-camp-fire', kind: 'campfire', tx: 82.4, ty: 128.2, anchorX: 0.5, anchorY: 0.92, depthBias: 20 });
-    this.props.push({ id: 'south-camp-supplies', kind: 'campSupplies', tx: 84.2, ty: 127.6, anchorX: 0.5, anchorY: 0.92 });
-    this.props.push({ id: 'south-camp-bench', kind: 'campBench', tx: 83.2, ty: 130.2, anchorX: 0.5, anchorY: 0.92 });
-
-    // =========================================================================
-    // BANDIT CAMP #5 — EASTERN QUARRY RAIDER CAMP (132.0, 88.0 — SE Quarry!)
-    // =========================================================================
-    for (const wx of [130.5, 132.5, 134.5]) {
-      this.props.push({
-        id: `east-camp-wall-nw-${wx}`,
-        kind: 'palisadeWall',
-        tx: wx,
-        ty: 85.0,
-        anchorX: 0.5,
-        anchorY: 0.8,
-        depthBias: 8,
-      });
-    }
-    for (const wy of [86.0, 88.0, 90.0]) {
-      this.props.push({
-        id: `east-camp-wall-ne-${wy}`,
-        kind: 'palisadeWall',
-        tx: 135.5,
-        ty: wy,
-        anchorX: 0.5,
-        anchorY: 0.8,
-        flipX: true,
-        depthBias: 8,
-      });
-    }
-    this.props.push({ id: 'east-camp-fire', kind: 'campfire', tx: 132.2, ty: 88.2, anchorX: 0.5, anchorY: 0.92, depthBias: 20 });
-    this.props.push({ id: 'east-camp-supplies', kind: 'campSupplies', tx: 130.6, ty: 86.6, anchorX: 0.5, anchorY: 0.92 });
-    this.props.push({ id: 'east-camp-bench', kind: 'campBench', tx: 133.8, ty: 89.8, anchorX: 0.5, anchorY: 0.92 });
-
-    // 5. Clearing Accents + Sprawling Highland Valley Boulders, Surface Iron Ore & Foraging Spots
-    const clearingDecor: Array<[PropDef['kind'], number, number]> = [
-      // Starter Clearing perimeter (around 90, 90)
-      ['fallenLog', 83.6, 92.8],
-      ['treeStump', 84.8, 94.8],
-      ['boulderCluster', 93.6, 85.4],
-      ['boulderCluster', 99.6, 91.8],
-      ['boulderCluster', 82.6, 87.8],
-      ['boulderCluster', 94.6, 97.8],
-      ['ironOreNode', 92.2, 83.4],
-      ['ironOreNode', 98.6, 88.2],
-      ['ironOreNode', 82.0, 94.8],
-      ['ironOreNode', 97.2, 97.6],
-      ['berryBush', 83.8, 85.6],
-      ['berryBush', 99.2, 95.4],
-      ['berryBush', 89.4, 83.8],
-      ['fernFlowers', 93.4, 95.4],
-      ['fernFlowers', 98.2, 89.8],
-      ['fernFlowers', 84.0, 90.6],
-      ['mushrooms', 84.4, 93.6],
-      ['mushrooms', 98.8, 94.2],
-      // Eastern Quarry Ridge (116, 92) & Eastern Quarry Camp rim
-      ['boulderCluster', 114.2, 90.2],
-      ['boulderCluster', 118.4, 93.6],
-      ['ironOreNode', 113.8, 93.4],
-      ['ironOreNode', 117.2, 89.6],
-      ['ironOreNode', 120.5, 92.2],
-      ['ironOreNode', 128.8, 89.4],
-      ['boulderCluster', 129.6, 91.8],
-      // Western Timber Glade (66, 96)
-      ['fallenLog', 65.0, 95.4],
-      ['treeStump', 67.5, 97.6],
-      ['berryBush', 64.2, 97.0],
-      ['berryBush', 68.4, 94.2],
-      ['mushrooms', 66.8, 98.6],
-      ['fernFlowers', 65.8, 93.8],
-      // Northern Pine Hollow (70, 62) & NE Highway
-      ['boulderCluster', 71.4, 64.0],
-      ['ironOreNode', 69.0, 61.2],
-      ['berryBush', 88.2, 62.5],
-      ['fallenLog', 97.5, 56.5],
-      ['mushrooms', 91.2, 54.0],
-      // Southern Wolf Glade (92, 117) & SE Pines (114, 111)
-      ['mushrooms', 90.4, 116.4],
-      ['berryBush', 94.0, 119.2],
-      ['boulderCluster', 112.4, 112.6],
-      ['ironOreNode', 115.6, 110.2],
-      ['berryBush', 111.5, 108.8],
-    ];
-
-    const rockSites: Array<{ tx: number; ty: number }> = [];
-    clearingDecor.forEach(([kind, tx, ty], i) => {
-      if (kind === 'boulderCluster' || kind === 'ironOreNode') {
-        rockSites.push({ tx, ty });
+    // 4. Spawn all Seeded Structure Props (Central Camp, Captive Outpost, Timber & Stone Fortresses, Raider Camps!)
+    const gateById = new Map(bp.gates.map((g) => [g.propId, g]));
+    for (const sp of bp.structureProps) {
+      const gSpec = gateById.get(sp.id);
+      let kind: PropDef['kind'] = sp.kind;
+      if (gSpec) {
+        const isOpen = this.openGateIds.has(gSpec.id);
+        kind = gSpec.style === 'stone' ? (isOpen ? 'stoneGateOpen' : 'stoneGateClosed') : isOpen ? 'banditGateOpen' : 'banditGateClosed';
       }
       this.props.push({
-        id: `decor-${i}`,
+        id: sp.id,
         kind,
-        tx,
-        ty,
-        anchorX: 0.5,
-        anchorY: 0.92,
-        depthBias: kind === 'fernFlowers' || kind === 'mushrooms' ? -14 : 8,
+        tx: sp.tx,
+        ty: sp.ty,
+        anchorX: sp.anchorX,
+        anchorY: sp.anchorY,
+        flipX: sp.flipX,
+        depthBias: sp.depthBias,
+        occluder: sp.occluder,
+        occludeBox: sp.occludeBox ? { ...sp.occludeBox } : undefined,
       });
-    });
+    }
 
-    // 6. Dense Multi-Layered Highland Forest Filling the Expanded 5600x3200 World
+    // 5. Spawn all Seeded Clearing Accents, Boulders, Iron Ore Ridges & Foraging Spots
+    const rockSites: Array<{ tx: number; ty: number }> = [];
+    for (const dp of bp.decorProps) {
+      if (dp.kind === 'boulderCluster' || dp.kind === 'ironOreNode') {
+        rockSites.push({ tx: dp.tx, ty: dp.ty });
+      }
+      this.props.push({
+        id: dp.id,
+        kind: dp.kind,
+        tx: dp.tx,
+        ty: dp.ty,
+        anchorX: dp.anchorX,
+        anchorY: dp.anchorY,
+        depthBias: dp.depthBias,
+      });
+    }
+
+    // 6. Seeded Multi-Layered Highland Forest Filling the 5600x3200 World
     const centerScreen = tileToScreen(cx, cy, 0);
     const treeKinds: Array<PropDef['kind']> = ['forestOak', 'forestWoodland', 'forestPine', 'forestOak', 'cypressTree'];
 
-    // Deterministic forest tree grid with spacious organic rhythm (keeps FPS fast across 5600x3200!)
     const step = 3.75;
     let treeId = 0;
     for (let gy = 8; gy < this.height - 8; gy += step) {
       for (let gx = 8; gx < this.width - 8; gx += step) {
-        const jx = (hash2D(Math.floor(gx * 3), Math.floor(gy * 3), 101) - 0.5) * 1.8;
-        const jy = (hash2D(Math.floor(gx * 3), Math.floor(gy * 3), 211) - 0.5) * 1.8;
+        const jx = (hash2D(Math.floor(gx * 3), Math.floor(gy * 3), 101 + seedSalt) - 0.5) * 1.8;
+        const jy = (hash2D(Math.floor(gx * 3), Math.floor(gy * 3), 211 + seedSalt) - 0.5) * 1.8;
         const tx = gx + jx;
         const ty = gy + jy;
 
@@ -793,28 +533,24 @@ export class WorldMap implements WalkableWorld {
           continue;
         }
 
-        // Keep central sunlit clearing & full pond shoreline generously open!
-        const clearDist = Math.hypot((tx - (cx + 1.0)) / 12.6, (ty - (cy + 0.6)) / 10.8);
-        if (clearDist < 1.0) continue;
-        const pondClear = Math.hypot((tx - 97.0) / 5.6, (ty - 95.2) / 5.4);
-        if (pondClear < 1.0) continue;
+        // Check all seeded exclusion circles (camp clearing, pond, camps, glades, quarries, hunting pockets)
+        let excluded = false;
+        for (const c of bp.treeExclusionCircles) {
+          if (Math.hypot((tx - c.cx) / c.rx, (ty - c.cy) / c.ry) < 1.0) {
+            excluded = true;
+            break;
+          }
+        }
+        if (excluded) continue;
 
-        // Keep ALL 5 Bandit Camps & Fortresses (plus clean perimeter buffers around walls/gates!) free of trees!
-        const inNeFortress = tx >= 88.0 && tx <= 104.0 && ty >= 30.0 && ty <= 46.5;
-        const inScoutOutpost = Math.hypot(tx - 93.5, ty - 69.0) < 5.0;
-        const inWestCamp = Math.hypot(tx - 54.0, ty - 82.0) < 6.2;
-        const inSouthCamp = Math.hypot(tx - 82.0, ty - 128.0) < 6.2;
-        const inEastCamp = Math.hypot(tx - 132.0, ty - 88.0) < 6.4;
-        if (inNeFortress || inScoutOutpost || inWestCamp || inSouthCamp || inEastCamp) continue;
-
-        // Keep glades, hunting pockets & all dirt/stone roads open for comfortable navigation!
-        const inWestGlade = Math.hypot((tx - 66.0) / 6.2, (ty - 96.0) / 5.4) < 1.0;
-        const inEastQuarry = Math.hypot((tx - 116.5) / 6.5, (ty - 92.0) / 5.4) < 1.0;
-        const inWildPocket =
-          Math.hypot(tx - 70.5, ty - 62.5) < 4.0 ||
-          Math.hypot(tx - 72.5, ty - 112.0) < 3.6 ||
-          Math.hypot(tx - 113.5, ty - 111.0) < 3.8 ||
-          Math.hypot(tx - 92.0, ty - 117.5) < 4.2;
+        // Check all seeded exclusion boxes (Bandit King's Fortress perimeter buffer)
+        for (const b of bp.treeExclusionBoxes) {
+          if (tx >= b.minTx && tx <= b.maxTx && ty >= b.minTy && ty <= b.maxTy) {
+            excluded = true;
+            break;
+          }
+        }
+        if (excluded) continue;
 
         const txIdx = Math.floor(tx);
         const tyIdx = Math.floor(ty);
@@ -825,13 +561,14 @@ export class WorldMap implements WalkableWorld {
           tyIdx < this.height &&
           (this.tiles[tyIdx][txIdx].kind === 'dirt' || this.tiles[tyIdx][txIdx].kind === 'stones');
 
-        if (inWestGlade || inEastQuarry || inWildPocket || onDirtTile) continue;
+        if (onDirtTile) continue;
         if (rockSites.some((r) => Math.hypot(tx - r.tx, ty - r.ty) < 2.6)) continue;
 
-        const roll = hash2D(Math.floor(gx * 7), Math.floor(gy * 7), 307);
+        const clearDist = Math.hypot((tx - (cx + 1.0)) / 12.6, (ty - (cy + 0.6)) / 10.8);
+        const roll = hash2D(Math.floor(gx * 7), Math.floor(gy * 7), 307 + seedSalt);
         if (clearDist < 1.25 && roll < 0.25) continue;
 
-        const kindIdx = Math.floor(hash2D(Math.floor(gx * 11), Math.floor(gy * 11), 419) * treeKinds.length);
+        const kindIdx = Math.floor(hash2D(Math.floor(gx * 11), Math.floor(gy * 11), 419 + seedSalt) * treeKinds.length);
         const kind = treeKinds[kindIdx];
 
         const occludeBox =
@@ -889,7 +626,7 @@ export class WorldMap implements WalkableWorld {
       sp.grassFringeSprite = undefined;
     }
     const k = sp.def.kind;
-    if (k === 'campfire' || k === 'fernFlowers' || k === 'mushrooms') return;
+    if (k === 'campfire' || k === 'fernFlowers' || k === 'mushrooms' || k === 'pondCattails' || k === 'pondLilyPads') return;
     const rawImg = this.getRawImageForKind(k);
     const isTree =
       k === 'forestOak' || k === 'forestWoodland' || k === 'forestPine' || k === 'cypressTree' || k === 'youngTree';
@@ -1027,7 +764,8 @@ export class WorldMap implements WalkableWorld {
     this.groundGlows = [];
     this.doorways.length = 0;
 
-    // 1. Reset & pre-stream initial 800x800 terrain chunks around camp for instant startup (outer chunks stream silently off-screen!)
+    // 1. Reset & pre-stream initial 800x800 terrain chunks (with procedural Ponds & Lakes baked seamlessly!)
+    this.terrainStreamer.setWaterBodies(this.blueprint.waterBodies, this.blueprint.seedHash);
     this.terrainStreamer.clearAll();
     this.terrainChunkLayer.removeChildren();
     this.groundLayer.addChild(this.terrainChunkLayer);
@@ -1035,15 +773,7 @@ export class WorldMap implements WalkableWorld {
     const centerScr = tileToScreen(this.centerTx, this.centerTy, 0);
     this.streamTerrainForViewport(centerScr.x, centerScr.y, 1100, 720, 6);
 
-    // 2. Place complete handcrafted pixel-art Forest Pond sprite flush on groundLayer
-    const pondPos = tileToScreen(this.pondTile.tx, this.pondTile.ty, 0);
-    const pondSprite = new Sprite(this.envTextures.forestPond);
-    pondSprite.anchor.set(0.5, 0.54);
-    pondSprite.x = Math.round(pondPos.x);
-    pondSprite.y = Math.round(pondPos.y);
-    this.groundLayer.addChild(pondSprite);
-
-    // Animated water glints overlay inside the forest pond, tilled farm soil beds, staked building plans, tree damage cracks & optional F3 hitbox debug layer
+    // Animated water glints overlay across all procedural ponds/lakes, tilled farm soil beds, staked plans, damage cracks & F3 debug layer
     this.decalLayer.addChild(this.pondRippleLayer);
     this.decalLayer.addChild(this.farmSoilLayer);
     this.decalLayer.addChild(this.stakedPlanLayer);
@@ -1163,20 +893,23 @@ export class WorldMap implements WalkableWorld {
       this.spawnedProps.push(spawned);
     }
 
-    // 4. Subtle dappled forest canopy shadows resting along the woodland clearing rim
-    const dappleCoords: Array<[number, number]> = [
-      [21.0, 21.5],
-      [27.0, 19.5],
-      [34.5, 20.5],
-      [39.5, 25.5],
-      [40.0, 33.0],
-      [34.5, 38.5],
-      [25.5, 37.5],
-      [19.5, 33.5],
-      [18.8, 26.8],
+    // 4. Subtle dappled forest canopy shadows resting along the central woodland clearing rim
+    const cx = this.centerTx;
+    const cy = this.centerTy;
+    const tuftSalt = this.blueprint.seedHash & 0xffff;
+    const dappleOffsets: Array<[number, number]> = [
+      [-7.0, -6.5],
+      [-1.0, -8.5],
+      [6.5, -7.5],
+      [11.5, -2.5],
+      [12.0, 5.0],
+      [6.5, 10.5],
+      [-2.5, 9.5],
+      [-8.5, 5.5],
+      [-9.2, -1.2],
     ];
-    dappleCoords.forEach(([tx, ty], i) => {
-      const p = tileToScreen(tx, ty, 0);
+    dappleOffsets.forEach(([ox, oy], i) => {
+      const p = tileToScreen(cx + ox, cy + oy, 0);
       const dap = new Sprite(this.envTextures.canopyDapple);
       dap.anchor.set(0.5, 0.5);
       dap.x = Math.round(p.x);
@@ -1187,21 +920,21 @@ export class WorldMap implements WalkableWorld {
     });
 
     // 5. Interactive Y-sorted Meadow Grass Tufts across the clearing (rises in front of player boots & rustles!)
-    const pondPosCenter = tileToScreen(this.pondTile.tx, this.pondTile.ty, 0);
-    for (let gy = 16; gy <= 42; gy += 1.45) {
-      for (let gx = 16; gx <= 42; gx += 1.45) {
-        const roll = hash2D(Math.floor(gx * 5), Math.floor(gy * 5), 547);
+    for (let gy = cy - 13; gy <= cy + 13; gy += 1.45) {
+      for (let gx = cx - 13; gx <= cx + 13; gx += 1.45) {
+        const roll = hash2D(Math.floor(gx * 5), Math.floor(gy * 5), 547 + tuftSalt);
         if (roll < 0.58) continue;
-        const jx = (hash2D(Math.floor(gx * 7), Math.floor(gy * 7), 619) - 0.5) * 1.1;
-        const jy = (hash2D(Math.floor(gx * 7), Math.floor(gy * 7), 701) - 0.5) * 1.1;
+        const jx = (hash2D(Math.floor(gx * 7), Math.floor(gy * 7), 619 + tuftSalt) - 0.5) * 1.1;
+        const jy = (hash2D(Math.floor(gx * 7), Math.floor(gy * 7), 701 + tuftSalt) - 0.5) * 1.1;
         const tx = gx + jx;
         const ty = gy + jy;
         const p = tileToScreen(tx, ty, 0);
         const bx = Math.round(p.x);
         const by = Math.round(p.y);
 
-        // Strictly avoid the curved pond shoreline & sandy dirt/stone camp hearth
-        if (Math.hypot((bx - pondPosCenter.x) / 106, (by - (pondPosCenter.y - 2)) / 50) < 1.0) continue;
+        // Strictly avoid any procedural pond/lake water or wet pebbled shoreline!
+        const wSample = sampleProceduralWaterAt(this.blueprint.waterBodies, tx, ty, this.blueprint.seedHash);
+        if (wSample.inWater || wSample.inShore) continue;
         const gKind = this.sampleGroundKind(bx, by);
         if (gKind !== 'grass' && gKind !== 'moss') continue;
 
@@ -1591,47 +1324,47 @@ export class WorldMap implements WalkableWorld {
     if (idx >= 0) this.doorways.splice(idx, 1);
 
     if (sp.def.kind === 'campTent') {
-      const doorWorldX = sp.colX + 26;
-      const doorWorldY = sp.colY + 12;
-      const ret = screenToTile(sp.colX + 34, sp.colY + 20, 0);
+      const doorWorldX = sp.colX + 37;
+      const doorWorldY = sp.colY + 17;
+      const ret = screenToTile(sp.colX + 52, sp.colY + 28, 0);
       this.doorways.push({
         buildingId: sp.def.id,
         interiorId: 'camp-tent',
         label: 'Enter Tent',
         doorWorldX,
         doorWorldY,
-        triggerRadiusPx: 34,
+        triggerRadiusPx: 42,
         returnTx: ret.x,
         returnTy: ret.y,
         returnFacing: 'SE',
       });
     } else if (sp.def.kind === 'largeTent') {
-      const doorWorldX = sp.colX + 34;
-      const doorWorldY = sp.colY + 15;
-      const ret = screenToTile(sp.colX + 44, sp.colY + 24, 0);
+      const doorWorldX = sp.colX + 50;
+      const doorWorldY = sp.colY + 22;
+      const ret = screenToTile(sp.colX + 66, sp.colY + 35, 0);
       this.doorways.push({
         buildingId: sp.def.id,
         interiorId: 'large-tent',
         label: 'Enter Large Tent',
         doorWorldX,
         doorWorldY,
-        triggerRadiusPx: 38,
+        triggerRadiusPx: 48,
         returnTx: ret.x,
         returnTy: ret.y,
         returnFacing: 'SE',
       });
     } else if (sp.def.kind === 'smallHouse') {
       const isSW = Boolean(sp.def.flipX);
-      const doorWorldX = sp.colX + (isSW ? -42 : 42);
-      const doorWorldY = sp.colY + 24;
-      const ret = screenToTile(sp.colX + (isSW ? -56 : 56), sp.colY + 34, 0);
+      const doorWorldX = sp.colX + (isSW ? -60 : 60);
+      const doorWorldY = sp.colY + 34;
+      const ret = screenToTile(sp.colX + (isSW ? -78 : 78), sp.colY + 48, 0);
       this.doorways.push({
         buildingId: sp.def.id,
         interiorId: 'small-house',
         label: 'Enter Small House',
         doorWorldX,
         doorWorldY,
-        triggerRadiusPx: 42,
+        triggerRadiusPx: 54,
         returnTx: ret.x,
         returnTy: ret.y,
         returnFacing: isSW ? 'SW' : 'SE',
@@ -1691,13 +1424,17 @@ export class WorldMap implements WalkableWorld {
       return fail('Out of buildable bounds');
     }
 
-    // 3. Curved Forest Pond shoreline check (sample every tile center + corners of the footprint)
-    const pondPos = tileToScreen(this.pondTile.tx, this.pondTile.ty, 0);
+    // 3. Procedural Pond & Highland Lake shoreline check (sample footprint points against all water bodies)
     for (let dy = 0; dy <= h; dy += 0.5) {
       for (let dx = 0; dx <= w; dx += 0.5) {
-        const pt = tileToScreen(gridTx + dx, gridTy + dy, 0);
-        if (Math.hypot((pt.x - pondPos.x) / 108, (pt.y - (pondPos.y - 2)) / 50) < 1.0) {
-          return fail('Blocked by Pond');
+        const ws = sampleProceduralWaterAt(
+          this.blueprint.waterBodies,
+          gridTx + dx,
+          gridTy + dy,
+          this.blueprint.seedHash,
+        );
+        if (ws.inWater || ws.inShore) {
+          return fail(ws.body?.kind === 'lake' ? 'Blocked by Lake' : 'Blocked by Pond');
         }
       }
     }
@@ -1906,9 +1643,9 @@ export class WorldMap implements WalkableWorld {
       return fail('Out of plantable bounds');
     }
 
-    const pondPos = tileToScreen(this.pondTile.tx, this.pondTile.ty, 0);
-    if (Math.hypot((centerPos.x - pondPos.x) / 106, (centerPos.y - (pondPos.y - 2)) / 50) < 1.0) {
-      return fail('Cannot plant in the pond');
+    const ws = sampleProceduralWaterAt(this.blueprint.waterBodies, centerTx, centerTy, this.blueprint.seedHash);
+    if (ws.inWater || ws.inShore) {
+      return fail('Cannot plant in water or shoreline');
     }
 
     const gKind = this.sampleGroundKind(centerPos.x, centerPos.y);
@@ -1991,17 +1728,27 @@ export class WorldMap implements WalkableWorld {
     return check;
   }
 
-  /** Checks whether the hero is standing right beside the Forest Pond shoreline to refill their Watering Can */
+  /** Checks whether the hero is standing beside ANY procedural Pond or Lake shoreline to refill their Watering Can */
   isNearPondShore(playerTx: number, playerTy: number): boolean {
-    const pPos = tileToScreen(playerTx, playerTy, 0);
-    const pondPos = tileToScreen(this.pondTile.tx, this.pondTile.ty, 0);
-    return Math.hypot((pPos.x - pondPos.x) / 138, (pPos.y - (pondPos.y - 2)) / 70) <= 1.0;
+    const centerSample = sampleProceduralWaterAt(this.blueprint.waterBodies, playerTx, playerTy, this.blueprint.seedHash);
+    if (centerSample.inWater || centerSample.inShore) return true;
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const s = sampleProceduralWaterAt(
+        this.blueprint.waterBodies,
+        playerTx + Math.cos(a) * 1.45,
+        playerTy + Math.sin(a) * 1.45,
+        this.blueprint.seedHash,
+      );
+      if (s.inWater) return true;
+    }
+    return false;
   }
 
-  /** Checks if a world point lies over the Forest Pond water */
+  /** Checks if a world point lies over ANY procedural Pond or Lake water */
   private isPointOverPond(wx: number, wy: number): boolean {
-    const pondPos = tileToScreen(this.pondTile.tx, this.pondTile.ty, 0);
-    return Math.hypot((wx - pondPos.x) / 106, (wy - (pondPos.y - 2)) / 50) < 1.0;
+    const t = screenToTile(wx, wy, 0);
+    return sampleProceduralWaterAt(this.blueprint.waterBodies, t.x, t.y, this.blueprint.seedHash).inWater;
   }
 
   /** Validates Garden Hoe tilling, Watering Can watering/refill, or Crop Seed planting on a 1x1 isometric tile */
@@ -2486,18 +2233,43 @@ export class WorldMap implements WalkableWorld {
     return Math.hypot(sp.colX - pPos.x, (sp.colY - pPos.y) * 2) <= 62;
   }
 
-  /** Checks whether the hero is standing right in front of or behind the NE Bandit Fortress Gate (`[E] Open / Close Gate`) */
-  findNearbyBanditGate(playerTx: number, playerTy: number): boolean {
-    return Math.hypot(playerTx - 96.0, playerTy - 43.0) <= 2.35;
+  /** Finds the closest interactive Timber or Stone Fortress Gate within interact range (`[E] Open / Close Gate`) */
+  findNearbyBanditGate(playerTx: number, playerTy: number): FortressGateSpec | null {
+    let best: FortressGateSpec | null = null;
+    let bestDist = Infinity;
+    for (const g of this.blueprint.gates) {
+      const reach = g.style === 'stone' ? 2.75 : 2.35;
+      const d = Math.hypot(playerTx - g.tx, playerTy - g.ty);
+      if (d <= reach && d < bestDist) {
+        bestDist = d;
+        best = g;
+      }
+    }
+    return best;
   }
 
-  /** Swings the NE Bandit Fortress Gate between Closed (solid) and Open (walkable archway) */
-  setBanditGateOpen(open: boolean): void {
-    this.banditGateOpen = open;
-    const desiredKind: PropDef['kind'] = open ? 'banditGateOpen' : 'banditGateClosed';
-    const def = this.props.find((p) => p.id === 'bandit-fortress-gate');
+  isGateOpen(gateId: string): boolean {
+    return this.openGateIds.has(gateId);
+  }
+
+  /** Swings any Timber or Stone Fortress Gate between Closed (solid) and Open (walkable archway) */
+  setGateOpen(gateId: string, open: boolean): void {
+    const gSpec = this.blueprint.gates.find((g) => g.id === gateId);
+    if (!gSpec) return;
+    if (open) this.openGateIds.add(gateId);
+    else this.openGateIds.delete(gateId);
+
+    const desiredKind: PropDef['kind'] =
+      gSpec.style === 'stone'
+        ? open
+          ? 'stoneGateOpen'
+          : 'stoneGateClosed'
+        : open
+          ? 'banditGateOpen'
+          : 'banditGateClosed';
+    const def = this.props.find((p) => p.id === gSpec.propId);
     if (def) def.kind = desiredKind;
-    const sp = this.spawnedProps.find((p) => p.def.id === 'bandit-fortress-gate');
+    const sp = this.spawnedProps.find((p) => p.def.id === gSpec.propId);
     if (sp) {
       sp.def.kind = desiredKind;
       sp.sprite.texture = this.envTextures[desiredKind];
@@ -2513,9 +2285,10 @@ export class WorldMap implements WalkableWorld {
     }
   }
 
-  toggleBanditGate(): boolean {
-    this.setBanditGateOpen(!this.banditGateOpen);
-    return this.banditGateOpen;
+  toggleGate(gateId: string): boolean {
+    const next = !this.openGateIds.has(gateId);
+    this.setGateOpen(gateId, next);
+    return next;
   }
 
   /** Synchronizes persistent Dropped Travel Packs left behind on player defeat for corpse-run recovery */
@@ -3121,7 +2894,6 @@ export class WorldMap implements WalkableWorld {
 
     const prx = this.playerCollider.rx;
     const pry = this.playerCollider.ry;
-    const pondPos = tileToScreen(this.pondTile.tx, this.pondTile.ty, 0);
 
     const pushOutEllipse = (cx: number, cy: number, rx: number, ry: number) => {
       const nx = (px - cx) / rx;
@@ -3138,10 +2910,7 @@ export class WorldMap implements WalkableWorld {
     };
 
     for (let iter = 0; iter < 2; iter++) {
-      // 1. Curved 360-degree forest pond shoreline
-      pushOutEllipse(pondPos.x, pondPos.y - 2, 98 + prx, 43 + pry);
-
-      // 2. Tight sub-tile trunks & camp prop bases (exact raw-PNG grounded sockets!)
+      // 1. Tight sub-tile trunks & camp prop bases (exact raw-PNG grounded sockets!)
       for (const sp of this.spawnedProps) {
         if (sp.removed || sp.colRx <= 0) continue;
         const rx = sp.colRx + prx;
@@ -3155,7 +2924,36 @@ export class WorldMap implements WalkableWorld {
     let rtx = resolved.x;
     let rty = resolved.y;
 
-    // 3. Exact 2:1 isometric tile-axis collision for the Walled NE Bandit Fortress AND the 3 outer Bandit Camp palisades!
+    // 2. Smooth organic shoreline collision against EVERY procedural Pond & Highland Lake!
+    for (let step = 0; step < 3; step++) {
+      const ws = sampleProceduralWaterAt(this.blueprint.waterBodies, rtx, rty, this.blueprint.seedHash);
+      if (!ws.inWater || !ws.body) break;
+      const eps = 0.12;
+      const fx =
+        sampleProceduralWaterAt(this.blueprint.waterBodies, rtx + eps, rty, this.blueprint.seedHash).field -
+        sampleProceduralWaterAt(this.blueprint.waterBodies, rtx - eps, rty, this.blueprint.seedHash).field;
+      const fy =
+        sampleProceduralWaterAt(this.blueprint.waterBodies, rtx, rty + eps, this.blueprint.seedHash).field -
+        sampleProceduralWaterAt(this.blueprint.waterBodies, rtx, rty - eps, this.blueprint.seedHash).field;
+      let gx = -fx;
+      let gy = -fy;
+      const gl = Math.hypot(gx, gy);
+      if (gl > 0.0001) {
+        gx /= gl;
+        gy /= gl;
+      } else {
+        const dx = rtx - ws.body.centerTx;
+        const dy = rty - ws.body.centerTy;
+        const dl = Math.hypot(dx, dy) || 1;
+        gx = dx / dl;
+        gy = dy / dl;
+      }
+      const pushDist = Math.max(0.14, (ws.field - ws.body.waterThreshold) * 1.45 + 0.08);
+      rtx += gx * pushDist;
+      rty += gy * pushDist;
+    }
+
+    // 3. Exact 2:1 isometric tile-axis collision for all procedurally placed Timber & Stone Fortress walls & gates!
     const pushOutTileRect = (minTx: number, maxTx: number, minTy: number, maxTy: number) => {
       if (rtx > minTx && rtx < maxTx && rty > minTy && rty < maxTy) {
         const dLeft = rtx - minTx;
@@ -3170,32 +2968,11 @@ export class WorldMap implements WalkableWorld {
       }
     };
 
-    // Far-NE Bandit King's Fortress (tx 91..101, ty 33..43)
-    if (rtx > 89.5 && rtx < 102.5 && rty > 31.5 && rty < 44.5) {
-      pushOutTileRect(90.7, 101.3, 32.74, 33.26);
-      pushOutTileRect(90.74, 91.26, 32.74, 43.26);
-      pushOutTileRect(100.74, 101.26, 32.74, 43.26);
-      pushOutTileRect(90.7, 95.05, 42.74, 43.26);
-      pushOutTileRect(96.95, 101.3, 42.74, 43.26);
-      if (!this.banditGateOpen) {
-        pushOutTileRect(94.95, 97.05, 42.74, 43.26);
+    for (const w of this.blueprint.wallRects) {
+      if (w.gateId && this.openGateIds.has(w.gateId)) continue;
+      if (rtx > w.minTx && rtx < w.maxTx && rty > w.minTy && rty < w.maxTy) {
+        pushOutTileRect(w.minTx, w.maxTx, w.minTy, w.maxTy);
       }
-    }
-    // Western Raider Stockade (54, 82)
-    if (rtx > 49.5 && rtx < 58.5 && rty > 77.5 && rty < 86.5) {
-      pushOutTileRect(50.7, 57.3, 78.74, 79.26);
-      pushOutTileRect(50.74, 51.26, 78.74, 85.26);
-    }
-    // Southern Toll Camp (82, 128)
-    if (rtx > 77.5 && rtx < 88.5 && rty > 124.0 && rty < 132.5) {
-      pushOutTileRect(78.6, 81.4, 125.24, 125.76);
-      pushOutTileRect(83.8, 86.6, 125.24, 125.76);
-      pushOutTileRect(78.74, 79.26, 125.24, 131.76);
-    }
-    // Eastern Quarry Raider Camp (132, 88)
-    if (rtx > 128.0 && rtx < 137.0 && rty > 83.5 && rty < 92.5) {
-      pushOutTileRect(129.2, 135.8, 84.74, 85.26);
-      pushOutTileRect(135.24, 135.76, 84.74, 91.26);
     }
 
     return { tx: rtx, ty: rty };
@@ -3239,18 +3016,26 @@ export class WorldMap implements WalkableWorld {
     playerScreenX: number,
     playerScreenY: number,
   ): void {
-    // Gentle animated pixel glints across the unfrozen forest pond
+    // Gentle animated pixel glints across ALL unfrozen procedural Ponds & Highland Lakes!
     this.pondRippleLayer.clear();
     if (this.currentSeason !== 'winter') {
-      const pCenter = tileToScreen(this.pondTile.tx, this.pondTile.ty, 0);
-      const shift = Math.round(Math.sin(timeSec * 2.0) * 4);
       const nightDim = 1 - emissiveStrength * 0.72;
-      this.pondRippleLayer
-        .rect(Math.round(pCenter.x - 24 + shift), Math.round(pCenter.y - 6), 8, 1)
-        .fill({ color: PALETTE.waterLight, alpha: 0.62 * nightDim });
-      this.pondRippleLayer
-        .rect(Math.round(pCenter.x + 12 - shift), Math.round(pCenter.y + 8), 10, 1)
-        .fill({ color: PALETTE.waterLight, alpha: 0.56 * nightDim });
+      for (let wi = 0; wi < this.blueprint.waterBodies.length; wi++) {
+        const wb = this.blueprint.waterBodies[wi];
+        for (let li = 0; li < wb.lobes.length; li++) {
+          const lobe = wb.lobes[li];
+          const pCenter = tileToScreen(lobe.tx, lobe.ty, 0);
+          if (Math.abs(pCenter.x - playerScreenX) > 680 || Math.abs(pCenter.y - playerScreenY) > 460) continue;
+          const phase = wi * 1.7 + li * 2.3;
+          const shift = Math.round(Math.sin(timeSec * 1.9 + phase) * 4);
+          this.pondRippleLayer
+            .rect(Math.round(pCenter.x - 16 + shift), Math.round(pCenter.y - 4), 8, 1)
+            .fill({ color: PALETTE.waterLight, alpha: 0.58 * nightDim });
+          this.pondRippleLayer
+            .rect(Math.round(pCenter.x + 10 - shift), Math.round(pCenter.y + 6), 10, 1)
+            .fill({ color: PALETTE.waterLight, alpha: 0.52 * nightDim });
+        }
+      }
     }
 
     // Subtle sunlit woodland canopy dapples drifting gently along the forest rim
@@ -3488,13 +3273,24 @@ export class WorldMap implements WalkableWorld {
       pool.alpha = emissiveStrength * flicker * 0.92;
     }
 
-    // Optional F3 Debug Hitbox Overlay (exact visual audit of trunks, props, pond & player feet)
+    // Optional F3 Debug Hitbox Overlay (exact visual audit of trunks, props, procedural ponds/lakes, walls & player feet)
     this.debugHitboxLayer.clear();
     if (this.showDebugHitboxes) {
-      const pondPos = tileToScreen(this.pondTile.tx, this.pondTile.ty, 0);
-      this.debugHitboxLayer
-        .ellipse(pondPos.x, pondPos.y - 2, 98, 43)
-        .stroke({ color: 0x52c8e8, width: 1, alpha: 0.9 });
+      // Trace crisp cyan F3 contour around EVERY procedural Pond & Highland Lake shoreline!
+      for (const wb of this.blueprint.waterBodies) {
+        const wScr = tileToScreen(wb.centerTx, wb.centerTy, 0);
+        if (Math.abs(wScr.x - playerScreenX) > 950 || Math.abs(wScr.y - playerScreenY) > 650) continue;
+        const rMax = Math.ceil(wb.boundRadius + 1);
+        for (let ty = Math.floor(wb.centerTy - rMax); ty <= Math.ceil(wb.centerTy + rMax); ty += 0.5) {
+          for (let tx = Math.floor(wb.centerTx - rMax); tx <= Math.ceil(wb.centerTx + rMax); tx += 0.5) {
+            const ws = sampleProceduralWaterAt(this.blueprint.waterBodies, tx, ty, this.blueprint.seedHash);
+            if (ws.inWater && ws.depth < 0.14) {
+              const pt = tileToScreen(tx, ty, 0);
+              this.debugHitboxLayer.rect(Math.round(pt.x - 1), Math.round(pt.y - 1), 2, 2).fill({ color: 0x52c8e8, alpha: 0.9 });
+            }
+          }
+        }
+      }
 
       for (const sp of this.spawnedProps) {
         if (sp.removed || sp.colRx <= 0) continue;
@@ -3507,7 +3303,7 @@ export class WorldMap implements WalkableWorld {
           .ellipse(d.doorWorldX, d.doorWorldY, d.triggerRadiusPx, d.triggerRadiusPx / 1.6)
           .stroke({ color: 0xff7733, width: 1, alpha: 0.95 });
       }
-      // Draw exact Walled NE Bandit Fortress perimeter walls & Closed/Open Gate hitboxes!
+      // Draw exact Timber & Stone Fortress perimeter walls & Closed/Open Gate hitboxes!
       const drawTileRectWire = (minTx: number, maxTx: number, minTy: number, maxTy: number, color: number) => {
         const p1 = tileToScreen(minTx, minTy, 0);
         const p2 = tileToScreen(maxTx, minTy, 0);
@@ -3517,21 +3313,10 @@ export class WorldMap implements WalkableWorld {
           .poly([p1.x, p1.y, p2.x, p2.y, p3.x, p3.y, p4.x, p4.y])
           .stroke({ color, width: 1.5, alpha: 0.95 });
       };
-      // Draw exact Bandit Fortress & Raider Camp palisade wall wireframes!
-      drawTileRectWire(90.7, 101.3, 32.74, 33.26, 0xeab444);
-      drawTileRectWire(90.74, 91.26, 32.74, 43.26, 0xeab444);
-      drawTileRectWire(100.74, 101.26, 32.74, 43.26, 0xeab444);
-      drawTileRectWire(90.7, 95.05, 42.74, 43.26, 0xeab444);
-      drawTileRectWire(96.95, 101.3, 42.74, 43.26, 0xeab444);
-      drawTileRectWire(94.95, 97.05, 42.74, 43.26, this.banditGateOpen ? 0x62f28a : 0xff5a5a);
-      // Outer Bandit Camp palisades
-      drawTileRectWire(50.7, 57.3, 78.74, 79.26, 0xeab444);
-      drawTileRectWire(50.74, 51.26, 78.74, 85.26, 0xeab444);
-      drawTileRectWire(78.6, 81.4, 125.24, 125.76, 0xeab444);
-      drawTileRectWire(83.8, 86.6, 125.24, 125.76, 0xeab444);
-      drawTileRectWire(78.74, 79.26, 125.24, 131.76, 0xeab444);
-      drawTileRectWire(129.2, 135.8, 84.74, 85.26, 0xeab444);
-      drawTileRectWire(135.24, 135.76, 84.74, 91.26, 0xeab444);
+      for (const w of this.blueprint.wallRects) {
+        const col = w.gateId ? (this.openGateIds.has(w.gateId) ? 0x62f28a : 0xff5a5a) : 0xeab444;
+        drawTileRectWire(w.minTx, w.maxTx, w.minTy, w.maxTy, col);
+      }
     }
   }
 
@@ -3547,6 +3332,10 @@ export class WorldMap implements WalkableWorld {
     season: Season;
     bounds: CameraBounds;
     pondTile: { tx: number; ty: number };
+    waterBodies: readonly WaterBodySpec[];
+    seedHash: number;
+    worldSeed: string;
+    fortressOutlines: readonly FortressOutlineSpec[];
     sampleGroundAtWorld: (wx: number, wy: number) => GroundKind;
     trees: Array<{ tx: number; ty: number; isYoung: boolean }>;
   } {
@@ -3568,6 +3357,10 @@ export class WorldMap implements WalkableWorld {
       season: this.currentSeason,
       bounds: this.cameraBounds,
       pondTile: this.pondTile,
+      waterBodies: this.blueprint.waterBodies,
+      seedHash: this.blueprint.seedHash,
+      worldSeed: this.blueprint.seed,
+      fortressOutlines: this.blueprint.fortressOutlines,
       sampleGroundAtWorld: (wx: number, wy: number) => this.sampleGroundKind(wx, wy),
       trees,
     };
@@ -3638,8 +3431,11 @@ export class WorldMap implements WalkableWorld {
       enemies: enemies?.serialize(),
       mapDiscovery: mapState?.serialize(),
       villagers: villagers?.serialize(),
-      banditGateOpen: this.banditGateOpen,
+      banditGateOpen: this.openGateIds.has('bandit-fortress-gate'),
+      openGateIds: Array.from(this.openGateIds),
       mapWidth: this.width,
+      worldSeed: this.blueprint.seed,
+      worldGenVersion: this.blueprint.genVersion,
     };
   }
 
@@ -3675,7 +3471,7 @@ export class WorldMap implements WalkableWorld {
     }
   }
 
-  /** Resets map completely and restores either a saved world state or a brand-new starting forest clearing */
+  /** Resets map completely and restores either a saved world state or a brand-new seeded procedural world */
   resetAndRestoreWorld(
     worldState: WorldSaveState | null,
     season: Season,
@@ -3683,7 +3479,12 @@ export class WorldMap implements WalkableWorld {
     farm?: FarmManager,
     storage?: StorageManager,
     droppedPacks?: readonly DroppedPackRecord[],
+    nextBlueprint?: GeneratedWorldBlueprint,
   ): void {
+    if (nextBlueprint) {
+      this.blueprint = nextBlueprint;
+      this.pondTile = { tx: nextBlueprint.pondTile.tx, ty: nextBlueprint.pondTile.ty };
+    }
     // Clear existing live visual layers before regenerating base world
     for (const sp of this.spawnedProps) {
       this.objectLayer.removeChild(sp.sprite);
@@ -3704,7 +3505,12 @@ export class WorldMap implements WalkableWorld {
     this.blendedBuildings.clear();
     this.buildingProgress.clear();
     this.nextSaplingId = 1;
-    this.banditGateOpen = Boolean(worldState?.banditGateOpen);
+    this.openGateIds.clear();
+    if (worldState?.openGateIds) {
+      for (const gid of worldState.openGateIds) this.openGateIds.add(gid);
+    } else if (worldState?.banditGateOpen) {
+      this.openGateIds.add('bandit-fortress-gate');
+    }
 
     this.generateForestClearingLayout();
 

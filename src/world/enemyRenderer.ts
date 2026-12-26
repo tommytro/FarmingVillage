@@ -57,6 +57,22 @@ export class EnemyRenderer {
           shadow: { rx: 10.5, ry: 4.5, offsetX: 0, offsetY: -1, alpha: 0.36 },
         }),
       },
+      bandit_knight: {
+        se: buildSpriteTextureFromImage(atlas.enemyBanditKnightSE, {
+          shadow: { rx: 14, ry: 6.2, offsetX: 0, offsetY: -1, alpha: 0.4 },
+        }),
+        ne: buildSpriteTextureFromImage(atlas.enemyBanditKnightNE, {
+          shadow: { rx: 14, ry: 6.2, offsetX: 0, offsetY: -1, alpha: 0.4 },
+        }),
+      },
+      bandit_crossbowman: {
+        se: buildSpriteTextureFromImage(atlas.enemyCrossbowSE, {
+          shadow: { rx: 11, ry: 4.8, offsetX: 0, offsetY: -1, alpha: 0.36 },
+        }),
+        ne: buildSpriteTextureFromImage(atlas.enemyCrossbowNE, {
+          shadow: { rx: 11, ry: 4.8, offsetX: 0, offsetY: -1, alpha: 0.36 },
+        }),
+      },
       bandit_king: {
         se: buildSpriteTextureFromImage(atlas.enemyBanditKingSE, {
           shadow: { rx: 16, ry: 7.2, offsetX: 0, offsetY: -1, alpha: 0.42 },
@@ -108,9 +124,14 @@ export class EnemyRenderer {
         const anchorY =
           e.kind === 'bandit_king'
             ? 0.85
-            : e.kind === 'bandit_scout' || e.kind === 'bandit_swordsman' || e.kind === 'bandit_archer'
-              ? 0.83
-              : 0.77;
+            : e.kind === 'bandit_knight'
+              ? 0.84
+              : e.kind === 'bandit_scout' ||
+                  e.kind === 'bandit_swordsman' ||
+                  e.kind === 'bandit_archer' ||
+                  e.kind === 'bandit_crossbowman'
+                ? 0.83
+                : 0.77;
         spr.anchor.set(0.5, anchorY);
         this.hostLayer.addChild(spr);
         vis = { sprite: spr };
@@ -150,7 +171,14 @@ export class EnemyRenderer {
       }
 
       const headY = Math.round(
-        pos.y - (e.kind === 'bandit_king' ? 66 : e.kind === 'wild_boar' || e.kind === 'highland_wolf' ? 32 : 46),
+        pos.y -
+          (e.kind === 'bandit_king'
+            ? 66
+            : e.kind === 'bandit_knight'
+              ? 56
+              : e.kind === 'wild_boar' || e.kind === 'highland_wolf'
+                ? 32
+                : 46),
       );
 
       // 1. Telegraphed Attack Windup Warning (`!` glint + expanding parry/dodge ring!)

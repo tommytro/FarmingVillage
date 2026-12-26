@@ -26,6 +26,8 @@ export interface SaveMetadata {
   buildingCount: number;
   playTimeSec: number;
   version: number;
+  /** Shareable deterministic world seed used to generate this world */
+  worldSeed?: string;
 }
 
 export interface EnvironmentSaveState {
@@ -131,10 +133,15 @@ export interface WorldSaveState {
   mapDiscovery?: MapDiscoverySaveState;
   /** Recruited/visiting/captive villagers & Town Task Board priority settings */
   villagers?: VillagersSaveState;
-  /** Whether the NE Bandit King's Fortress timber gate is swung open */
+  /** Whether the primary Bandit Fortress gate is swung open (legacy boolean) */
   banditGateOpen?: boolean;
-  /** Map grid width for forward-compatible world-expansion migration (56 -> 120) */
+  /** IDs of all swung-open Fortress Gates (supports multiple Timber & Stone Fortresses) */
+  openGateIds?: string[];
+  /** Map grid width for forward-compatible world-expansion migration (56 -> 120 -> 180) */
   mapWidth?: number;
+  /** Deterministic shareable seed & generator version for procedural world reconstruction */
+  worldSeed?: string;
+  worldGenVersion?: number;
 }
 
 export interface BuildingsSaveState {
@@ -478,6 +485,7 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
       buildingCount: typeof raw.meta.buildingCount === 'number' ? raw.meta.buildingCount : instances.length,
       playTimeSec: typeof raw.meta.playTimeSec === 'number' ? raw.meta.playTimeSec : 0,
       version: SAVE_SCHEMA_VERSION,
+      worldSeed: typeof raw.meta.worldSeed === 'string' ? raw.meta.worldSeed : undefined,
     },
     environment: {
       season,
@@ -498,7 +506,15 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
       mapDiscovery,
       villagers: isRecord(raw.world.villagers) ? (raw.world.villagers as unknown as VillagersSaveState) : undefined,
       banditGateOpen: Boolean(raw.world.banditGateOpen),
+      openGateIds: Array.isArray(raw.world.openGateIds)
+        ? raw.world.openGateIds.filter((id): id is string => typeof id === 'string')
+        : undefined,
       mapWidth: typeof raw.world.mapWidth === 'number' ? raw.world.mapWidth : 56,
+      worldSeed: typeof raw.world.worldSeed === 'string' ? raw.world.worldSeed : undefined,
+      worldGenVersion:
+        typeof raw.world.worldGenVersion === 'number' && Number.isFinite(raw.world.worldGenVersion)
+          ? Math.floor(raw.world.worldGenVersion)
+          : undefined,
     },
     buildings: {
       instances,

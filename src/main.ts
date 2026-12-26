@@ -19,6 +19,12 @@ import {
 import { SAVE_SCHEMA_VERSION, type SaveGameData, type SaveSlotId } from './sim/saveSchema';
 import { isInsideTownBoundary, StorageManager } from './sim/storage';
 import { VillagerManager } from './sim/villagers';
+import {
+  createRandomWorldSeed,
+  generateWorldBlueprint,
+  WORLD_GEN_VERSION,
+  type GeneratedWorldBlueprint,
+} from './sim/worldGen';
 import { WorldMapState } from './sim/worldMapState';
 import { BuildingUi } from './ui/buildingUi';
 import { BuildMenuUi } from './ui/buildMenuUi';
@@ -93,7 +99,8 @@ async function bootstrap(): Promise<void> {
   const weatherLayer = new Container();
 
   let currentSeason: Season = 'summer'; // Core Clear-Sky Highland 40 anchor!
-  const world = new WorldMap(atlas, currentSeason);
+  let currentBlueprint: GeneratedWorldBlueprint = generateWorldBlueprint(createRandomWorldSeed());
+  const world = new WorldMap(atlas, currentSeason, currentBlueprint);
   const interiors = new Map<string, InteriorScene>([
     ['camp-tent', new InteriorScene(atlas, TENT_INTERIOR_DEF)],
     ['large-tent', new InteriorScene(atlas, LARGE_TENT_INTERIOR_DEF)],
@@ -103,16 +110,16 @@ async function bootstrap(): Promise<void> {
   const player = new Player(atlas);
   const inventory = new PlayerInventory();
   const playerStats = new PlayerStats();
-  const enemies = new EnemyManager();
+  const enemies = new EnemyManager(currentBlueprint.enemySpawns);
   const enemyRenderer = new EnemyRenderer(atlas, world.objectLayer);
-  const villagers = new VillagerManager();
+  const villagers = new VillagerManager(currentBlueprint.captiveSpawn);
   const villagerRenderer = new VillagerRenderer(atlas, world.objectLayer);
   let droppedPacks: DroppedPackRecord[] = [];
   let nextDroppedPackId = 1;
   const buildings = new BuildingManager();
   const farm = new FarmManager();
   const storage = new StorageManager();
-  const mapState = new WorldMapState(world.width, world.height);
+  const mapState = new WorldMapState(world.width, world.height, currentBlueprint.pois);
   const saveStorage = new SaveStorage();
   const registerStarterBuildings = () => {
     buildings.registerBuilding({
@@ -120,8 +127,8 @@ async function bootstrap(): Promise<void> {
       defId: 'camp_tent',
       tier: 0,
       state: 'active',
-      tx: 87.4,
-      ty: 87.4,
+      tx: 86.8,
+      ty: 86.8,
       facing: 'SE',
       delivered: {},
       workDone: 0,
@@ -129,7 +136,7 @@ async function bootstrap(): Promise<void> {
     });
   };
   registerStarterBuildings();
-  storage.seedBanditLootChests();
+  storage.seedBanditLootChests(currentBlueprint.lootChests);
   world.syncStorageVisuals(storage);
   const pickups = new PickupSystem(atlas);
 
@@ -577,6 +584,7 @@ async function bootstrap(): Promise<void> {
       buildingCount: buildings.getAll().length,
       playTimeSec: totalPlayTimeSec,
       version: SAVE_SCHEMA_VERSION,
+      worldSeed: currentBlueprint.seed,
     },
     environment: {
       season: currentSeason,
@@ -643,10 +651,18 @@ async function bootstrap(): Promise<void> {
 
     const savedMapW = data.world.mapWidth ?? 56;
     const isLegacySmallMap = savedMapW < world.width;
+    const isPreProceduralSave = !data.world.worldSeed || (data.world.worldGenVersion ?? 0) < WORLD_GEN_VERSION;
     const shift = isLegacySmallMap ? Math.round((world.width - savedMapW) / 2) : 0;
 
-    if (isLegacySmallMap) {
-      // Smoothly migrate pre-expansion (56x56 or 120x120) saves into the center of the spacious 180x180 Highland Valley!
+    // Reconstruct exact seeded procedural blueprint for this save (or assign a deterministic classic seed for pre-procedural saves!)
+    const loadedSeed = data.world.worldSeed ?? data.meta.worldSeed ?? 'HIGHLAND-CLASSIC';
+    currentBlueprint = generateWorldBlueprint(loadedSeed, world.width, world.height);
+    enemies.setSpawnSpecs(currentBlueprint.enemySpawns);
+    villagers.setCaptiveSpawn(currentBlueprint.captiveSpawn.tx, currentBlueprint.captiveSpawn.ty);
+    mapState.setPois(currentBlueprint.pois);
+
+    if (isLegacySmallMap || isPreProceduralSave) {
+      // Smoothly migrate pre-expansion or pre-procedural saves into the seeded 180x180 Highland Valley!
       for (const inst of data.buildings.instances) {
         inst.tx += shift;
         inst.ty += shift;
@@ -667,8 +683,8 @@ async function bootstrap(): Promise<void> {
       if (data.world.villagers) {
         for (const v of data.world.villagers.villagers) {
           if (v.status === 'captive') {
-            v.tx = 92.2;
-            v.ty = 69.2;
+            v.tx = currentBlueprint.captiveSpawn.tx;
+            v.ty = currentBlueprint.captiveSpawn.ty;
           } else {
             v.tx += shift;
             v.ty += shift;
@@ -686,9 +702,9 @@ async function bootstrap(): Promise<void> {
     buildings.deserialize(data.buildings);
     farm.deserialize(data.world.farming);
     storage.deserialize(data.world.storage);
-    storage.seedBanditLootChests();
-    if (isLegacySmallMap) {
-      enemies.resetToInitialSpawns();
+    storage.seedBanditLootChests(currentBlueprint.lootChests);
+    if (isLegacySmallMap || isPreProceduralSave) {
+      enemies.resetToInitialSpawns(currentBlueprint.enemySpawns);
     } else {
       enemies.deserialize(data.world.enemies);
     }
@@ -701,22 +717,24 @@ async function bootstrap(): Promise<void> {
     }));
     nextDroppedPackId = Math.max(1, droppedPacks.length + 1);
     world.resetAndRestoreWorld(
-      isLegacySmallMap ? null : data.world,
+      isLegacySmallMap || isPreProceduralSave ? null : data.world,
       currentSeason,
       buildings,
       farm,
       storage,
       droppedPacks,
+      currentBlueprint,
     );
     enemyRenderer.reattachToLayer(world.objectLayer);
     villagerRenderer.reattachToLayer(world.objectLayer);
-    pickups.restore(isLegacySmallMap ? [] : data.pickups);
+    pickups.restore(isLegacySmallMap || isPreProceduralSave ? [] : data.pickups);
 
     const pState = data.players['local-player'] ?? Object.values(data.players)[0];
-    if (isLegacySmallMap) {
+    if (isLegacySmallMap || isPreProceduralSave) {
       mapState.reset(
         pState.scene === 'overworld' ? pState.tx : 89.2,
         pState.scene === 'overworld' ? pState.ty : 90.2,
+        currentBlueprint.pois,
       );
     } else {
       mapState.deserialize(
@@ -799,7 +817,7 @@ async function bootstrap(): Promise<void> {
     }
   };
 
-  const resetToNewWorld = (): void => {
+  const resetToNewWorld = (customSeed?: string): void => {
     if (placementDefId) exitPlacementMode();
     if (storageUi.isOpen) storageUi.close();
     if (craftingUi.isOpen) craftingUi.close();
@@ -818,20 +836,23 @@ async function bootstrap(): Promise<void> {
     hud?.setActiveTime('day');
     hud?.setActiveWeather('clear');
 
+    // Generate brand-new deterministic procedural world from custom or freshly rolled seed!
+    currentBlueprint = generateWorldBlueprint(customSeed ?? createRandomWorldSeed(), world.width, world.height);
+
     inventory.resetToStarterLoadout();
     playerStats.reset();
-    enemies.resetToInitialSpawns();
-    villagers.reset();
+    enemies.resetToInitialSpawns(currentBlueprint.enemySpawns);
+    villagers.reset(currentBlueprint.captiveSpawn);
     droppedPacks = [];
     nextDroppedPackId = 1;
     buildings.clearAll();
     registerStarterBuildings();
     farm.clearAll();
     storage.clearAll();
-    storage.seedBanditLootChests();
-    mapState.reset(89.2, 90.2);
+    storage.seedBanditLootChests(currentBlueprint.lootChests);
+    mapState.reset(89.2, 90.2, currentBlueprint.pois);
     pickups.clearAll();
-    world.resetAndRestoreWorld(null, 'summer', buildings, farm, storage, droppedPacks);
+    world.resetAndRestoreWorld(null, 'summer', buildings, farm, storage, droppedPacks, currentBlueprint);
     enemyRenderer.reattachToLayer(world.objectLayer);
     villagerRenderer.reattachToLayer(world.objectLayer);
 
@@ -858,11 +879,12 @@ async function bootstrap(): Promise<void> {
     camera.follow(pPos.x, pPos.y - 10, 1, true);
     hud?.setLocation('Forest Camp');
     inventoryUi.setInteractPrompt(null);
-    inventoryUi.showToast('Started a fresh Highland clearing!');
+    inventoryUi.showToast(`Generated new Highland world · Seed: ${currentBlueprint.seed}`);
   };
 
   saveMenuUi = new SaveMenuUi(hudEl, {
     getSlotSummaries: () => saveStorage.listSlotSummaries(),
+    getCurrentWorldSeed: () => currentBlueprint.seed,
     onToggleOpen: (open) => {
       if (open) {
         if (inventoryUi.isOpen) inventoryUi.setOpen(false);
@@ -911,8 +933,8 @@ async function bootstrap(): Promise<void> {
         saveWorldToSlot('autosave');
       });
     },
-    onNewWorld: () => {
-      runSceneFade(() => resetToNewWorld());
+    onNewWorld: (customSeed) => {
+      runSceneFade(() => resetToNewWorld(customSeed));
     },
   });
 
@@ -1150,12 +1172,13 @@ async function bootstrap(): Promise<void> {
         villageUi.openTalk(nearVillager.id);
         return;
       }
-      if (world.findNearbyBanditGate(player.tx, player.ty)) {
-        const opened = world.toggleBanditGate();
-        const gPos = tileToScreen(96.0, 43.0, 0);
+      const nearGate = world.findNearbyBanditGate(player.tx, player.ty);
+      if (nearGate) {
+        const opened = world.toggleGate(nearGate.id);
+        const gPos = tileToScreen(nearGate.tx, nearGate.ty, 0);
         player.spawnBuildBurst(gPos.x, gPos.y - 16, false);
         inventoryUi.showToast(
-          opened ? 'Swung open the Bandit Fortress Gate!' : 'Barred the Bandit Fortress Gate shut!',
+          opened ? `Swung open the ${nearGate.label}!` : `Barred the ${nearGate.label} shut!`,
         );
         return;
       }
@@ -2030,7 +2053,7 @@ async function bootstrap(): Promise<void> {
         const nearPack = !blocked ? world.findNearbyDroppedPack(player.tx, player.ty, droppedPacks) : null;
         const nearVillager = !blocked && !nearPack ? villagers.findNearbyVillager(player.tx, player.ty) : null;
         const nearBanditGate =
-          !blocked && !nearPack && !nearVillager ? world.findNearbyBanditGate(player.tx, player.ty) : false;
+          !blocked && !nearPack && !nearVillager ? world.findNearbyBanditGate(player.tx, player.ty) : null;
         const nearTaskBoard =
           !blocked && !nearPack && !nearVillager && !nearBanditGate ? world.findNearbyTaskBoard(player.tx, player.ty) : false;
         const nearDoor = !blocked && !nearPack && !nearVillager && !nearBanditGate && !nearTaskBoard ? world.findNearbyDoorway(player.tx, player.ty) : null;
@@ -2078,8 +2101,9 @@ async function bootstrap(): Promise<void> {
             inventoryUi.setInteractPrompt(`Talk to ${nearVillager.name}`, () => villageUi.openTalk(nearVillager.id));
           }
         } else if (nearBanditGate) {
+          const isOpen = world.isGateOpen(nearBanditGate.id);
           inventoryUi.setInteractPrompt(
-            world.banditGateOpen ? 'Close Bandit Fortress Gate' : 'Open Bandit Fortress Gate',
+            isOpen ? `Close ${nearBanditGate.label}` : `Open ${nearBanditGate.label}`,
             () => handleContextInteract(),
           );
         } else if (nearTaskBoard) {

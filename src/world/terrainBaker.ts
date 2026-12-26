@@ -3,6 +3,7 @@ import type { RawImageAtlas } from '../art/spriteLoader';
 import { screenToTile } from '../engine/iso';
 import type { Season } from '../engine/palette';
 import { hash2D } from '../engine/pixelCanvas';
+import { sampleProceduralWaterAt, type WaterBodySpec } from '../sim/worldGen';
 import type { GroundKind, MapTile } from './worldMap';
 
 interface PixelSource {
@@ -184,13 +185,19 @@ export class ForestTerrainStreamer {
   private readonly mossSrc: PixelSource;
   private readonly dirtSrc: PixelSource;
   private readonly stonesSrc: PixelSource;
+  private readonly waterSrc: PixelSource;
+  private readonly waterShoreSrc: PixelSource;
   private readonly chunks = new Map<string, BakedTerrainChunk>();
+  private waterBodies: readonly WaterBodySpec[] = [];
+  private waterSeedHash = 1;
 
   constructor(atlas: RawImageAtlas, centerWorldX: number, centerWorldY: number) {
     this.grassSrc = readPixels(atlas.forestGrass);
     this.mossSrc = readPixels(atlas.forestMoss);
     this.dirtSrc = readPixels(atlas.forestDirt);
     this.stonesSrc = readPixels(atlas.forestStones);
+    this.waterSrc = readPixels(atlas.forestWater);
+    this.waterShoreSrc = readPixels(atlas.forestWaterShore);
 
     const halfSpanX = 2800; // 5600px wide — massive spacious Highland Valley!
     const halfSpanY = 1600; // 3200px tall
@@ -217,6 +224,11 @@ export class ForestTerrainStreamer {
         maxY: maxWorldY - 48,
       },
     };
+  }
+
+  setWaterBodies(waterBodies: readonly WaterBodySpec[], seedHash: number): void {
+    this.waterBodies = waterBodies;
+    this.waterSeedHash = seedHash;
   }
 
   clearAll(): void {
@@ -300,32 +312,81 @@ export class ForestTerrainStreamer {
       const wy = py + cy0;
       for (let px = 0; px < cw; px++) {
         const wx = px + cx0;
-        const { kind, trailScore } = classifyForestGroundAt(tiles, mapW, mapH, wx, wy);
+        const tile = screenToTile(wx, wy, 0);
+        const ws =
+          this.waterBodies.length > 0
+            ? sampleProceduralWaterAt(this.waterBodies, tile.x, tile.y, this.waterSeedHash)
+            : null;
 
         let r: number;
         let g: number;
         let b: number;
 
-        if (kind === 'stones' || kind === 'dirt') {
-          [r, g, b] = kind === 'stones' ? sampleWrapped(this.stonesSrc, wx, wy) : sampleWrapped(this.dirtSrc, wx, wy);
-          if (season === 'winter') {
-            const tile = screenToTile(wx, wy, 0);
-            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-            const edgeSnow = Math.max(0, Math.min(1, (0.7 - trailScore) * 2.1));
-            const frost = Math.min(
-              0.84,
-              0.34 + edgeSnow * 0.48 + valueNoise2D(tile.x * 4.5, tile.y * 4.5, 313) * 0.24,
-            );
-            r = Math.round(lum * 0.92 * (1 - frost) + 214 * frost);
-            g = Math.round(lum * 0.97 * (1 - frost) + 226 * frost);
-            b = Math.round(lum * 1.04 * (1 - frost) + 236 * frost);
+        if (ws && ws.inWater) {
+          if (ws.depth < 0.065) {
+            // Crisp dark sunken embankment edge separating rocky bank from water surface
+            r = 30;
+            g = 32;
+            b = 36;
+          } else if (ws.depth < 0.145) {
+            // Bright Highland shallow-water foam / sunlit shoreline meniscus
+            if (season === 'winter') {
+              r = 216;
+              g = 230;
+              b = 238;
+            } else {
+              r = 146;
+              g = 200;
+              b = 200;
+            }
+          } else {
+            [r, g, b] = sampleWrapped(this.waterSrc, wx, wy);
+            if (season === 'winter') {
+              // Frozen crystalline Highland winter ice across ponds & lakes!
+              const iceNoise = valueNoise2D(tile.x * 2.4, tile.y * 2.4, 521);
+              const t = 0.56 + iceNoise * 0.22;
+              r = Math.round(r * (1 - t) + 194 * t);
+              g = Math.round(g * (1 - t) + 220 * t);
+              b = Math.round(b * (1 - t) + 232 * t);
+            } else if (ws.depth > 0.55) {
+              // Deep lake center subtly deepens toward rich Highland slate-teal (boat-navigable depth!)
+              const deepT = Math.min(0.38, (ws.depth - 0.55) * 0.85);
+              r = Math.round(r * (1 - deepT) + 42 * deepT);
+              g = Math.round(g * (1 - deepT) + 82 * deepT);
+              b = Math.round(b * (1 - deepT) + 98 * deepT);
+            }
           }
-        } else if (kind === 'moss') {
-          const [mr, mg, mb] = sampleWrapped(this.mossSrc, wx, wy);
-          [r, g, b] = applyForestGroundSeason(mr, mg, mb, season, true);
+        } else if (ws && ws.inShore) {
+          // Hand-painted wet pebble & sandy embankment surrounding every procedural pond & lake
+          [r, g, b] = sampleWrapped(this.waterShoreSrc, wx, wy);
+          if (season === 'winter') {
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            r = Math.round(lum * 0.55 + 214 * 0.45);
+            g = Math.round(lum * 0.58 + 226 * 0.42);
+            b = Math.round(lum * 0.62 + 236 * 0.38);
+          }
         } else {
-          const [gr, gg, gb] = sampleWrapped(this.grassSrc, wx, wy);
-          [r, g, b] = applyForestGroundSeason(gr, gg, gb, season, false);
+          const { kind, trailScore } = classifyForestGroundAt(tiles, mapW, mapH, wx, wy);
+          if (kind === 'stones' || kind === 'dirt') {
+            [r, g, b] = kind === 'stones' ? sampleWrapped(this.stonesSrc, wx, wy) : sampleWrapped(this.dirtSrc, wx, wy);
+            if (season === 'winter') {
+              const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+              const edgeSnow = Math.max(0, Math.min(1, (0.7 - trailScore) * 2.1));
+              const frost = Math.min(
+                0.84,
+                0.34 + edgeSnow * 0.48 + valueNoise2D(tile.x * 4.5, tile.y * 4.5, 313) * 0.24,
+              );
+              r = Math.round(lum * 0.92 * (1 - frost) + 214 * frost);
+              g = Math.round(lum * 0.97 * (1 - frost) + 226 * frost);
+              b = Math.round(lum * 1.04 * (1 - frost) + 236 * frost);
+            }
+          } else if (kind === 'moss') {
+            const [mr, mg, mb] = sampleWrapped(this.mossSrc, wx, wy);
+            [r, g, b] = applyForestGroundSeason(mr, mg, mb, season, true);
+          } else {
+            const [gr, gg, gb] = sampleWrapped(this.grassSrc, wx, wy);
+            [r, g, b] = applyForestGroundSeason(gr, gg, gb, season, false);
+          }
         }
 
         const idx = (py * cw + px) * 4;

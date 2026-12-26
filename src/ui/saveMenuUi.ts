@@ -1,15 +1,17 @@
 import type { SaveSlotId } from '../sim/saveSchema';
+import { createRandomWorldSeed } from '../sim/worldGen';
 import type { SlotSummary } from '../engine/saveStorage';
 
 export interface SaveMenuCallbacks {
   getSlotSummaries: () => SlotSummary[];
+  getCurrentWorldSeed: () => string;
   onToggleOpen: (open: boolean) => void;
   onSaveSlot: (slotId: SaveSlotId) => void;
   onLoadSlot: (slotId: SaveSlotId) => void;
   onDeleteSlot: (slotId: SaveSlotId) => void;
   onExportSlot: (slotId: SaveSlotId) => void;
   onImportJsonText: (jsonText: string) => void;
-  onNewWorld: () => void;
+  onNewWorld: (customSeed?: string) => void;
 }
 
 const SLOT_TITLES: Record<SaveSlotId, string> = {
@@ -53,6 +55,8 @@ export class SaveMenuUi {
   private readonly callbacks: SaveMenuCallbacks;
   private readonly modalBackdrop: HTMLDivElement;
   private readonly listEl: HTMLDivElement;
+  private readonly currentSeedEl: HTMLElement;
+  private readonly seedInput: HTMLInputElement;
   private readonly fileInput: HTMLInputElement;
   private readonly newWorldBtn: HTMLButtonElement;
   private confirmNewWorld = false;
@@ -85,6 +89,47 @@ export class SaveMenuUi {
     this.listEl = document.createElement('div');
     this.listEl.className = 'save-slot-list';
 
+    // Procedural World Seed Bar (shows active seed + lets players roll or type a custom seed for New World!)
+    const seedBar = document.createElement('div');
+    seedBar.className = 'save-seed-bar';
+
+    const curSeedWrap = document.createElement('div');
+    curSeedWrap.className = 'save-seed-current';
+    curSeedWrap.innerHTML = `<span class="save-seed-label">Current World Seed:</span>`;
+    this.currentSeedEl = document.createElement('code');
+    this.currentSeedEl.className = 'save-seed-code';
+    this.currentSeedEl.textContent = 'HIGHLAND-1001';
+    curSeedWrap.appendChild(this.currentSeedEl);
+
+    const seedControls = document.createElement('div');
+    seedControls.className = 'save-seed-controls';
+
+    this.seedInput = document.createElement('input');
+    this.seedInput.type = 'text';
+    this.seedInput.maxLength = 32;
+    this.seedInput.className = 'save-seed-input';
+    this.seedInput.placeholder = 'New World Seed (blank = random)';
+    this.seedInput.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape') ev.stopPropagation();
+    });
+    this.seedInput.addEventListener('input', () => {
+      this.confirmNewWorld = false;
+      this.newWorldBtn.textContent = 'Generate New World';
+    });
+
+    const randomSeedBtn = document.createElement('button');
+    randomSeedBtn.type = 'button';
+    randomSeedBtn.className = 'pixel-btn';
+    randomSeedBtn.textContent = 'Random Seed';
+    randomSeedBtn.addEventListener('click', () => {
+      this.seedInput.value = createRandomWorldSeed();
+      this.confirmNewWorld = false;
+      this.newWorldBtn.textContent = 'Generate New World';
+    });
+
+    seedControls.append(this.seedInput, randomSeedBtn);
+    seedBar.append(curSeedWrap, seedControls);
+
     this.fileInput = document.createElement('input');
     this.fileInput.type = 'file';
     this.fileInput.accept = '.json,application/json';
@@ -114,17 +159,19 @@ export class SaveMenuUi {
     this.newWorldBtn = document.createElement('button');
     this.newWorldBtn.type = 'button';
     this.newWorldBtn.className = 'pixel-btn bld-btn-danger';
-    this.newWorldBtn.textContent = 'New World';
+    this.newWorldBtn.textContent = 'Generate New World';
     this.newWorldBtn.addEventListener('click', () => {
+      const typed = this.seedInput.value.trim();
       if (!this.confirmNewWorld) {
         this.confirmNewWorld = true;
-        this.newWorldBtn.textContent = 'Click Again to Reset World';
+        this.newWorldBtn.textContent = typed ? `Click Again → Seed "${typed.toUpperCase()}"` : 'Click Again → Random New World';
         return;
       }
       this.confirmNewWorld = false;
-      this.newWorldBtn.textContent = 'New World';
+      this.newWorldBtn.textContent = 'Generate New World';
+      this.seedInput.value = '';
       this.setOpen(false);
-      this.callbacks.onNewWorld();
+      this.callbacks.onNewWorld(typed || undefined);
     });
 
     const footerHint = document.createElement('span');
@@ -132,7 +179,7 @@ export class SaveMenuUi {
     footerHint.textContent = 'Saves reload automatically on refresh';
 
     footer.append(importBtn, this.newWorldBtn, footerHint);
-    card.append(header, this.listEl, footer, this.fileInput);
+    card.append(header, seedBar, this.listEl, footer, this.fileInput);
     this.modalBackdrop.appendChild(card);
 
     this.modalBackdrop.addEventListener('click', (ev) => {
@@ -154,13 +201,14 @@ export class SaveMenuUi {
     if (this._isOpen === open) return;
     this._isOpen = open;
     this.confirmNewWorld = false;
-    this.newWorldBtn.textContent = 'New World';
+    this.newWorldBtn.textContent = 'Generate New World';
     this.modalBackdrop.classList.toggle('hidden', !open);
     if (open) this.render();
     this.callbacks.onToggleOpen(open);
   }
 
   render(): void {
+    this.currentSeedEl.textContent = this.callbacks.getCurrentWorldSeed();
     const summaries = this.callbacks.getSlotSummaries();
     this.listEl.innerHTML = '';
 
@@ -182,7 +230,8 @@ export class SaveMenuUi {
       detail.className = 'save-slot-detail';
       if (meta) {
         const bldWord = meta.buildingCount === 1 ? 'Building' : 'Buildings';
-        detail.textContent = `${formatSeason(meta.season)} · ${meta.timeLabel} · ${meta.locationLabel} · ${meta.buildingCount} ${bldWord} · Playtime ${formatPlayTime(meta.playTimeSec)}`;
+        const seedTag = meta.worldSeed ? ` · Seed ${meta.worldSeed}` : '';
+        detail.textContent = `${formatSeason(meta.season)} · ${meta.timeLabel} · ${meta.locationLabel} · ${meta.buildingCount} ${bldWord} · Playtime ${formatPlayTime(meta.playTimeSec)}${seedTag}`;
       } else {
         detail.textContent =
           slotId === 'autosave'

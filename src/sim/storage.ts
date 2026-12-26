@@ -40,7 +40,7 @@ export const BANDIT_LOOT_CHEST_IDS = new Set<string>([
 ]);
 
 export function isBanditLootChestId(id: string): boolean {
-  return BANDIT_LOOT_CHEST_IDS.has(id);
+  return BANDIT_LOOT_CHEST_IDS.has(id) || id.startsWith('bandit-');
 }
 
 export function isInsideTownBoundary(tx: number, ty: number, scene: 'overworld' | 'interior'): boolean {
@@ -164,14 +164,22 @@ export class StorageManager {
     return remaining;
   }
 
-  /** Seeds all 4 Bandit Fortress & Camp Treasure Chests across the expanded 180x180 Highland Valley! */
-  seedBanditLootChests(): void {
+  /** Seeds all Bandit Fortress & Camp Treasure Chests from the current seeded world blueprint! */
+  seedBanditLootChests(
+    specs?: ReadonlyArray<{
+      readonly id: string;
+      readonly label: string;
+      readonly tx: number;
+      readonly ty: number;
+      readonly items: ReadonlyArray<readonly [ItemId, number]>;
+    }>,
+  ): void {
     const ensureLoot = (
       id: string,
       label: string,
       tx: number,
       ty: number,
-      items: Array<[ItemId, number]>,
+      items: ReadonlyArray<readonly [ItemId, number]>,
     ) => {
       if (this.chests.has(id)) return;
       const chest: StorageChest = {
@@ -188,7 +196,15 @@ export class StorageManager {
       }
     };
 
-    // 1. Far-NE Bandit King's Walled Fortress Chest (Highland Steel Sword + rich forge materials!)
+    if (specs && specs.length > 0) {
+      for (const spec of specs) {
+        ensureLoot(spec.id, spec.label, spec.tx, spec.ty, spec.items);
+      }
+      this.emit();
+      return;
+    }
+
+    // Fallback default positions if invoked without a blueprint
     ensureLoot(BANDIT_CHEST_ID, "Bandit King's Treasure Chest", BANDIT_CHEST_TX, BANDIT_CHEST_TY, [
       ['steel_sword', 1],
       ['iron_ingot', 6],
@@ -197,8 +213,6 @@ export class StorageManager {
       ['rough_stone', 14],
       ['roasted_meat', 4],
     ]);
-
-    // 2. Western Raider Stockade Chest (Timber, Hide, Seeds & Hearty Stew)
     ensureLoot(BANDIT_WEST_CHEST_ID, 'Western Raider Loot Chest', 53.4, 80.4, [
       ['timber_log', 28],
       ['rough_stone', 12],
@@ -206,8 +220,6 @@ export class StorageManager {
       ['turnip_seed', 6],
       ['root_stew', 3],
     ]);
-
-    // 3. Southern Toll Camp Chest (Iron Ore, Ingots, Stone, Berry Tarts & Carrot Seeds)
     ensureLoot(BANDIT_SOUTH_CHEST_ID, 'Southern Toll Loot Chest', 81.2, 127.0, [
       ['iron_ore', 16],
       ['rough_stone', 10],
@@ -215,8 +227,6 @@ export class StorageManager {
       ['carrot_seed', 6],
       ['berry_tart', 4],
     ]);
-
-    // 4. Eastern Quarry Raider Camp Chest (Reinforced Pickaxe + massive iron/stone stash!)
     ensureLoot(BANDIT_EAST_CHEST_ID, 'Eastern Quarry Loot Chest', 133.2, 86.6, [
       ['steel_pickaxe', 1],
       ['iron_ore', 20],

@@ -14,7 +14,15 @@ import type { EnemySaveState } from './saveSchema';
  *     - `RMB` Parry (negates damage, staggers attacker for 1.35s, primes 1.75x CRIT counter-strike!)
  */
 
-export type EnemyKind = 'wild_boar' | 'highland_wolf' | 'bandit_scout' | 'bandit_swordsman' | 'bandit_archer' | 'bandit_king';
+export type EnemyKind =
+  | 'wild_boar'
+  | 'highland_wolf'
+  | 'bandit_scout'
+  | 'bandit_swordsman'
+  | 'bandit_archer'
+  | 'bandit_knight'
+  | 'bandit_crossbowman'
+  | 'bandit_king';
 
 export type EnemyAiState = 'patrol' | 'chase' | 'windup' | 'lunge' | 'staggered' | 'returning' | 'dead';
 
@@ -159,6 +167,51 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
       { itemId: 'wild_berries', count: 2 },
     ],
   },
+  bandit_knight: {
+    kind: 'bandit_knight',
+    name: 'Bandit Heavy Knight',
+    maxHp: 96,
+    damage: 19,
+    xpReward: 78,
+    patrolSpeed: 1.3,
+    chaseSpeed: 2.35,
+    aggroRange: 8.0,
+    attackRange: 2.15,
+    windupSec: 0.64,
+    attackCooldownSec: 1.5,
+    leashRange: 12.5,
+    respawnSec: 240,
+    colliderRx: 12.5,
+    colliderRy: 6.2,
+    drops: [
+      { itemId: 'iron_ingot', count: 2 },
+      { itemId: 'iron_ore', count: 3 },
+      { itemId: 'roasted_meat', count: 1 },
+    ],
+  },
+  bandit_crossbowman: {
+    kind: 'bandit_crossbowman',
+    name: 'Bandit Crossbowman',
+    maxHp: 58,
+    damage: 16,
+    xpReward: 64,
+    patrolSpeed: 1.45,
+    chaseSpeed: 2.45,
+    aggroRange: 10.5,
+    attackRange: 8.4,
+    windupSec: 0.72,
+    attackCooldownSec: 2.0,
+    leashRange: 13.0,
+    respawnSec: 210,
+    colliderRx: 10,
+    colliderRy: 5,
+    isRanged: true,
+    drops: [
+      { itemId: 'iron_ore', count: 2 },
+      { itemId: 'timber_log', count: 2 },
+      { itemId: 'berry_tart', count: 1 },
+    ],
+  },
   bandit_king: {
     kind: 'bandit_king',
     name: 'Bandit King',
@@ -283,16 +336,24 @@ function facingFromDelta(dtx: number, dty: number, fallback: FacingDir): FacingD
 export class EnemyManager {
   readonly enemies: EnemyInstance[] = [];
   readonly projectiles: EnemyProjectile[] = [];
+  private spawnSpecs: ReadonlyArray<{ id: string; kind: EnemyKind; tx: number; ty: number }> = INITIAL_ENEMY_SPAWNS;
   private nextProjectileId = 1;
 
-  constructor() {
+  constructor(spawns?: ReadonlyArray<{ id: string; kind: EnemyKind; tx: number; ty: number }>) {
+    if (spawns) this.spawnSpecs = spawns;
     this.resetToInitialSpawns();
   }
 
-  resetToInitialSpawns(): void {
+  /** Updates active spawn definitions from the current seeded world blueprint */
+  setSpawnSpecs(spawns: ReadonlyArray<{ id: string; kind: EnemyKind; tx: number; ty: number }>): void {
+    this.spawnSpecs = spawns;
+  }
+
+  resetToInitialSpawns(spawns?: ReadonlyArray<{ id: string; kind: EnemyKind; tx: number; ty: number }>): void {
+    if (spawns) this.spawnSpecs = spawns;
     this.enemies.length = 0;
     this.projectiles.length = 0;
-    for (const sp of INITIAL_ENEMY_SPAWNS) {
+    for (const sp of this.spawnSpecs) {
       const def = ENEMY_DEFS[sp.kind];
       this.enemies.push({
         id: sp.id,
