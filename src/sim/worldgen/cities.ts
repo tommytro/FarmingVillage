@@ -1,4 +1,4 @@
-import { buildCurvedRoad, compassLabelFromScreen } from './math';
+import { buildCurvedRoad, buildOceanSeaRoute, compassLabelFromScreen, findOceanCoastPoint } from './math';
 import type { CityArchetype, CityId, TilePoint, WorldGenContext } from './types';
 
 interface CityTemplate {
@@ -12,20 +12,38 @@ interface CityTemplate {
   readonly bannerTintHex: number;
   readonly wallStyle: 'timber' | 'stone';
   readonly angleOffset: number;
+  readonly isCoastal?: boolean;
+  readonly coastAlongPx?: number;
 }
 
 const CITY_TEMPLATES: readonly CityTemplate[] = [
   {
     id: 'oakhaven',
     name: 'Oakhaven',
-    title: 'Timber & Grain Market Town',
+    title: 'Coastal Timber & Grain Port',
     archetype: 'trade_guild',
-    description: 'Bustling frontier market town trading seeds, hearty provisions, and lumber along the Highland roads.',
+    description: 'Bustling coastal market port trading seeds, timber, hearty provisions, and fish by land and sea.',
     envoyName: 'Alderman Corwin',
     envoyGender: 'male',
     bannerTintHex: 0xd8e8f8,
     wallStyle: 'timber',
     angleOffset: 0.45,
+    isCoastal: true,
+    coastAlongPx: -660,
+  },
+  {
+    id: 'saltmere',
+    name: 'Saltmere',
+    title: 'Coastal Sea-Port & Shipyard City',
+    archetype: 'maritime_port',
+    description: 'Salt-sprayed stone harbor famed for merchant fleets, Highland Cod, Silver Sea Bass, and deep-sea trade.',
+    envoyName: 'Harbor Master Callum',
+    envoyGender: 'male',
+    bannerTintHex: 0xd0eef4,
+    wallStyle: 'stone',
+    angleOffset: 1.25,
+    isCoastal: true,
+    coastAlongPx: 660,
   },
   {
     id: 'ironhold',
@@ -37,7 +55,7 @@ const CITY_TEMPLATES: readonly CityTemplate[] = [
     envoyGender: 'female',
     bannerTintHex: 0xdce2ec,
     wallStyle: 'stone',
-    angleOffset: 2.55,
+    angleOffset: 3.1,
   },
   {
     id: 'thornwatch',
@@ -49,7 +67,7 @@ const CITY_TEMPLATES: readonly CityTemplate[] = [
     envoyGender: 'male',
     bannerTintHex: 0xdcf0d8,
     wallStyle: 'timber',
-    angleOffset: 4.65,
+    angleOffset: 4.85,
   },
 ];
 
@@ -107,9 +125,65 @@ export function generateNeighboringCities(ctx: WorldGenContext): void {
     neighborCities,
   } = ctx;
 
+  const villageHarborWater = ctx.ocean
+    ? findOceanCoastPoint(ctx.ocean, cx, cy, 0, ctx.seedHash, 130)
+    : null;
+
   for (let i = 0; i < CITY_TEMPLATES.length; i++) {
     const tpl = CITY_TEMPLATES[i];
-    const loc = placeInSector(baseRotation + tpl.angleOffset, 0.38, 0.56, 0.89, 10.5, true);
+    const isCoastal = Boolean(tpl.isCoastal && ctx.ocean);
+    let loc: { tx: number; ty: number; dxScr: number; dyScr: number };
+    let harborDockTx: number | undefined;
+    let harborDockTy: number | undefined;
+    let harborWaterTx: number | undefined;
+    let harborWaterTy: number | undefined;
+    let seaRoute: TilePoint[] | undefined;
+
+    if (isCoastal && ctx.ocean && villageHarborWater) {
+      const alongBase = tpl.coastAlongPx ?? (i === 0 ? -660 : 660);
+      const alongMax = ctx.ocean.side === 'south' ? 880 : 540;
+      const along = Math.max(-alongMax, Math.min(alongMax, alongBase));
+      const rawLoc = findOceanCoastPoint(ctx.ocean, cx, cy, along, ctx.seedHash, -195);
+      loc = {
+        tx: Math.round(rawLoc.tx),
+        ty: Math.round(rawLoc.ty),
+        dxScr: rawLoc.dxScr,
+        dyScr: rawLoc.dyScr,
+      };
+      const dockPt = findOceanCoastPoint(ctx.ocean, cx, cy, along, ctx.seedHash, 8);
+      const berthPt = findOceanCoastPoint(ctx.ocean, cx, cy, along, ctx.seedHash, 130);
+      harborDockTx = dockPt.tx;
+      harborDockTy = dockPt.ty;
+      harborWaterTx = berthPt.tx;
+      harborWaterTy = berthPt.ty;
+      seaRoute = buildOceanSeaRoute(
+        ctx.ocean,
+        berthPt.tx,
+        berthPt.ty,
+        villageHarborWater.tx,
+        villageHarborWater.ty,
+        cx,
+        cy,
+        ctx.seedHash,
+        115,
+      );
+      // Clear path from city plaza down to the Harbor Pier
+      const pierRoad = buildCurvedRoad(ctx.rng, loc.tx, loc.ty + 2.5, dockPt.tx, dockPt.ty, 0.9, 0.04);
+      for (const seg of pierRoad) roads.push(seg);
+      treeExclusionCircles.push({ cx: dockPt.tx, cy: dockPt.ty, rx: 6.0, ry: 5.0 });
+    } else {
+      // Place inland cities away from the ocean sector
+      const inlandBase =
+        ctx.ocean?.side === 'south'
+          ? -Math.PI * 0.5
+          : ctx.ocean?.side === 'east'
+            ? Math.PI
+            : ctx.ocean?.side === 'west'
+              ? 0
+              : baseRotation;
+      const angle = inlandBase + (tpl.id === 'ironhold' ? -0.68 : 0.68);
+      loc = placeInSector(angle, 0.34, 0.56, 0.84, 10.5, true);
+    }
     const compassLabel = compassLabelFromScreen(loc.dxScr, loc.dyScr);
 
     // 1. Stone & dirt plaza + generous clearing exclusions so zero trees block structures or envoy
@@ -226,6 +300,19 @@ export function generateNeighboringCities(ctx: WorldGenContext): void {
     const envoyTx = loc.tx + 0.6;
     const envoyTy = loc.ty + 1.5;
 
+    if (isCoastal && harborDockTx !== undefined && harborDockTy !== undefined) {
+      structureProps.push({
+        id: `${prefix}-harbor-dock`,
+        kind: 'lakeDock',
+        tx: harborDockTx,
+        ty: harborDockTy,
+        anchorX: 0.5,
+        anchorY: 0.62,
+        flipX: ctx.ocean?.side === 'west',
+        depthBias: -80,
+      });
+    }
+
     neighborCities.push({
       id: tpl.id,
       name: tpl.name,
@@ -241,6 +328,12 @@ export function generateNeighboringCities(ctx: WorldGenContext): void {
       envoyTx,
       envoyTy,
       caravanRoute,
+      isCoastal,
+      harborDockTx,
+      harborDockTy,
+      harborWaterTx,
+      harborWaterTy,
+      seaRoute,
     });
 
     pois.push({

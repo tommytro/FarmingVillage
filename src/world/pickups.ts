@@ -60,6 +60,21 @@ export class PickupSystem {
     this.textures.fresh_milk = buildSpriteTextureFromImage(atlas.pickupSlimeGel, { shadow });
     this.textures.highland_cheese = buildSpriteTextureFromImage(atlas.pickupWheat, { shadow });
     this.textures.highland_omelet = buildSpriteTextureFromImage(atlas.pickupMushroom, { shadow });
+    // Fishing rods, rowboats & catches (Palette-Locked Clear-Sky Highland 40)
+    this.textures.wooden_fishing_rod = buildSpriteTextureFromImage(atlas.pickupFishingRod, { shadow });
+    this.textures.highland_fishing_rod = buildSpriteTextureFromImage(atlas.pickupFishingRod, { shadow });
+    this.textures.wooden_rowboat = buildSpriteTextureFromImage(atlas.pickupWood, { shadow });
+    this.textures.brook_trout = buildSpriteTextureFromImage(atlas.pickupBrookTrout, { shadow });
+    this.textures.pond_perch = buildSpriteTextureFromImage(atlas.pickupPondPerch, { shadow });
+    this.textures.highland_salmon = buildSpriteTextureFromImage(atlas.pickupHighlandSalmon, { shadow });
+    this.textures.silver_pike = buildSpriteTextureFromImage(atlas.pickupSilverPike, { shadow });
+    this.textures.grilled_fish = buildSpriteTextureFromImage(atlas.pickupGrilledFish, { shadow });
+    this.textures.smoked_salmon = buildSpriteTextureFromImage(atlas.pickupSmokedSalmon, { shadow });
+    this.textures.fish_chowder = buildSpriteTextureFromImage(atlas.pickupFishChowder, { shadow });
+    // TEMP: saltwater fish pickups reuse existing palette-locked fish icons pending 429 quota reset
+    this.textures.highland_cod = buildSpriteTextureFromImage(atlas.pickupSilverPike, { shadow });
+    this.textures.sea_bass = buildSpriteTextureFromImage(atlas.pickupHighlandSalmon, { shadow });
+    this.textures.salted_cod = buildSpriteTextureFromImage(atlas.pickupGrilledFish, { shadow });
   }
 
   spawnDrop(itemId: ItemId, count: number, originTx: number, originTy: number): void {

@@ -21,6 +21,7 @@ export class DiplomacyRenderer {
   private readonly textures: Record<'male' | 'female', { se: Texture; ne: Texture }>;
   private readonly donkeyTex: { se: Texture; ne: Texture };
   private readonly horseTex: { se: Texture; ne: Texture };
+  private readonly shipTex: { se: Texture; ne: Texture };
   private readonly cartTex: Texture;
   private readonly envoySprites = new Map<string, Sprite>();
   private readonly caravanSprites = new Map<string, Sprite>();
@@ -35,6 +36,15 @@ export class DiplomacyRenderer {
     this.cartTex = buildSpriteTextureFromImage(atlas.tradeCart, {
       shadow: { rx: 14, ry: 6, offsetX: 0, offsetY: -1, alpha: 0.3 },
     });
+    // TEMP: dedicated Coastal Merchant Trade Ship sprite pending 429 quota reset
+    this.shipTex = {
+      se: buildSpriteTextureFromImage(atlas.woodenRowboatSE, {
+        shadow: { rx: 20, ry: 8.5, offsetX: 0, offsetY: 2, alpha: 0.25 },
+      }),
+      ne: buildSpriteTextureFromImage(atlas.woodenRowboatNE, {
+        shadow: { rx: 20, ry: 8.5, offsetX: 0, offsetY: 2, alpha: 0.25 },
+      }),
+    };
     this.donkeyTex = {
       se: buildSpriteTextureFromImage(atlas.animalDonkeySE, {
         shadow: { rx: 12, ry: 5, offsetX: 0, offsetY: -1, alpha: 0.34 },
@@ -189,6 +199,67 @@ export class DiplomacyRenderer {
     }
 
     for (const c of diplomacy.caravans) {
+      if (c.transportMode === 'sea') {
+        let spr = this.caravanSprites.get(c.id);
+        if (!spr) {
+          spr = new Sprite(this.shipTex.se);
+          spr.anchor.set(0.5, 0.62);
+          this.hostLayer.addChild(spr);
+          this.caravanSprites.set(c.id, spr);
+        }
+        const useNE = c.facing === 'NE' || c.facing === 'NW';
+        const flipX = c.facing === 'SW' || c.facing === 'NW';
+        spr.texture = useNE ? this.shipTex.ne : this.shipTex.se;
+        spr.scale.set(flipX ? -1 : 1, 1);
+        spr.tint = c.underAmbush ? 0xff9a8a : c.bannerTintHex;
+        const pos = tileToScreen(c.tx, c.ty, 0);
+        const swell = Math.sin(timeSec * 2.5 + c.tx * 0.4) * 1.4;
+        const sx = Math.round(pos.x);
+        const sy = Math.round(pos.y + swell);
+        spr.x = sx;
+        spr.y = sy;
+        spr.zIndex = isoDepth(c.tx, c.ty, 0, 19);
+
+        // Trailing whitecap ocean wake pixels when sailing
+        if (c.state !== 'parked') {
+          const dirX = c.facing === 'SE' || c.facing === 'NE' ? -18 : 18;
+          this.overlayGfx
+            .rect(sx + dirX - 5, sy + 7, 10, 1)
+            .fill({ color: PALETTE.ivory, alpha: 0.72 });
+          this.overlayGfx
+            .rect(sx + Math.round(dirX * 1.45) - 7, sy + 10, 14, 1)
+            .fill({ color: PALETTE.waterLight, alpha: 0.56 });
+        }
+
+        // Crisp 1x mast & stance pennant flag
+        const stance = diplomacy.getStance(c.cityId);
+        const flagCol = c.underAmbush ? 0xc24a44 : c.direction === 'outgoing' ? 0x62f28a : STANCE_COLORS[stance];
+        this.overlayGfx.rect(sx - 1, sy - 34, 2, 24).fill({ color: 0x5c3c32 });
+        this.overlayGfx.rect(sx + 1, sy - 34, 12, 11).fill({ color: PALETTE.ink });
+        this.overlayGfx.rect(sx + 2, sy - 33, 10, 9).fill({ color: PALETTE.ivory });
+        this.overlayGfx.rect(sx + 1, sy - 39, 9, 4).fill({ color: flagCol });
+
+        // Onboard Marine escort pips
+        const escCount = c.escorts?.length ?? 0;
+        for (let ei = 0; ei < escCount; ei++) {
+          const ex = sx - 12 + ei * 8;
+          this.overlayGfx.rect(ex - 2, sy - 14, 5, 5).fill({ color: PALETTE.ink });
+          this.overlayGfx.rect(ex - 1, sy - 13, 3, 3).fill({ color: c.escorts![ei].duty === 'soldier' ? 0xc24a44 : 0x4678a8 });
+        }
+
+        if (c.underAmbush) {
+          const pulse = Math.round(Math.sin(timeSec * 10) * 2);
+          this.overlayGfx.rect(sx - 5, sy - 54 + pulse, 10, 12).fill({ color: PALETTE.ink });
+          this.overlayGfx.rect(sx - 4, sy - 53 + pulse, 8, 10).fill({ color: 0xc24a44 });
+          this.overlayGfx.rect(sx - 1, sy - 51 + pulse, 2, 5).fill({ color: PALETTE.ivory });
+          this.overlayGfx.rect(sx - 1, sy - 45 + pulse, 2, 2).fill({ color: PALETTE.ivory });
+        }
+        if (showDebugHitboxes) {
+          this.overlayGfx.ellipse(sx, sy, 26, 12).stroke({ color: 0x62d4ff, width: 1.5, alpha: 0.95 });
+        }
+        continue;
+      }
+
       const gender = c.direction === 'outgoing' && c.driverGender ? c.driverGender : 'male';
       let spr = this.caravanSprites.get(c.id);
       if (!spr) {

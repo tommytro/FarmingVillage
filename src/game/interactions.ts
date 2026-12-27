@@ -5,13 +5,16 @@ import type { Season } from '../engine/palette';
 import {
   BUILDING_DEFS,
   getActiveGranaryCount,
+  getDockChestId,
   getGranaryChestId,
   getMarketChestId,
   isLivestockShelter,
+  isPointOnActiveDock,
   type BuildingManager,
 } from '../sim/buildings';
 import type { DiplomacyManager } from '../sim/diplomacy';
 import { isCropSeedItem, WATERING_CAN_MAX_CHARGES, type FarmManager } from '../sim/farming';
+import { MAX_FISHING_CAST_RANGE, type FishingManager } from '../sim/fishing';
 import type { PlayerInventory } from '../sim/inventory';
 import { getItemDef } from '../sim/items';
 import { isFeedItemForSpecies, LIVESTOCK_DEFS, type LivestockManager } from '../sim/livestock';
@@ -48,6 +51,7 @@ export interface InteractionControllerDeps {
   villagers: VillagerManager;
   diplomacy: DiplomacyManager;
   livestock?: LivestockManager;
+  fishing: FishingManager;
   pickups: PickupSystem;
   scenes: SceneController;
   inventoryUi: InventoryUi;
@@ -122,6 +126,10 @@ export function createInteractionController(deps: InteractionControllerDeps) {
     const activeCave = deps.getActiveCave();
 
     if (activeScene === 'overworld') {
+      if (deps.fishing.session?.phase === 'biting') {
+        deps.fishing.onReelInputPressed();
+        return;
+      }
       const nearPack = deps.world.findNearbyDroppedPack(deps.player.tx, deps.player.ty, deps.getDroppedPacks());
       if (nearPack) {
         deps.recoverDroppedPack(nearPack);
@@ -161,6 +169,107 @@ export function createInteractionController(deps: InteractionControllerDeps) {
       if (nearAnimal && deps.livestock) {
         const def = LIVESTOCK_DEFS[nearAnimal.species];
         const sel = deps.inventory.getSelectedEntry();
+    if (deps.fishing.session) {
+      const res = deps.fishing.onReelInputPressed();
+      if (res.earlyPull && res.message) {
+        deps.inventoryUi.showToast(res.message);
+      }
+      return;
+    }
+    if (sel?.def.toolKind === 'fishing_rod') {
+      const facingVec =
+        deps.player.facing === 'SE'
+          ? { dx: 1, dy: 0 }
+          : deps.player.facing === 'SW'
+            ? { dx: 0, dy: 1 }
+            : deps.player.facing === 'NE'
+              ? { dx: 0, dy: -1 }
+              : { dx: -1, dy: 0 };
+      let castTx: number | null = null;
+      let castTy: number | null = null;
+      if (deps.input.hasMouse) {
+        const targetWorld = deps.camera.clientToWorld(deps.input.mouseClientX, deps.input.mouseClientY);
+        if (deps.world.isPointOverWater(targetWorld.x, targetWorld.y)) {
+          const wb = deps.world.blueprint;
+          const tileX = (targetWorld.x / 48 + targetWorld.y / 24);
+          const tileY = (targetWorld.y / 24 - targetWorld.x / 48);
+          if (Math.hypot(tileX - deps.player.tx, tileY - deps.player.ty) <= MAX_FISHING_CAST_RANGE) {
+            const ws = deps.world.sampleWaterAtTile(tileX, tileY);
+            if (ws.inWater && wb.waterBodies.length > 0) {
+              castTx = tileX;
+              castTy = tileY;
+            }
+          }
+        }
+      }
+      if (castTx === null || castTy === null) {
+        for (const dist of [1.6, 2.2, 2.9, 3.6]) {
+          const ptx = deps.player.tx + facingVec.dx * dist;
+          const pty = deps.player.ty + facingVec.dy * dist;
+          if (deps.world.sampleWaterAtTile(ptx, pty).inWater) {
+            castTx = ptx;
+            castTy = pty;
+            break;
+          }
+        }
+      }
+      if (castTx === null || castTy === null) {
+        deps.inventoryUi.showToast('Aim at Pond or Lake water to cast your Fishing Rod!');
+        return;
+      }
+      const dockInst = isPointOnActiveDock(deps.player.tx, deps.player.ty, deps.buildings);
+      const castRes = deps.fishing.startCast({
+        rodItemId: sel.stack.itemId,
+        fishPower: sel.def.fishPower ?? 1,
+        bobberTx: castTx,
+        bobberTy: castTy,
+        waterBodies: deps.world.blueprint.waterBodies,
+        seedHash: deps.world.blueprint.seedHash,
+        onDock: Boolean(dockInst),
+        dockTier: dockInst?.tier ?? 0,
+        inBoat: deps.player.boating,
+        season: deps.getCurrentSeason(),
+        isRaining: deps.env.weather === 'rain',
+      });
+      if (castRes.ok) {
+        deps.player.triggerAction('tool', deps.input);
+        if (deps.getCurrentSeason() === 'winter') {
+          deps.inventoryUi.showToast('Cast through winter ice — fish bite a little slower in Winter!');
+        }
+      } else if (castRes.reason) {
+        deps.inventoryUi.showToast(castRes.reason);
+      }
+      return;
+    }
+    if (sel?.stack.itemId === 'wooden_rowboat') {
+      const facingVec =
+        deps.player.facing === 'SE'
+          ? { dx: 1.9, dy: 0 }
+          : deps.player.facing === 'SW'
+            ? { dx: 0, dy: 1.9 }
+            : deps.player.facing === 'NE'
+              ? { dx: 0, dy: -1.9 }
+              : { dx: -1.9, dy: 0 };
+      const fallbackPos = tileToScreen(deps.player.tx + facingVec.dx, deps.player.ty + facingVec.dy, 0);
+      const targetWorld = deps.input.hasMouse
+        ? deps.camera.clientToWorld(deps.input.mouseClientX, deps.input.mouseClientY)
+        : fallbackPos;
+      let check = deps.world.validateBoatLaunch(targetWorld.x, targetWorld.y, deps.player.tx, deps.player.ty);
+      if (!check.valid) {
+        check = deps.world.validateBoatLaunch(fallbackPos.x, fallbackPos.y, deps.player.tx, deps.player.ty);
+      }
+      if (check.valid) {
+        deps.inventory.removeFromSlot(deps.inventory.selectedQuickbarIndex, 1);
+        const boat = deps.fishing.launchBoat(check.tx, check.ty, check.waterBodyId, deps.player.facing);
+        const bPos = tileToScreen(check.tx, check.ty, 0);
+        deps.player.spawnFarmBurst(bPos.x, bPos.y, 'water');
+        deps.saveAutosave();
+        deps.inventoryUi.showToast(`Launched ${boat.name}! Press E nearby to board.`);
+      } else {
+        deps.inventoryUi.showToast(`Cannot launch boat: ${check.reason}`);
+      }
+      return;
+    }
         if (nearAnimal.isWild) {
           if (sel && isFeedItemForSpecies(sel.stack.itemId, nearAnimal.species)) {
             const res = deps.livestock.tameWildAnimal(nearAnimal.id, sel.stack.itemId, deps.buildings, deps.storage);
@@ -252,9 +361,33 @@ export function createInteractionController(deps: InteractionControllerDeps) {
         deps.scenes.enterBuilding(door);
         return;
       }
+      const nearBoat = !deps.player.boating ? deps.fishing.findNearbyBoat(deps.player.tx, deps.player.ty) : null;
+      if (nearBoat) {
+        if (deps.livestock?.getMountedHorse()) {
+          deps.livestock.dismountHorse();
+          deps.player.mounted = false;
+        }
+        if (deps.fishing.session) deps.fishing.cancelFishing();
+        deps.fishing.boardBoat(nearBoat.id);
+        deps.player.boating = true;
+        deps.player.teleportTo(nearBoat.tx, nearBoat.ty, nearBoat.facing);
+        deps.saveAutosave();
+        deps.inventoryUi.showToast(`Boarded ${nearBoat.name}! Row across the waters · [Q] Disembark`);
+        return;
+      }
       const nearBld = deps.world.findNearbyBuilding(deps.player.tx, deps.player.ty, deps.buildings);
       if (nearBld) {
         const inst = deps.buildings.get(nearBld.id);
+        if (inst?.defId === 'lake_dock' && inst.tier >= 2 && inst.state === 'active') {
+          const chest = deps.storage.ensureBuiltInChest(
+            getDockChestId(inst.id),
+            'Harbor Pier Tackle Crate',
+            inst.tx + 1.5,
+            inst.ty + 1.0,
+          );
+          deps.storageUi.openFor(chest.id);
+          return;
+        }
         if (inst?.defId === 'workbench' && inst.state === 'active' && inst.tier >= 1) {
           deps.craftingUi.openStation('workbench');
           return;
@@ -416,6 +549,107 @@ export function createInteractionController(deps: InteractionControllerDeps) {
     const activeCave = deps.getActiveCave();
     if (activeScene === 'cave' && activeCave) {
       const sel = deps.inventory.getSelectedEntry();
+    if (deps.fishing.session) {
+      const res = deps.fishing.onReelInputPressed();
+      if (res.earlyPull && res.message) {
+        deps.inventoryUi.showToast(res.message);
+      }
+      return;
+    }
+    if (sel?.def.toolKind === 'fishing_rod') {
+      const facingVec =
+        deps.player.facing === 'SE'
+          ? { dx: 1, dy: 0 }
+          : deps.player.facing === 'SW'
+            ? { dx: 0, dy: 1 }
+            : deps.player.facing === 'NE'
+              ? { dx: 0, dy: -1 }
+              : { dx: -1, dy: 0 };
+      let castTx: number | null = null;
+      let castTy: number | null = null;
+      if (deps.input.hasMouse) {
+        const targetWorld = deps.camera.clientToWorld(deps.input.mouseClientX, deps.input.mouseClientY);
+        if (deps.world.isPointOverWater(targetWorld.x, targetWorld.y)) {
+          const wb = deps.world.blueprint;
+          const tileX = (targetWorld.x / 48 + targetWorld.y / 24);
+          const tileY = (targetWorld.y / 24 - targetWorld.x / 48);
+          if (Math.hypot(tileX - deps.player.tx, tileY - deps.player.ty) <= MAX_FISHING_CAST_RANGE) {
+            const ws = deps.world.sampleWaterAtTile(tileX, tileY);
+            if (ws.inWater && wb.waterBodies.length > 0) {
+              castTx = tileX;
+              castTy = tileY;
+            }
+          }
+        }
+      }
+      if (castTx === null || castTy === null) {
+        for (const dist of [1.6, 2.2, 2.9, 3.6]) {
+          const ptx = deps.player.tx + facingVec.dx * dist;
+          const pty = deps.player.ty + facingVec.dy * dist;
+          if (deps.world.sampleWaterAtTile(ptx, pty).inWater) {
+            castTx = ptx;
+            castTy = pty;
+            break;
+          }
+        }
+      }
+      if (castTx === null || castTy === null) {
+        deps.inventoryUi.showToast('Aim at Pond or Lake water to cast your Fishing Rod!');
+        return;
+      }
+      const dockInst = isPointOnActiveDock(deps.player.tx, deps.player.ty, deps.buildings);
+      const castRes = deps.fishing.startCast({
+        rodItemId: sel.stack.itemId,
+        fishPower: sel.def.fishPower ?? 1,
+        bobberTx: castTx,
+        bobberTy: castTy,
+        waterBodies: deps.world.blueprint.waterBodies,
+        seedHash: deps.world.blueprint.seedHash,
+        onDock: Boolean(dockInst),
+        dockTier: dockInst?.tier ?? 0,
+        inBoat: deps.player.boating,
+        season: deps.getCurrentSeason(),
+        isRaining: deps.env.weather === 'rain',
+      });
+      if (castRes.ok) {
+        deps.player.triggerAction('tool', deps.input);
+        if (deps.getCurrentSeason() === 'winter') {
+          deps.inventoryUi.showToast('Cast through winter ice — fish bite a little slower in Winter!');
+        }
+      } else if (castRes.reason) {
+        deps.inventoryUi.showToast(castRes.reason);
+      }
+      return;
+    }
+    if (sel?.stack.itemId === 'wooden_rowboat') {
+      const facingVec =
+        deps.player.facing === 'SE'
+          ? { dx: 1.9, dy: 0 }
+          : deps.player.facing === 'SW'
+            ? { dx: 0, dy: 1.9 }
+            : deps.player.facing === 'NE'
+              ? { dx: 0, dy: -1.9 }
+              : { dx: -1.9, dy: 0 };
+      const fallbackPos = tileToScreen(deps.player.tx + facingVec.dx, deps.player.ty + facingVec.dy, 0);
+      const targetWorld = deps.input.hasMouse
+        ? deps.camera.clientToWorld(deps.input.mouseClientX, deps.input.mouseClientY)
+        : fallbackPos;
+      let check = deps.world.validateBoatLaunch(targetWorld.x, targetWorld.y, deps.player.tx, deps.player.ty);
+      if (!check.valid) {
+        check = deps.world.validateBoatLaunch(fallbackPos.x, fallbackPos.y, deps.player.tx, deps.player.ty);
+      }
+      if (check.valid) {
+        deps.inventory.removeFromSlot(deps.inventory.selectedQuickbarIndex, 1);
+        const boat = deps.fishing.launchBoat(check.tx, check.ty, check.waterBodyId, deps.player.facing);
+        const bPos = tileToScreen(check.tx, check.ty, 0);
+        deps.player.spawnFarmBurst(bPos.x, bPos.y, 'water');
+        deps.saveAutosave();
+        deps.inventoryUi.showToast(`Launched ${boat.name}! Press E nearby to board.`);
+      } else {
+        deps.inventoryUi.showToast(`Cannot launch boat: ${check.reason}`);
+      }
+      return;
+    }
       if (sel?.def.toolKind === 'pickaxe') {
         const rock = activeCave.findMinableInFront(deps.player.tx, deps.player.ty, deps.player.facing);
         if (rock) {
@@ -452,6 +686,107 @@ export function createInteractionController(deps: InteractionControllerDeps) {
     if (activeScene !== 'overworld') return;
 
     const sel = deps.inventory.getSelectedEntry();
+    if (deps.fishing.session) {
+      const res = deps.fishing.onReelInputPressed();
+      if (res.earlyPull && res.message) {
+        deps.inventoryUi.showToast(res.message);
+      }
+      return;
+    }
+    if (sel?.def.toolKind === 'fishing_rod') {
+      const facingVec =
+        deps.player.facing === 'SE'
+          ? { dx: 1, dy: 0 }
+          : deps.player.facing === 'SW'
+            ? { dx: 0, dy: 1 }
+            : deps.player.facing === 'NE'
+              ? { dx: 0, dy: -1 }
+              : { dx: -1, dy: 0 };
+      let castTx: number | null = null;
+      let castTy: number | null = null;
+      if (deps.input.hasMouse) {
+        const targetWorld = deps.camera.clientToWorld(deps.input.mouseClientX, deps.input.mouseClientY);
+        if (deps.world.isPointOverWater(targetWorld.x, targetWorld.y)) {
+          const wb = deps.world.blueprint;
+          const tileX = (targetWorld.x / 48 + targetWorld.y / 24);
+          const tileY = (targetWorld.y / 24 - targetWorld.x / 48);
+          if (Math.hypot(tileX - deps.player.tx, tileY - deps.player.ty) <= MAX_FISHING_CAST_RANGE) {
+            const ws = deps.world.sampleWaterAtTile(tileX, tileY);
+            if (ws.inWater && wb.waterBodies.length > 0) {
+              castTx = tileX;
+              castTy = tileY;
+            }
+          }
+        }
+      }
+      if (castTx === null || castTy === null) {
+        for (const dist of [1.6, 2.2, 2.9, 3.6]) {
+          const ptx = deps.player.tx + facingVec.dx * dist;
+          const pty = deps.player.ty + facingVec.dy * dist;
+          if (deps.world.sampleWaterAtTile(ptx, pty).inWater) {
+            castTx = ptx;
+            castTy = pty;
+            break;
+          }
+        }
+      }
+      if (castTx === null || castTy === null) {
+        deps.inventoryUi.showToast('Aim at Pond or Lake water to cast your Fishing Rod!');
+        return;
+      }
+      const dockInst = isPointOnActiveDock(deps.player.tx, deps.player.ty, deps.buildings);
+      const castRes = deps.fishing.startCast({
+        rodItemId: sel.stack.itemId,
+        fishPower: sel.def.fishPower ?? 1,
+        bobberTx: castTx,
+        bobberTy: castTy,
+        waterBodies: deps.world.blueprint.waterBodies,
+        seedHash: deps.world.blueprint.seedHash,
+        onDock: Boolean(dockInst),
+        dockTier: dockInst?.tier ?? 0,
+        inBoat: deps.player.boating,
+        season: deps.getCurrentSeason(),
+        isRaining: deps.env.weather === 'rain',
+      });
+      if (castRes.ok) {
+        deps.player.triggerAction('tool', deps.input);
+        if (deps.getCurrentSeason() === 'winter') {
+          deps.inventoryUi.showToast('Cast through winter ice — fish bite a little slower in Winter!');
+        }
+      } else if (castRes.reason) {
+        deps.inventoryUi.showToast(castRes.reason);
+      }
+      return;
+    }
+    if (sel?.stack.itemId === 'wooden_rowboat') {
+      const facingVec =
+        deps.player.facing === 'SE'
+          ? { dx: 1.9, dy: 0 }
+          : deps.player.facing === 'SW'
+            ? { dx: 0, dy: 1.9 }
+            : deps.player.facing === 'NE'
+              ? { dx: 0, dy: -1.9 }
+              : { dx: -1.9, dy: 0 };
+      const fallbackPos = tileToScreen(deps.player.tx + facingVec.dx, deps.player.ty + facingVec.dy, 0);
+      const targetWorld = deps.input.hasMouse
+        ? deps.camera.clientToWorld(deps.input.mouseClientX, deps.input.mouseClientY)
+        : fallbackPos;
+      let check = deps.world.validateBoatLaunch(targetWorld.x, targetWorld.y, deps.player.tx, deps.player.ty);
+      if (!check.valid) {
+        check = deps.world.validateBoatLaunch(fallbackPos.x, fallbackPos.y, deps.player.tx, deps.player.ty);
+      }
+      if (check.valid) {
+        deps.inventory.removeFromSlot(deps.inventory.selectedQuickbarIndex, 1);
+        const boat = deps.fishing.launchBoat(check.tx, check.ty, check.waterBodyId, deps.player.facing);
+        const bPos = tileToScreen(check.tx, check.ty, 0);
+        deps.player.spawnFarmBurst(bPos.x, bPos.y, 'water');
+        deps.saveAutosave();
+        deps.inventoryUi.showToast(`Launched ${boat.name}! Press E nearby to board.`);
+      } else {
+        deps.inventoryUi.showToast(`Cannot launch boat: ${check.reason}`);
+      }
+      return;
+    }
     if (sel?.def.toolKind === 'hammer') {
       const site = deps.world.findBuildingToHammer(deps.player.tx, deps.player.ty, deps.buildings);
       if (site) {
@@ -624,6 +959,107 @@ export function createInteractionController(deps: InteractionControllerDeps) {
     const activeScene = deps.getActiveScene();
     if (activeScene === 'interior') return;
     const sel = deps.inventory.getSelectedEntry();
+    if (deps.fishing.session) {
+      const res = deps.fishing.onReelInputPressed();
+      if (res.earlyPull && res.message) {
+        deps.inventoryUi.showToast(res.message);
+      }
+      return;
+    }
+    if (sel?.def.toolKind === 'fishing_rod') {
+      const facingVec =
+        deps.player.facing === 'SE'
+          ? { dx: 1, dy: 0 }
+          : deps.player.facing === 'SW'
+            ? { dx: 0, dy: 1 }
+            : deps.player.facing === 'NE'
+              ? { dx: 0, dy: -1 }
+              : { dx: -1, dy: 0 };
+      let castTx: number | null = null;
+      let castTy: number | null = null;
+      if (deps.input.hasMouse) {
+        const targetWorld = deps.camera.clientToWorld(deps.input.mouseClientX, deps.input.mouseClientY);
+        if (deps.world.isPointOverWater(targetWorld.x, targetWorld.y)) {
+          const wb = deps.world.blueprint;
+          const tileX = (targetWorld.x / 48 + targetWorld.y / 24);
+          const tileY = (targetWorld.y / 24 - targetWorld.x / 48);
+          if (Math.hypot(tileX - deps.player.tx, tileY - deps.player.ty) <= MAX_FISHING_CAST_RANGE) {
+            const ws = deps.world.sampleWaterAtTile(tileX, tileY);
+            if (ws.inWater && wb.waterBodies.length > 0) {
+              castTx = tileX;
+              castTy = tileY;
+            }
+          }
+        }
+      }
+      if (castTx === null || castTy === null) {
+        for (const dist of [1.6, 2.2, 2.9, 3.6]) {
+          const ptx = deps.player.tx + facingVec.dx * dist;
+          const pty = deps.player.ty + facingVec.dy * dist;
+          if (deps.world.sampleWaterAtTile(ptx, pty).inWater) {
+            castTx = ptx;
+            castTy = pty;
+            break;
+          }
+        }
+      }
+      if (castTx === null || castTy === null) {
+        deps.inventoryUi.showToast('Aim at Pond or Lake water to cast your Fishing Rod!');
+        return;
+      }
+      const dockInst = isPointOnActiveDock(deps.player.tx, deps.player.ty, deps.buildings);
+      const castRes = deps.fishing.startCast({
+        rodItemId: sel.stack.itemId,
+        fishPower: sel.def.fishPower ?? 1,
+        bobberTx: castTx,
+        bobberTy: castTy,
+        waterBodies: deps.world.blueprint.waterBodies,
+        seedHash: deps.world.blueprint.seedHash,
+        onDock: Boolean(dockInst),
+        dockTier: dockInst?.tier ?? 0,
+        inBoat: deps.player.boating,
+        season: deps.getCurrentSeason(),
+        isRaining: deps.env.weather === 'rain',
+      });
+      if (castRes.ok) {
+        deps.player.triggerAction('tool', deps.input);
+        if (deps.getCurrentSeason() === 'winter') {
+          deps.inventoryUi.showToast('Cast through winter ice — fish bite a little slower in Winter!');
+        }
+      } else if (castRes.reason) {
+        deps.inventoryUi.showToast(castRes.reason);
+      }
+      return;
+    }
+    if (sel?.stack.itemId === 'wooden_rowboat') {
+      const facingVec =
+        deps.player.facing === 'SE'
+          ? { dx: 1.9, dy: 0 }
+          : deps.player.facing === 'SW'
+            ? { dx: 0, dy: 1.9 }
+            : deps.player.facing === 'NE'
+              ? { dx: 0, dy: -1.9 }
+              : { dx: -1.9, dy: 0 };
+      const fallbackPos = tileToScreen(deps.player.tx + facingVec.dx, deps.player.ty + facingVec.dy, 0);
+      const targetWorld = deps.input.hasMouse
+        ? deps.camera.clientToWorld(deps.input.mouseClientX, deps.input.mouseClientY)
+        : fallbackPos;
+      let check = deps.world.validateBoatLaunch(targetWorld.x, targetWorld.y, deps.player.tx, deps.player.ty);
+      if (!check.valid) {
+        check = deps.world.validateBoatLaunch(fallbackPos.x, fallbackPos.y, deps.player.tx, deps.player.ty);
+      }
+      if (check.valid) {
+        deps.inventory.removeFromSlot(deps.inventory.selectedQuickbarIndex, 1);
+        const boat = deps.fishing.launchBoat(check.tx, check.ty, check.waterBodyId, deps.player.facing);
+        const bPos = tileToScreen(check.tx, check.ty, 0);
+        deps.player.spawnFarmBurst(bPos.x, bPos.y, 'water');
+        deps.saveAutosave();
+        deps.inventoryUi.showToast(`Launched ${boat.name}! Press E nearby to board.`);
+      } else {
+        deps.inventoryUi.showToast(`Cannot launch boat: ${check.reason}`);
+      }
+      return;
+    }
     if (activeScene === 'cave') {
       if (sel?.def.toolKind === 'pickaxe') deps.player.triggerAction('tool', deps.input);
       else if (sel?.def.toolKind === 'sword') deps.player.triggerAction('attack', deps.input);

@@ -85,6 +85,74 @@ export const CRAFTING_RECIPES: readonly CraftingRecipe[] = [
     summary: 'Warm and press fresh milk into aged golden cheese (+55 HP · high barter value!).',
   },
   {
+    id: 'cook_grilled_trout',
+    station: 'campfire',
+    outputItemId: 'grilled_fish',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'brook_trout', count: 1 },
+      { itemId: 'timber_log', count: 1 },
+    ],
+    summary: 'Skewer and grill fresh Brook Trout over oak coals (+38 HP).',
+  },
+  {
+    id: 'cook_grilled_perch',
+    station: 'campfire',
+    outputItemId: 'grilled_fish',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'pond_perch', count: 1 },
+      { itemId: 'timber_log', count: 1 },
+    ],
+    summary: 'Grill Golden Perch crispy over campfire embers (+38 HP).',
+  },
+  {
+    id: 'cook_smoked_salmon',
+    station: 'campfire',
+    outputItemId: 'smoked_salmon',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'highland_salmon', count: 1 },
+      { itemId: 'timber_log', count: 1 },
+    ],
+    summary: 'Slow-smoke Highland Salmon for rich flavor & strong trade value (+60 HP).',
+  },
+  {
+    id: 'cook_fish_chowder',
+    station: 'campfire',
+    outputItemId: 'fish_chowder',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'silver_pike', count: 1 },
+      { itemId: 'turnip', count: 1 },
+      { itemId: 'fresh_milk', count: 1 },
+    ],
+    summary: 'Creamy Silver Lake Pike chowder simmered with farm turnip & milk (+75 HP).',
+  },
+  {
+    id: 'cook_salmon_chowder',
+    station: 'campfire',
+    outputItemId: 'fish_chowder',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'highland_salmon', count: 1 },
+      { itemId: 'turnip', count: 1 },
+      { itemId: 'fresh_milk', count: 1 },
+    ],
+    summary: 'Rich Highland Salmon chowder simmered with turnip & fresh milk (+75 HP).',
+  },
+  {
+    id: 'cook_salted_cod',
+    station: 'campfire',
+    outputItemId: 'salted_cod',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'highland_cod', count: 1 },
+      { itemId: 'timber_log', count: 1 },
+    ],
+    summary: 'Salt-cure and roast Highland Ocean Cod for voyaging (+50 HP).',
+  },
+  {
     id: 'craft_animal_feed_campfire',
     station: 'campfire',
     outputItemId: 'animal_feed',
@@ -312,6 +380,41 @@ export const CRAFTING_RECIPES: readonly CraftingRecipe[] = [
     ],
     summary: 'Soft wool-lined Travel Satchel unlocking the next Backpack row (+9 permanent slots)!',
     specialAction: 'upgrade_backpack',
+  },
+  {
+    id: 'craft_wooden_fishing_rod',
+    station: 'workbench',
+    outputItemId: 'wooden_fishing_rod',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'timber_log', count: 4 },
+      { itemId: 'iron_ore', count: 1 },
+    ],
+    summary: 'Starter ash Fishing Rod for catching Trout, Perch & Salmon along ponds and lakes.',
+  },
+  {
+    id: 'craft_highland_fishing_rod',
+    station: 'workbench',
+    outputItemId: 'highland_fishing_rod',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'timber_log', count: 3 },
+      { itemId: 'iron_ingot', count: 2 },
+      { itemId: 'spider_silk', count: 2 },
+    ],
+    summary: 'Spider-silk rigged rod: faster bites, wider reel sweet spot & stronger Salmon/Pike odds!',
+  },
+  {
+    id: 'craft_wooden_rowboat',
+    station: 'workbench',
+    outputItemId: 'wooden_rowboat',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'timber_log', count: 10 },
+      { itemId: 'iron_ingot', count: 2 },
+      { itemId: 'wild_hide', count: 2 },
+    ],
+    summary: 'Placeable Highland Rowboat for exploring deep lakes & fishing open water spots.',
   },
 
   // Blacksmith Forge Recipes (Bulk Smelting + Masterwork Arms & Armor)

@@ -4,7 +4,7 @@
  */
 
 export type ItemCategory = 'tool' | 'weapon' | 'armor' | 'resource' | 'consumable' | 'seed' | 'placeable' | 'upgrade';
-export type ToolKind = 'axe' | 'pickaxe' | 'hammer' | 'sword' | 'hoe' | 'watering_can';
+export type ToolKind = 'axe' | 'pickaxe' | 'hammer' | 'sword' | 'hoe' | 'watering_can' | 'fishing_rod';
 
 export interface ItemDef {
   readonly id: ItemId;
@@ -17,6 +17,7 @@ export interface ItemDef {
   readonly chopPower?: number;
   readonly minePower?: number;
   readonly buildPower?: number;
+  readonly fishPower?: number;
   readonly attackPower?: number;
   readonly bonusMaxHp?: number;
   readonly defense?: number;
@@ -71,7 +72,20 @@ export type ItemId =
   | 'wool_fleece'
   | 'fresh_milk'
   | 'highland_cheese'
-  | 'highland_omelet';
+  | 'highland_omelet'
+  | 'wooden_fishing_rod'
+  | 'highland_fishing_rod'
+  | 'wooden_rowboat'
+  | 'brook_trout'
+  | 'pond_perch'
+  | 'highland_salmon'
+  | 'silver_pike'
+  | 'grilled_fish'
+  | 'smoked_salmon'
+  | 'fish_chowder'
+  | 'highland_cod'
+  | 'sea_bass'
+  | 'salted_cod';
 
 export const ITEM_DEFS: Record<ItemId, ItemDef> = {
   hand_axe: {
@@ -496,6 +510,118 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     iconPath: '/assets/icons/icon_root_stew.png', // TEMP: pending image-generator quota reset
     description: 'Fluffy folded farm eggs cooked with woodland mushrooms over oak embers.',
     healAmount: 40,
+  },
+  wooden_fishing_rod: {
+    id: 'wooden_fishing_rod',
+    name: 'Woodland Fishing Rod',
+    category: 'tool',
+    toolKind: 'fishing_rod',
+    maxStack: 1,
+    iconPath: '/assets/icons/icon_fishing_rod.png',
+    description: 'Flexible carved ash fishing rod with cork bobber. Aim at Pond or Lake water and click to cast!',
+    fishPower: 1,
+  },
+  highland_fishing_rod: {
+    id: 'highland_fishing_rod',
+    name: 'Reinforced Highland Rod',
+    category: 'tool',
+    toolKind: 'fishing_rod',
+    maxStack: 1,
+    iconPath: '/assets/icons/icon_fishing_rod.png',
+    description: 'Spider-silk rigged ironwood rod. Attracts faster bites, widens the reel bar & boosts rare lake catches!',
+    fishPower: 2,
+  },
+  wooden_rowboat: {
+    id: 'wooden_rowboat',
+    name: 'Highland Rowboat',
+    category: 'placeable',
+    maxStack: 1,
+    iconPath: '/assets/sprites/wooden_rowboat_se.png',
+    description: 'Hand-crafted cedar rowboat with oars. Select on your Quickbar and click shoreline or dock water to launch!',
+  },
+  brook_trout: {
+    id: 'brook_trout',
+    name: 'Brook Trout',
+    category: 'resource',
+    maxStack: 30,
+    iconPath: '/assets/icons/icon_brook_trout.png',
+    description: 'Speckled Highland pond trout. Grill over a campfire for a hearty Campfire Grilled Fish.',
+  },
+  pond_perch: {
+    id: 'pond_perch',
+    name: 'Golden Perch',
+    category: 'resource',
+    maxStack: 30,
+    iconPath: '/assets/icons/icon_pond_perch.png',
+    description: 'Striped amber perch common in woodland ponds and shallow lake coves.',
+  },
+  highland_salmon: {
+    id: 'highland_salmon',
+    name: 'Highland Salmon',
+    category: 'resource',
+    maxStack: 30,
+    iconPath: '/assets/icons/icon_highland_salmon.png',
+    description: 'Prized silver-pink river and lake salmon. Smoke over oak coals or simmer in Fish Chowder.',
+  },
+  silver_pike: {
+    id: 'silver_pike',
+    name: 'Silver Lake Pike',
+    category: 'resource',
+    maxStack: 20,
+    iconPath: '/assets/icons/icon_silver_pike.png',
+    description: 'Formidable deep-lake predator caught from Lake Docks and Rowboats. High trade value & chowder ingredient!',
+  },
+  grilled_fish: {
+    id: 'grilled_fish',
+    name: 'Campfire Grilled Fish',
+    category: 'consumable',
+    maxStack: 20,
+    iconPath: '/assets/icons/icon_grilled_fish.png',
+    description: 'Fresh pond fish skewered and charred crisp over oak embers (+38 HP).',
+    healAmount: 38,
+  },
+  smoked_salmon: {
+    id: 'smoked_salmon',
+    name: 'Smoked Highland Salmon',
+    category: 'consumable',
+    maxStack: 20,
+    iconPath: '/assets/icons/icon_smoked_salmon.png',
+    description: 'Tender hardwood-smoked salmon fillet prized by Ironhold and Thornwatch (+60 HP).',
+    healAmount: 60,
+  },
+  fish_chowder: {
+    id: 'fish_chowder',
+    name: 'Highland Fish Chowder',
+    category: 'consumable',
+    maxStack: 20,
+    iconPath: '/assets/icons/icon_fish_chowder.png',
+    description: 'Rich creamy lake chowder simmered with turnip and fresh milk (+75 HP).',
+    healAmount: 75,
+  },
+  highland_cod: {
+    id: 'highland_cod',
+    name: 'Highland Ocean Cod',
+    category: 'resource',
+    maxStack: 30,
+    iconPath: '/assets/icons/icon_silver_pike.png', // TEMP: pending image-generator quota reset
+    description: 'Plump cold-water ocean cod landed along the Highland coast or from deep-sea boats.',
+  },
+  sea_bass: {
+    id: 'sea_bass',
+    name: 'Silver Sea Bass',
+    category: 'resource',
+    maxStack: 25,
+    iconPath: '/assets/icons/icon_highland_salmon.png', // TEMP: pending image-generator quota reset
+    description: 'Gleaming saltwater bass prized by coastal port cities like Saltmere and Oakhaven.',
+  },
+  salted_cod: {
+    id: 'salted_cod',
+    name: 'Salted Ocean Cod',
+    category: 'consumable',
+    maxStack: 25,
+    iconPath: '/assets/icons/icon_grilled_fish.png', // TEMP: pending image-generator quota reset
+    description: 'Cured and grilled ocean cod fillet built for long voyages (+50 HP).',
+    healAmount: 50,
   },
 };
 

@@ -7,6 +7,7 @@ import type { DefenseCombatSystem } from '../sim/defenseCombat';
 import type { DiplomacyManager } from '../sim/diplomacy';
 import type { EnemyManager } from '../sim/enemies';
 import type { FarmManager } from '../sim/farming';
+import type { FishingManager } from '../sim/fishing';
 import type { PlayerInventory } from '../sim/inventory';
 import type { LivestockManager } from '../sim/livestock';
 import type { DroppedPackRecord, PlayerStats } from '../sim/playerStats';
@@ -34,6 +35,7 @@ import type { StorageUi } from '../ui/storageUi';
 import type { VillageUi } from '../ui/villageUi';
 import type { DiplomacyRenderer } from '../world/diplomacyRenderer';
 import type { EnemyRenderer } from '../world/enemyRenderer';
+import type { FishingRenderer } from '../world/fishingRenderer';
 import type { LivestockRenderer } from '../world/livestockRenderer';
 import type { EnvironmentSystem } from '../world/environment';
 import type { InteriorScene } from '../world/interiorScene';
@@ -64,6 +66,8 @@ export interface SaveControllerDeps {
   diplomacyRenderer: DiplomacyRenderer;
   livestock: LivestockManager;
   livestockRenderer: LivestockRenderer;
+  fishing: FishingManager;
+  fishingRenderer: FishingRenderer;
   raids: RaidManager;
   defenseCombat: DefenseCombatSystem;
   buildings: BuildingManager;
@@ -168,6 +172,7 @@ export function createSaveController(deps: SaveControllerDeps) {
         raids: deps.raids.serialize(),
         diplomacy: deps.diplomacy.serialize(),
         livestock: deps.livestock.serialize(),
+        fishing: deps.fishing.serialize(),
         caves: deps.scenes.serializeAllCaves(),
       },
       buildings: deps.buildings.serialize(),
@@ -299,15 +304,21 @@ export function createSaveController(deps: SaveControllerDeps) {
     deps.villagers.deserialize(data.world.villagers);
     deps.diplomacy.setCities(bp.neighborCities);
     if (isLegacySmallMap || isPreProceduralSave) {
-      deps.diplomacy.reset(bp.neighborCities);
+      deps.diplomacy.reset(bp.neighborCities, bp.ocean);
       deps.livestock.reset(bp.wildAnimalSpawns);
+      deps.fishing.rebuildWaterSpots(bp.waterBodies, bp.seedHash);
+      deps.fishing.deserialize(undefined);
       deps.raids.reset();
     } else {
+      deps.diplomacy.setOcean(bp.ocean);
       deps.diplomacy.deserialize(data.world.diplomacy);
       deps.livestock.deserialize(data.world.livestock, deps.storage, bp.wildAnimalSpawns);
+      deps.fishing.rebuildWaterSpots(bp.waterBodies, bp.seedHash);
+      deps.fishing.deserialize(data.world.fishing);
       deps.raids.deserialize(data.world.raids);
     }
     deps.player.mounted = Boolean(deps.livestock.getMountedHorse());
+    deps.player.boating = Boolean(deps.fishing.getBoardedBoat());
     deps.defenseCombat.clear();
     deps.hud()?.updateRaidBanner(deps.raids.getHudSnapshot(deps.enemies));
     const nextPacks = (data.world.droppedPacks ?? []).map((dp) => ({
@@ -332,6 +343,7 @@ export function createSaveController(deps: SaveControllerDeps) {
     deps.villagerRenderer.reattachToLayer(deps.world.objectLayer);
     deps.diplomacyRenderer.reattachToLayer(deps.world.objectLayer);
     deps.livestockRenderer.reattachToLayer(deps.world.objectLayer);
+    deps.fishingRenderer.reattachToLayer(deps.world.objectLayer);
     deps.enemies.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));
     deps.villagers.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));
     deps.livestock.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));
@@ -474,7 +486,10 @@ export function createSaveController(deps: SaveControllerDeps) {
     deps.villagers.reset(bp.captiveSpawn);
     deps.diplomacy.reset(bp.neighborCities);
     deps.livestock.reset(bp.wildAnimalSpawns);
+    deps.fishing.rebuildWaterSpots(bp.waterBodies, bp.seedHash);
+    deps.fishing.deserialize(undefined);
     deps.player.mounted = false;
+    deps.player.boating = false;
     deps.raids.reset();
     deps.defenseCombat.clear();
     deps.hud()?.updateRaidBanner(deps.raids.getHudSnapshot(deps.enemies));
@@ -492,6 +507,7 @@ export function createSaveController(deps: SaveControllerDeps) {
     deps.villagerRenderer.reattachToLayer(deps.world.objectLayer);
     deps.diplomacyRenderer.reattachToLayer(deps.world.objectLayer);
     deps.livestockRenderer.reattachToLayer(deps.world.objectLayer);
+    deps.fishingRenderer.reattachToLayer(deps.world.objectLayer);
     deps.enemies.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));
     deps.villagers.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));
     deps.livestock.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));

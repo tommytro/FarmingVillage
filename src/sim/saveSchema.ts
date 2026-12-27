@@ -4,6 +4,7 @@ import type { BuildingInstance } from './buildings';
 import type { ItemStack } from './inventory';
 import type { ItemId } from './items';
 import type { DiplomacySaveState } from './diplomacy';
+import type { FishingSaveState } from './fishing';
 import type { LivestockSaveState } from './livestock';
 import type { VillagersSaveState } from './villagers';
 import type { RaidSaveState } from './raids';
@@ -151,6 +152,8 @@ export interface WorldSaveState {
   diplomacy?: DiplomacySaveState;
   /** Farm animals, livestock shelters, pack donkeys, riding horses & saddlebag links */
   livestock?: LivestockSaveState;
+  /** Fishing ripple spots stats, launched Rowboats & boarded boat ID */
+  fishing?: FishingSaveState;
   /** Whether the primary Bandit Fortress gate is swung open (legacy boolean) */
   banditGateOpen?: boolean;
   /** IDs of all swung-open Fortress Gates (supports multiple Timber & Stone Fortresses) */
@@ -551,6 +554,7 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
       raids: isRecord(raw.world.raids) ? (raw.world.raids as unknown as RaidSaveState) : undefined,
       diplomacy: isRecord(raw.world.diplomacy) ? (raw.world.diplomacy as unknown as DiplomacySaveState) : undefined,
       livestock: isRecord(raw.world.livestock) ? (raw.world.livestock as unknown as LivestockSaveState) : undefined,
+      fishing: isRecord(raw.world.fishing) ? (raw.world.fishing as unknown as FishingSaveState) : undefined,
       banditGateOpen: Boolean(raw.world.banditGateOpen),
       openGateIds: Array.isArray(raw.world.openGateIds)
         ? raw.world.openGateIds.filter((id): id is string => typeof id === 'string')

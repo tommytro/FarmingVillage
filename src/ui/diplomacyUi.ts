@@ -1,4 +1,10 @@
-import { getActiveMarketBuildings, type BuildingManager } from '../sim/buildings';
+import {
+  getActiveMarketBuildings,
+  getActiveOceanDockBuildings,
+  getActiveTradeCartBuildings,
+  getActiveTradeShipBuildings,
+  type BuildingManager,
+} from '../sim/buildings';
 import {
   DIPLOMATIC_GIFTS,
   type DiplomaticGiftDef,
@@ -52,6 +58,7 @@ export interface DiplomacyUiCallbacks {
   onSellLivestockLive?: (cityId: CityId, animalId: string) => void;
   onDispatchVillageCaravan?: (cityId: CityId, animalIds: string[], requestedEscorts?: number) => void;
   isPlayerNearCityOrCaravan?: (cityId: CityId) => boolean;
+  isOceanTile?: (tx: number, ty: number) => boolean;
   onToast: (message: string) => void;
 }
 
@@ -211,14 +218,20 @@ export class DiplomacyUi {
     const playerStats = this.callbacks.getPlayerStats?.();
     const coins = playerStats?.coins ?? 0;
     const marketsBuilt = buildings ? getActiveMarketBuildings(buildings).length : 0;
-    const cartsTotal = buildings ? this.diplomacy.getTotalBuiltTradeCartCount(buildings) : 0;
+    const cartsTotal = buildings ? getActiveTradeCartBuildings(buildings).length : 0;
     const cartsIdle = buildings ? this.diplomacy.getIdleTradeCartIds(buildings).length : 0;
+    const shipsTotal = buildings ? getActiveTradeShipBuildings(buildings).length : 0;
+    const shipsIdle = buildings ? this.diplomacy.getIdleTradeShipIds(buildings).length : 0;
+    const oceanDocksBuilt =
+      buildings && this.callbacks.isOceanTile
+        ? getActiveOceanDockBuildings(buildings, this.callbacks.isOceanTile).length
+        : 0;
     const draft = livestock?.getAvailableDraftAnimals() ?? { donkeys: [], horses: [] };
     const traderCount = this.callbacks.getTraderCount?.() ?? 0;
     const openReqs = this.diplomacy.getOpenRequests().length;
 
     this.metaEl.textContent =
-      `Coins: ${coins} · Market Chests: ${marketsBuilt} · Carts: ${cartsIdle}/${cartsTotal} idle · Free Draft: ${draft.donkeys.length} Donkeys, ${draft.horses.length} Horses · Traders: ${traderCount} · Active Caravans: ${this.diplomacy.caravans.length}`;
+      `Coins: ${coins} · Markets: ${marketsBuilt} · Carts: ${cartsIdle}/${cartsTotal} · Ships: ${shipsIdle}/${shipsTotal} (${oceanDocksBuilt} Ocean Dock${oceanDocksBuilt === 1 ? '' : 's'}) · Draft: ${draft.donkeys.length}D/${draft.horses.length}H · Traders: ${traderCount} · Active: ${this.diplomacy.caravans.length}`;
 
     // Tabs Bar
     this.tabsEl.innerHTML = '';
@@ -472,6 +485,11 @@ export class DiplomacyUi {
     const marketsBuilt = buildings ? getActiveMarketBuildings(buildings).length : 0;
     const cartsTotal = buildings ? this.diplomacy.getTotalBuiltTradeCartCount(buildings) : 0;
     const cartsIdle = buildings ? this.diplomacy.getIdleTradeCartIds(buildings).length : 0;
+    const shipsIdle = buildings ? this.diplomacy.getIdleTradeShipIds(buildings).length : 0;
+    const oceanDocksBuilt =
+      buildings && this.callbacks.isOceanTile
+        ? getActiveOceanDockBuildings(buildings, this.callbacks.isOceanTile).length
+        : 0;
     const marketStock = buildings ? this.storage.getMarketStockCounts(buildings) : {};
     const discountBonus = this.callbacks.getTradeDiscountBonus?.() ?? 0;
     const maxHandPushers = Math.max(1, this.callbacks.getAvailableHandPushers?.() ?? 1);
@@ -603,6 +621,21 @@ export class DiplomacyUi {
         this.callbacks.onTradeExecuted(res.message);
       });
       bundleBox.appendChild(bundleBtn);
+      const cSpec = this.diplomacy.getCitySpec(cityId);
+      if (cSpec?.isCoastal && buildings && this.callbacks.isOceanTile && shipsIdle > 0 && oceanDocksBuilt > 0) {
+        const sailBtn = document.createElement('button');
+        sailBtn.type = 'button';
+        sailBtn.className = 'pixel-btn bld-btn-primary ready';
+        sailBtn.textContent = 'Sail Ship (50 cap)';
+        sailBtn.addEventListener('click', () => {
+          const res = this.diplomacy.queueSeaTradeOrder(cityId, buildings, this.storage, this.callbacks.isOceanTile!, {
+            requestIds: readyReqs.map((r) => r.id),
+            requestedEscorts: effectiveEscorts,
+          });
+          this.callbacks.onTradeExecuted(res.message);
+        });
+        bundleBox.appendChild(sailBtn);
+      }
       this.contentEl.appendChild(bundleBox);
     }
 
@@ -770,6 +803,28 @@ export class DiplomacyUi {
       });
 
       dRow.append(dItemSel, dCitySel, dQtySel, dBtn);
+      const dCitySpec = this.diplomacy.getCitySpec(this.directExportCityId);
+      if (dCitySpec?.isCoastal && this.callbacks.isOceanTile && shipsIdle > 0 && oceanDocksBuilt > 0 && marketsBuilt > 0) {
+        const dSailBtn = document.createElement('button');
+        dSailBtn.type = 'button';
+        dSailBtn.className = 'pixel-btn bld-btn-primary ready';
+        dSailBtn.textContent = `Sail Ship (+${payout}c)`;
+        dSailBtn.addEventListener('click', () => {
+          const res = this.diplomacy.queueSeaTradeOrder(
+            this.directExportCityId,
+            buildings,
+            this.storage,
+            this.callbacks.isOceanTile!,
+            {
+              directItemId: this.directExportItemId!,
+              directQty: dQty,
+              requestedEscorts: effectiveEscorts,
+            },
+          );
+          this.callbacks.onTradeExecuted(res.message);
+        });
+        dRow.appendChild(dSailBtn);
+      }
       this.contentEl.appendChild(dRow);
     }
 
@@ -848,7 +903,8 @@ export class DiplomacyUi {
       const fleet = this.diplomacy.getCityFleetSummary(city.id);
       const row = document.createElement('div');
       row.className = 'diplo-trade-row';
-      row.innerHTML = `<div class="diplo-trade-info"><strong>${city.name}</strong><div class="diplo-city-sub">Carts: ${fleet.cartsIdle}/${fleet.cartsTotal} idle · Draft: ${fleet.donkeysFree}/${fleet.donkeysTotal} Donkeys, ${fleet.horsesFree}/${fleet.horsesTotal} Horses · Treasury: ${eco.coins}c</div></div>`;
+      const shipNote = city.isCoastal ? ` · Ships: ${fleet.shipsIdle}/${fleet.shipsTotal}` : '';
+      row.innerHTML = `<div class="diplo-trade-info"><strong>${city.name}${city.isCoastal ? ' (Coastal Port)' : ''}</strong><div class="diplo-city-sub">Carts: ${fleet.cartsIdle}/${fleet.cartsTotal} idle${shipNote} · Draft: ${fleet.donkeysFree}/${fleet.donkeysTotal} Donkeys, ${fleet.horsesFree}/${fleet.horsesTotal} Horses · Treasury: ${eco.coins}c</div></div>`;
       fleetList.appendChild(row);
     }
     this.contentEl.appendChild(fleetList);
@@ -896,15 +952,20 @@ export class DiplomacyUi {
       for (const c of this.diplomacy.caravans) {
         const destName = c.destCityId ? (this.diplomacy.getCitySpec(c.destCityId)?.name ?? c.destCityId) : 'Your Village';
         const cargoText = c.cargo.map((it) => `${it.count}× ${getItemDef(it.itemId).name}`).join(', ') || 'Returning empty';
-        const mode = c.direction === 'inter_city'
-          ? 'INTER-CITY'
-          : c.direction === 'outgoing'
-            ? (c.handPushed ? 'HAND-PUSH' : 'OUTGOING')
-            : c.isAlliedTribute
-              ? 'TRIBUTE'
-              : c.isSurplusPeddler
-                ? 'SURPLUS'
-                : 'DELIVERY';
+        const mode =
+          c.transportMode === 'sea'
+            ? c.direction === 'inter_city'
+              ? 'SEA INTER-CITY'
+              : 'SEA SHIP'
+            : c.direction === 'inter_city'
+              ? 'INTER-CITY'
+              : c.direction === 'outgoing'
+                ? (c.handPushed ? 'HAND-PUSH' : 'OUTGOING')
+                : c.isAlliedTribute
+                  ? 'TRIBUTE'
+                  : c.isSurplusPeddler
+                    ? 'SURPLUS'
+                    : 'DELIVERY';
         const row = document.createElement('div');
         row.className = `diplo-trade-row${c.underAmbush ? ' locked' : ''}`;
         const escBadge = c.escorts && c.escorts.length > 0 ? `<span class="diplo-gain-pill">${c.escorts.length} ESCORT${c.escorts.length === 1 ? '' : 'S'}</span>` : '';
@@ -1146,7 +1207,8 @@ export class DiplomacyUi {
     const cityEco = this.diplomacy.getCityEconomy(city.id);
     const fleetHint = document.createElement('div');
     fleetHint.className = 'bld-prog-hint';
-    fleetHint.textContent = `Carts: ${fleet.cartsIdle}/${fleet.cartsTotal} idle (max 5) · Draft: ${fleet.donkeysFree}/${fleet.donkeysTotal} Donkeys, ${fleet.horsesFree}/${fleet.horsesTotal} Horses · Treasury: ${cityEco.coins} Coins`;
+    const shipHint = city.isCoastal ? ` · Ships: ${fleet.shipsIdle}/${fleet.shipsTotal} (max 3)` : '';
+    fleetHint.textContent = `Carts: ${fleet.cartsIdle}/${fleet.cartsTotal} idle (max 5)${shipHint} · Draft: ${fleet.donkeysFree}/${fleet.donkeysTotal} Donkeys, ${fleet.horsesFree}/${fleet.horsesTotal} Horses · Treasury: ${cityEco.coins} Coins`;
     detailEl.appendChild(fleetHint);
 
     const stockHead = document.createElement('div');

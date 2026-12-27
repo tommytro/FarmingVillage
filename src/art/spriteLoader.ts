@@ -62,6 +62,12 @@ export const SPRITE_PATHS = {
   // TEMP: dedicated market chest & trade cart sprites pending image-generator quota reset
   marketChest: '/assets/sprites/bandit_treasure_chest.png',
   tradeCart: '/assets/sprites/camp_supplies.png',
+  // Fishing, Lake Docks & Rowboats (Palette-Locked Clear-Sky Highland 40)
+  lakeDock: '/assets/sprites/lake_dock.png',
+  woodenRowboatSE: '/assets/sprites/wooden_rowboat_se.png',
+  woodenRowboatNE: '/assets/sprites/wooden_rowboat_ne.png',
+  // TEMP: dedicated Coastal Merchant Trade Ship sprite pending 429 quota reset
+  tradeShip: '/assets/sprites/wooden_rowboat_se.png',
   // TEMP: dedicated livestock animal turnarounds pending image-generator quota reset
   animalChickenSE: '/assets/sprites/enemy_boar_se.png',
   animalChickenNE: '/assets/sprites/enemy_boar_ne.png',
@@ -131,6 +137,14 @@ export const SPRITE_PATHS = {
   pickupSlimeGel: '/assets/icons/icon_slime_gel.png',
   pickupSpiderSilk: '/assets/icons/icon_spider_silk.png',
   pickupSilverSword: '/assets/icons/icon_silver_sword.png',
+  pickupFishingRod: '/assets/icons/icon_fishing_rod.png',
+  pickupBrookTrout: '/assets/icons/icon_brook_trout.png',
+  pickupPondPerch: '/assets/icons/icon_pond_perch.png',
+  pickupHighlandSalmon: '/assets/icons/icon_highland_salmon.png',
+  pickupSilverPike: '/assets/icons/icon_silver_pike.png',
+  pickupGrilledFish: '/assets/icons/icon_grilled_fish.png',
+  pickupSmokedSalmon: '/assets/icons/icon_smoked_salmon.png',
+  pickupFishChowder: '/assets/icons/icon_fish_chowder.png',
   droppedPack: '/assets/icons/icon_pack_satchel.png',
   // Palette-Locked Farming Tilled Soil & 4-Stage Crops
   soilDry: '/assets/sprites/soil_dry.png',

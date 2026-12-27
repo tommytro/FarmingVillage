@@ -77,6 +77,7 @@ export const LIVESTOCK_DEFS: Record<LivestockSpecies, LivestockSpeciesDef> = {
       oakhaven: { itemId: 'carrot_seed', count: 5, standingGain: 6 },
       ironhold: { itemId: 'iron_ore', count: 3, standingGain: 5 },
       thornwatch: { itemId: 'wild_hide', count: 2, standingGain: 5 },
+      saltmere: { itemId: 'highland_cod', count: 3, standingGain: 6 },
     },
   },
   sheep: {
@@ -102,6 +103,7 @@ export const LIVESTOCK_DEFS: Record<LivestockSpecies, LivestockSpeciesDef> = {
       oakhaven: { itemId: 'berry_tart', count: 3, standingGain: 8 },
       ironhold: { itemId: 'iron_ingot', count: 2, standingGain: 7 },
       thornwatch: { itemId: 'wild_hide', count: 4, standingGain: 8 },
+      saltmere: { itemId: 'salted_cod', count: 2, standingGain: 8 },
     },
   },
   cow: {
@@ -127,6 +129,7 @@ export const LIVESTOCK_DEFS: Record<LivestockSpecies, LivestockSpeciesDef> = {
       oakhaven: { itemId: 'root_stew', count: 4, standingGain: 10 },
       ironhold: { itemId: 'iron_ingot', count: 3, standingGain: 10 },
       thornwatch: { itemId: 'roasted_meat', count: 3, standingGain: 8 },
+      saltmere: { itemId: 'sea_bass', count: 3, standingGain: 10 },
     },
   },
   donkey: {
@@ -149,6 +152,7 @@ export const LIVESTOCK_DEFS: Record<LivestockSpecies, LivestockSpeciesDef> = {
       oakhaven: { itemId: 'iron_ingot', count: 3, standingGain: 10 },
       ironhold: { itemId: 'silver_ingot', count: 2, standingGain: 14 },
       thornwatch: { itemId: 'highland_crystal', count: 2, standingGain: 12 },
+      saltmere: { itemId: 'salted_cod', count: 4, standingGain: 12 },
     },
   },
   horse: {
@@ -171,6 +175,7 @@ export const LIVESTOCK_DEFS: Record<LivestockSpecies, LivestockSpeciesDef> = {
       oakhaven: { itemId: 'gold_ingot', count: 1, standingGain: 14 },
       ironhold: { itemId: 'silver_ingot', count: 3, standingGain: 14 },
       thornwatch: { itemId: 'gold_ingot', count: 2, standingGain: 18 },
+      saltmere: { itemId: 'highland_salmon', count: 5, standingGain: 16 },
     },
   },
 };

@@ -128,6 +128,8 @@ export class VillagerRenderer {
           v.activity === 'trade_load_cart' ||
           v.activity === 'market_stock_pickup' ||
           v.activity === 'market_stock_deliver' ||
+          v.activity === 'fish_travel' ||
+          v.activity === 'fish_return' ||
           v.activity === 'guard_fight' ||
           (caveIdFilter === null && Math.hypot(v.targetTx - v.tx, v.targetTy - v.ty) > 0.35));
       const bob = isMoving ? Math.abs(Math.sin(v.walkPhase)) * 1.9 : v.activity === 'cave_mine_inside' ? Math.abs(Math.sin(timeSec * 6.5)) * 1.4 : 0;
@@ -174,10 +176,10 @@ export class VillagerRenderer {
 
       const headY = Math.round(pos.y - 48);
 
-      // 0. Duty Crest for Assigned Ranchers, Traders, Guards & Soldiers
+      // 0. Duty Crest for Assigned Ranchers, Traders, Fishers, Guards & Soldiers
       if (
         v.status === 'resident' &&
-        (v.duty === 'guard' || v.duty === 'soldier' || v.duty === 'rancher' || v.duty === 'trader') &&
+        (v.duty === 'guard' || v.duty === 'soldier' || v.duty === 'rancher' || v.duty === 'trader' || v.duty === 'fisher') &&
         !v.carryItem
       ) {
         const cx = Math.round(pos.x);
@@ -194,11 +196,30 @@ export class VillagerRenderer {
           this.overlayGfx.poly([cx, cy - 5, cx + 5, cy, cx, cy + 5, cx - 5, cy]).fill({ color: PALETTE.ink });
           this.overlayGfx.poly([cx, cy - 3, cx + 3, cy, cx, cy + 3, cx - 3, cy]).fill({ color: 0xeab444 });
           this.overlayGfx.rect(cx - 1, cy - 1, 2, 2).fill({ color: PALETTE.ivory });
+        } else if (v.duty === 'fisher') {
+          this.overlayGfx.poly([cx, cy - 5, cx + 5, cy, cx, cy + 5, cx - 5, cy]).fill({ color: PALETTE.ink });
+          this.overlayGfx.poly([cx, cy - 3, cx + 3, cy, cx, cy + 3, cx - 3, cy]).fill({ color: 0x528c94 });
+          this.overlayGfx.rect(cx - 1, cy - 1, 2, 2).fill({ color: 0x92c8c8 });
         } else {
           this.overlayGfx.rect(cx - 4, cy - 4, 8, 8).fill({ color: PALETTE.ink });
           this.overlayGfx.rect(cx - 3, cy - 3, 6, 6).fill({ color: 0x4678a8 });
           this.overlayGfx.rect(cx - 1, cy - 2, 2, 2).fill({ color: PALETTE.ivory });
         }
+      }
+
+      // 0b. Subtle 1x fishing rod & line when NPC Fisher is actively casting
+      if (caveIdFilter === null && v.activity === 'fish_cast') {
+        const fwdDx = v.facing === 'SE' || v.facing === 'NE' ? 1 : -1;
+        const fwdDy = v.facing === 'NE' || v.facing === 'NW' ? -1 : 1;
+        const hx = Math.round(pos.x + fwdDx * 6);
+        const hy = Math.round(pos.y - 20);
+        const tipX = Math.round(hx + fwdDx * 14);
+        const tipY = Math.round(hy - 8);
+        const bobX = Math.round(tipX + fwdDx * 10);
+        const bobY = Math.round(pos.y + fwdDy * 8 + Math.sin(timeSec * 3 + v.tx) * 1.2);
+        this.overlayGfx.moveTo(hx, hy).lineTo(tipX, tipY).stroke({ color: 0x6e4e38, width: 2 });
+        this.overlayGfx.moveTo(tipX, tipY).lineTo(bobX, bobY).stroke({ color: PALETTE.ivory, width: 1, alpha: 0.85 });
+        this.overlayGfx.rect(bobX - 1, bobY - 1, 3, 3).fill({ color: 0xc24a44 });
       }
 
       // 1. Captive Rescue Beacon (pulsing amber `!` over Elara at NE Bandit Scout Camp)

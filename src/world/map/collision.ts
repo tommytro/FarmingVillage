@@ -9,6 +9,14 @@ export interface PlayerWallColliderRect extends WallColliderRect {
   readonly isOpen?: boolean;
 }
 
+export interface WalkableDockRect {
+  readonly buildingId: string;
+  readonly minTx: number;
+  readonly maxTx: number;
+  readonly minTy: number;
+  readonly maxTy: number;
+}
+
 export interface WorldCollisionContext {
   readonly width: number;
   readonly height: number;
@@ -18,6 +26,18 @@ export interface WorldCollisionContext {
   readonly spawnedProps: readonly SpawnedProp[];
   readonly openGateIds: ReadonlySet<string>;
   readonly playerWallRects?: readonly PlayerWallColliderRect[];
+  readonly walkableDockRects?: readonly WalkableDockRect[];
+}
+
+/** Returns true if tile `(tx, ty)` lies on top of a completed walkable Lake Dock or Harbor Pier */
+export function isPointOnWalkableDock(ctx: WorldCollisionContext, tx: number, ty: number, pad = 0.08): boolean {
+  if (!ctx.walkableDockRects || ctx.walkableDockRects.length === 0) return false;
+  for (const d of ctx.walkableDockRects) {
+    if (tx >= d.minTx - pad && tx <= d.maxTx + pad && ty >= d.minTy - pad && ty <= d.maxTy + pad) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Checks whether the hero is standing beside ANY procedural Pond or Lake shoreline */
@@ -89,33 +109,35 @@ export function resolveWorldMovement(
   let rtx = resolved.x;
   let rty = resolved.y;
 
-  // Smooth organic shoreline collision against every procedural pond & lake
-  for (let step = 0; step < 3; step++) {
-    const ws = sampleProceduralWaterAt(ctx.blueprint.waterBodies, rtx, rty, ctx.blueprint.seedHash);
-    if (!ws.inWater || !ws.body) break;
-    const eps = 0.12;
-    const fx =
-      sampleProceduralWaterAt(ctx.blueprint.waterBodies, rtx + eps, rty, ctx.blueprint.seedHash).field -
-      sampleProceduralWaterAt(ctx.blueprint.waterBodies, rtx - eps, rty, ctx.blueprint.seedHash).field;
-    const fy =
-      sampleProceduralWaterAt(ctx.blueprint.waterBodies, rtx, rty + eps, ctx.blueprint.seedHash).field -
-      sampleProceduralWaterAt(ctx.blueprint.waterBodies, rtx, rty - eps, ctx.blueprint.seedHash).field;
-    let gx = -fx;
-    let gy = -fy;
-    const gl = Math.hypot(gx, gy);
-    if (gl > 0.0001) {
-      gx /= gl;
-      gy /= gl;
-    } else {
-      const dx = rtx - ws.body.centerTx;
-      const dy = rty - ws.body.centerTy;
-      const dl = Math.hypot(dx, dy) || 1;
-      gx = dx / dl;
-      gy = dy / dl;
+  // Smooth organic shoreline collision against every procedural pond & lake (skipped on walkable Lake Docks!)
+  if (!isPointOnWalkableDock(ctx, rtx, rty, 0.12)) {
+    for (let step = 0; step < 3; step++) {
+      const ws = sampleProceduralWaterAt(ctx.blueprint.waterBodies, rtx, rty, ctx.blueprint.seedHash);
+      if (!ws.inWater || !ws.body) break;
+      const eps = 0.12;
+      const fx =
+        sampleProceduralWaterAt(ctx.blueprint.waterBodies, rtx + eps, rty, ctx.blueprint.seedHash).field -
+        sampleProceduralWaterAt(ctx.blueprint.waterBodies, rtx - eps, rty, ctx.blueprint.seedHash).field;
+      const fy =
+        sampleProceduralWaterAt(ctx.blueprint.waterBodies, rtx, rty + eps, ctx.blueprint.seedHash).field -
+        sampleProceduralWaterAt(ctx.blueprint.waterBodies, rtx, rty - eps, ctx.blueprint.seedHash).field;
+      let gx = -fx;
+      let gy = -fy;
+      const gl = Math.hypot(gx, gy);
+      if (gl > 0.0001) {
+        gx /= gl;
+        gy /= gl;
+      } else {
+        const dx = rtx - ws.body.centerTx;
+        const dy = rty - ws.body.centerTy;
+        const dl = Math.hypot(dx, dy) || 1;
+        gx = dx / dl;
+        gy = dy / dl;
+      }
+      const pushDist = Math.max(0.14, (ws.field - ws.body.waterThreshold) * 1.45 + 0.08);
+      rtx += gx * pushDist;
+      rty += gy * pushDist;
     }
-    const pushDist = Math.max(0.14, (ws.field - ws.body.waterThreshold) * 1.45 + 0.08);
-    rtx += gx * pushDist;
-    rty += gy * pushDist;
   }
 
   const pushOutTileRect = (minTx: number, maxTx: number, minTy: number, maxTy: number) => {
@@ -250,4 +272,149 @@ export function findSafeWorldSpawnPosition(
     }
   }
   return resolveWorldMovement(ctx, tx, ty);
+}
+
+/**
+ * Keeps a boarded Rowboat smoothly inside water bounds while sliding cleanly along
+ * shorelines and alongside walkable Lake Docks (so `[Q]` disembarks onto piers seamlessly!).
+ */
+export function resolveBoatMovement(
+  ctx: WorldCollisionContext,
+  targetTx: number,
+  targetTy: number,
+  fromTx?: number,
+  fromTy?: number,
+): { tx: number; ty: number } {
+  const pos = tileToScreen(targetTx, targetTy, 0);
+  const px = Math.max(ctx.cameraBounds.minX + 20, Math.min(ctx.cameraBounds.maxX - 20, pos.x));
+  const py = Math.max(ctx.cameraBounds.minY + 20, Math.min(ctx.cameraBounds.maxY - 20, pos.y));
+  const resolved = screenToTile(px, py, 0);
+  let rtx = resolved.x;
+  let rty = resolved.y;
+
+  // Gently push boat inward toward deeper water if approaching dry shoreline
+  for (let step = 0; step < 3; step++) {
+    const ws = sampleProceduralWaterAt(ctx.blueprint.waterBodies, rtx, rty, ctx.blueprint.seedHash);
+    if (ws.inWater) break;
+    if (!ws.body) {
+      if (fromTx !== undefined && fromTy !== undefined) {
+        rtx = fromTx;
+        rty = fromTy;
+      }
+      break;
+    }
+    const eps = 0.14;
+    const fx =
+      sampleProceduralWaterAt(ctx.blueprint.waterBodies, rtx + eps, rty, ctx.blueprint.seedHash).field -
+      sampleProceduralWaterAt(ctx.blueprint.waterBodies, rtx - eps, rty, ctx.blueprint.seedHash).field;
+    const fy =
+      sampleProceduralWaterAt(ctx.blueprint.waterBodies, rtx, rty + eps, ctx.blueprint.seedHash).field -
+      sampleProceduralWaterAt(ctx.blueprint.waterBodies, rtx, rty - eps, ctx.blueprint.seedHash).field;
+    let gx = fx;
+    let gy = fy;
+    const gl = Math.hypot(gx, gy);
+    if (gl > 0.0001) {
+      gx /= gl;
+      gy /= gl;
+    } else {
+      const dx = ws.body.centerTx - rtx;
+      const dy = ws.body.centerTy - rty;
+      const dl = Math.hypot(dx, dy) || 1;
+      gx = dx / dl;
+      gy = dy / dl;
+    }
+    const pushDist = Math.max(0.12, (ws.body.waterThreshold - ws.field) * 1.4 + 0.08);
+    rtx += gx * pushDist;
+    rty += gy * pushDist;
+  }
+
+  // Keep boat alongside (never clipped beneath) completed walkable Lake Docks
+  if (ctx.walkableDockRects && ctx.walkableDockRects.length > 0) {
+    const pad = 0.15;
+    for (const d of ctx.walkableDockRects) {
+      const minTx = d.minTx - pad;
+      const maxTx = d.maxTx + pad;
+      const minTy = d.minTy - pad;
+      const maxTy = d.maxTy + pad;
+      if (rtx > minTx && rtx < maxTx && rty > minTy && rty < maxTy) {
+        const dLeft = rtx - minTx;
+        const dRight = maxTx - rtx;
+        const dTop = rty - minTy;
+        const dBot = maxTy - rty;
+        const m = Math.min(dLeft, dRight, dTop, dBot);
+        if (m === dLeft) rtx = minTx;
+        else if (m === dRight) rtx = maxTx;
+        else if (m === dTop) rty = minTy;
+        else rty = maxTy;
+      }
+    }
+  }
+
+  // Final safety: never strand the boat on dry land if a dock pushed it out of water
+  const finalCheck = sampleProceduralWaterAt(ctx.blueprint.waterBodies, rtx, rty, ctx.blueprint.seedHash);
+  if (!finalCheck.inWater && fromTx !== undefined && fromTy !== undefined) {
+    return { tx: fromTx, ty: fromTy };
+  }
+  return { tx: rtx, ty: rty };
+}
+
+/**
+ * Finds the nearest safe disembark tile for a Rowboat: prioritizes nearby completed Lake Docks
+ * (`onDock: true`), otherwise spirals outward for safe walkable shoreline ground.
+ */
+export function findSafeDisembarkTile(
+  ctx: WorldCollisionContext,
+  boatTx: number,
+  boatTy: number,
+  maxRadius = 3.4,
+): { tx: number; ty: number; onDock: boolean } | null {
+  if (ctx.walkableDockRects && ctx.walkableDockRects.length > 0) {
+    let bestDock: { tx: number; ty: number; dist: number } | null = null;
+    for (const d of ctx.walkableDockRects) {
+      const candTx = Math.max(d.minTx + 0.35, Math.min(d.maxTx - 0.35, boatTx));
+      const candTy = Math.max(d.minTy + 0.35, Math.min(d.maxTy - 0.35, boatTy));
+      const dist = Math.hypot(candTx - boatTx, candTy - boatTy);
+      if (dist <= maxRadius && (!bestDock || dist < bestDock.dist)) {
+        bestDock = { tx: candTx, ty: candTy, dist };
+      }
+    }
+    if (bestDock) return { tx: bestDock.tx, ty: bestDock.ty, onDock: true };
+  }
+
+  for (let r = 0.4; r <= maxRadius; r += 0.35) {
+    for (let i = 0; i < 20; i++) {
+      const a = (i / 20) * Math.PI * 2;
+      const candTx = boatTx + Math.cos(a) * r;
+      const candTy = boatTy + Math.sin(a) * r;
+      const ws = sampleProceduralWaterAt(ctx.blueprint.waterBodies, candTx, candTy, ctx.blueprint.seedHash);
+      if (ws.inWater) continue;
+      if (!isWorldPositionBlockedForSpawn(ctx, candTx, candTy)) {
+        return { tx: candTx, ty: candTy, onDock: false };
+      }
+    }
+  }
+  return null;
+}
+
+/** Validates launching a Rowboat from the Quickbar onto shoreline or dock-adjacent water */
+export function validateBoatLaunchOnMap(
+  ctx: WorldCollisionContext,
+  worldX: number,
+  worldY: number,
+  playerTx: number,
+  playerTy: number,
+): { valid: boolean; reason: string; tx: number; ty: number; waterBodyId: string } {
+  const t = screenToTile(worldX, worldY, 0);
+  const dist = Math.hypot(t.x - playerTx, t.y - playerTy);
+  if (dist > 4.8) {
+    return { valid: false, reason: 'Move closer to the water to launch a Rowboat', tx: t.x, ty: t.y, waterBodyId: '' };
+  }
+  const ws = sampleProceduralWaterAt(ctx.blueprint.waterBodies, t.x, t.y, ctx.blueprint.seedHash);
+  if (!ws.inWater || !ws.body) {
+    return { valid: false, reason: 'Click Pond or Lake water to launch your Rowboat', tx: t.x, ty: t.y, waterBodyId: '' };
+  }
+  if (isPointOnWalkableDock(ctx, t.x, t.y, 0.05)) {
+    return { valid: false, reason: 'Launch in open water beside the Lake Dock', tx: t.x, ty: t.y, waterBodyId: ws.body.id };
+  }
+  return { valid: true, reason: 'Ready to launch Rowboat', tx: t.x, ty: t.y, waterBodyId: ws.body.id };
 }

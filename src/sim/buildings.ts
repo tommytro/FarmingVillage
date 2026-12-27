@@ -32,7 +32,9 @@ export type BuildingDefId =
   | 'granary'
   | 'market_chest'
   | 'trade_cart'
+  | 'trade_ship'
   | 'paved_road'
+  | 'lake_dock'
   | 'chicken_coop'
   | 'livestock_barn'
   | 'horse_stable';
@@ -71,7 +73,9 @@ export interface BuildingTierDef {
     | 'granary'
     | 'marketChest'
     | 'tradeCart'
+    | 'tradeShip'
     | 'pavedRoad'
+    | 'lakeDock'
     | 'chickenCoop'
     | 'livestockBarn'
     | 'horseStable';
@@ -709,6 +713,41 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
       },
     ],
   },
+  trade_ship: {
+    id: 'trade_ship',
+    category: 'economy',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: 'Merchant Trade Ship Keel Plan',
+        description: 'Ocean-moored keel frame placed in Ocean water beside a built Harbor Dock.',
+        footprintTiles: { w: 2, h: 2 },
+        exteriorPropKind: 'tradeShip',
+        perks: ['50-unit sea cargo hold · Zero land bandit ambush risk'],
+      },
+      {
+        tier: 1,
+        name: 'Coastal Merchant Ship',
+        description:
+          'Sturdy Highland sailing cog moored off your Ocean Dock. Carries up to 50 goods at 1.65× speed along Ocean Sea Lanes without needing draft animals or risking land bandit ambushes.',
+        footprintTiles: { w: 2, h: 2 },
+        exteriorPropKind: 'tradeShip',
+        maxHp: 220,
+        upgradeCost: [
+          { itemId: 'timber_log', count: 18 },
+          { itemId: 'iron_ingot', count: 4 },
+          { itemId: 'wool_fleece', count: 6 },
+        ],
+        buildWorkRequired: 10,
+        perks: [
+          '50-unit cargo hold — no Horses or Donkeys required',
+          '1.65× sailing speed to Oakhaven & Saltmere Harbor Piers',
+          'Immune to land bandit camp ambushes (rare Sea Privateers only)',
+        ],
+      },
+    ],
+  },
   paved_road: {
     id: 'paved_road',
     category: 'infrastructure',
@@ -736,6 +775,61 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
           '100% walkable baked cobblestone path',
           '+30% movement speed for hero & villagers',
           'Counts toward Village / Town / City milestones',
+        ],
+      },
+    ],
+  },
+  lake_dock: {
+    id: 'lake_dock',
+    category: 'infrastructure',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: 'Timber Lake Dock Plan',
+        description: 'Staked pier foundation straddling a Pond or Lake shoreline for fishing & boat mooring.',
+        footprintTiles: { w: 3, h: 2 },
+        exteriorPropKind: 'lakeDock',
+        perks: ['Walk out over water · Boosts fishing bites & boat mooring'],
+      },
+      {
+        tier: 1,
+        name: 'Timber Lake Dock',
+        description:
+          'Weathered oak plank pier extending out over Highland waters. Walkable deck for faster fishing (+20%), Highland Salmon odds, mooring Rowboats & NPC Fisher stationing.',
+        footprintTiles: { w: 3, h: 2 },
+        exteriorPropKind: 'lakeDock',
+        maxHp: 180,
+        upgradeCost: [
+          { itemId: 'timber_log', count: 12 },
+          { itemId: 'rough_stone', count: 4 },
+          { itemId: 'iron_ore', count: 2 },
+        ],
+        buildWorkRequired: 8,
+        perks: [
+          'Walk out directly over water · Moor Rowboats alongside',
+          '+20% faster fishing bites & boosted Highland Salmon odds',
+          'Upgrades to Highland Harbor Pier (18-slot Tackle Crate)',
+        ],
+      },
+      {
+        tier: 2,
+        name: 'Highland Harbor Pier',
+        description:
+          'Reinforced timber-and-stone harbor pier with a built-in 18-slot Tackle & Fish Crate, +35% faster fishing bites, and superior Silver Lake Pike odds.',
+        footprintTiles: { w: 3, h: 2 },
+        exteriorPropKind: 'lakeDock',
+        maxHp: 280,
+        upgradeCost: [
+          { itemId: 'timber_log', count: 16 },
+          { itemId: 'rough_stone', count: 10 },
+          { itemId: 'iron_ingot', count: 4 },
+        ],
+        buildWorkRequired: 12,
+        perks: [
+          'Built-in 18-slot Tackle & Fish Crate (Town Storage linked)',
+          '+35% faster fishing bites & strong Silver Lake Pike odds',
+          'Fishers prefer Harbor Piers & deposit catches directly',
         ],
       },
     ],
@@ -903,7 +997,11 @@ export function isDefenseBuilding(defId: BuildingDefId): boolean {
 }
 
 export function isDemolishableBuilding(defId: BuildingDefId): boolean {
-  return isDefenseBuilding(defId) || defId === 'trade_cart';
+  return isDefenseBuilding(defId) || defId === 'trade_cart' || defId === 'trade_ship';
+}
+
+export function isWaterBuilding(defId: BuildingDefId): boolean {
+  return defId === 'trade_ship';
 }
 
 export function isGateBuilding(defId: BuildingDefId): boolean {
@@ -925,6 +1023,30 @@ export function isWalkableTrap(defId: BuildingDefId): boolean {
 
 export function isWalkableRoad(defId: BuildingDefId): boolean {
   return defId === 'paved_road';
+}
+
+export function isWalkableDock(defId: BuildingDefId): boolean {
+  return defId === 'lake_dock';
+}
+
+export function getDockChestId(buildingId: string): string {
+  return `dock-chest-${buildingId}`;
+}
+
+export function isPointOnActiveDock(
+  tx: number,
+  ty: number,
+  buildings: BuildingManager,
+): BuildingInstance | null {
+  for (const b of buildings.getAll()) {
+    if (b.defId !== 'lake_dock' || b.tier < 1 || b.state !== 'active') continue;
+    const tier = buildings.getCurrentTierDef(b);
+    const { w, h } = getOrientedFootprint(b.defId, tier, b.facing);
+    if (tx >= b.tx - 0.15 && tx <= b.tx + w + 0.15 && ty >= b.ty - 0.15 && ty <= b.ty + h + 0.15) {
+      return b;
+    }
+  }
+  return null;
 }
 
 export function getBuildingBedInfo(
@@ -971,6 +1093,36 @@ export function getActiveTradeCartBuildings(buildings: BuildingManager): Buildin
   return list;
 }
 
+export function getActiveTradeShipBuildings(buildings: BuildingManager): BuildingInstance[] {
+  const list: BuildingInstance[] = [];
+  for (const b of buildings.getAll()) {
+    if (b.defId !== 'trade_ship' || b.tier < 1 || b.state === 'building' || b.state === 'supplying') continue;
+    if (buildings.getBuildingHp(b) > 0) list.push(b);
+  }
+  return list;
+}
+
+export function getActiveOceanDockBuildings(
+  buildings: BuildingManager,
+  isOceanTile: (tx: number, ty: number) => boolean,
+): BuildingInstance[] {
+  const list: BuildingInstance[] = [];
+  for (const b of buildings.getAll()) {
+    if (b.defId !== 'lake_dock' || b.tier < 1 || b.state !== 'active') continue;
+    if (buildings.getBuildingHp(b) <= 0) continue;
+    const tier = buildings.getCurrentTierDef(b);
+    const { w, h } = getOrientedFootprint(b.defId, tier, b.facing);
+    let touchesOcean = false;
+    for (let dy = -0.5; dy <= h + 0.5 && !touchesOcean; dy += 1) {
+      for (let dx = -0.5; dx <= w + 0.5 && !touchesOcean; dx += 1) {
+        if (isOceanTile(b.tx + dx, b.ty + dy)) touchesOcean = true;
+      }
+    }
+    if (touchesOcean) list.push(b);
+  }
+  return list;
+}
+
 export function getActiveGranaryCount(buildings: BuildingManager): number {
   let count = 0;
   for (const b of buildings.getAll()) {
@@ -996,7 +1148,7 @@ export function getOrientedFootprint(
   tierDef: BuildingTierDef,
   facing: BuildingFacing,
 ): { w: number; h: number } {
-  if (isWallOrGateBuilding(defId) && facing === 'SW') {
+  if ((isWallOrGateBuilding(defId) || defId === 'lake_dock') && facing === 'SW') {
     return { w: tierDef.footprintTiles.h, h: tierDef.footprintTiles.w };
   }
   return { w: tierDef.footprintTiles.w, h: tierDef.footprintTiles.h };

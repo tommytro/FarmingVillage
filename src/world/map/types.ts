@@ -63,6 +63,8 @@ export interface PropDef {
     | 'granary'
     | 'marketChest'
     | 'tradeCart'
+    | 'tradeShip'
+    | 'lakeDock'
     | 'pavedRoad'
     | 'chickenCoop'
     | 'livestockBarn'

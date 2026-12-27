@@ -2867,3 +2867,94 @@ body {
 .inv-equip-stats strong {
   color: var(--ivory);
 }
+
+/* Fishing HUD Overlay (compact pixel bar above Quickbar) */
+.fishing-hud {
+  position: fixed;
+  left: 50%;
+  bottom: 84px;
+  transform: translateX(-50%);
+  min-width: 300px;
+  padding: 7px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+  z-index: 65;
+}
+
+.fishing-hud-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11px;
+}
+
+.fishing-phase-badge {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--ivory);
+}
+
+.fishing-phase-badge[data-phase='biting'] {
+  color: #f6d878;
+}
+
+.fishing-phase-badge[data-phase='reeling'] {
+  color: #92c8c8;
+}
+
+.fishing-hint {
+  color: var(--parchment-dim);
+  font-size: 10px;
+}
+
+.fishing-track-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fishing-reel-bar {
+  position: relative;
+  height: 14px;
+  background: #1e2024;
+  border: 2px solid #585856;
+  overflow: hidden;
+}
+
+.fishing-sweet-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(114, 164, 76, 0.55);
+  border-left: 2px solid #b0d676;
+  border-right: 2px solid #b0d676;
+}
+
+.fishing-sweet-zone.locked {
+  background: rgba(152, 196, 98, 0.85);
+}
+
+.fishing-fish-pip {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  width: 8px;
+  transform: translateX(-50%);
+  background: #eab444;
+  border: 1px solid #1e2024;
+}
+
+.fishing-progress-bar {
+  height: 6px;
+  background: #1e2024;
+  border: 1px solid #585856;
+}
+
+.fishing-progress-fill {
+  height: 100%;
+  background: #72a44c;
+  width: 28%;
+}

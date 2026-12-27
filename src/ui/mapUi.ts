@@ -6,6 +6,7 @@ import { BUILDING_DEFS, isDefenseBuilding, type BuildingManager } from '../sim/b
 import type { DiplomacyManager } from '../sim/diplomacy';
 import { ENEMY_DEFS, type EnemyManager } from '../sim/enemies';
 import { getCropStage, type FarmManager } from '../sim/farming';
+import type { FishingManager } from '../sim/fishing';
 import { LIVESTOCK_DEFS, type LivestockManager } from '../sim/livestock';
 import type { DroppedPackRecord } from '../sim/playerStats';
 import type { RaidManager } from '../sim/raids';
@@ -54,6 +55,7 @@ export interface MapSnapshot {
   enemies?: EnemyManager;
   diplomacy?: DiplomacyManager;
   livestock?: LivestockManager;
+  fishing?: FishingManager;
 }
 
 export interface MapUiCallbacks {
@@ -365,12 +367,24 @@ export class MapUi {
           ctx.fillRect(cx, cy, step, step);
           continue;
         }
-        // Render exact organic shape of EVERY procedural Pond & Highland Lake inside revealed region!
+        // Render exact organic shape of every Pond, Highland Lake & Ocean Coastline inside revealed region!
         const ws = sampleProceduralWaterAt(snap.waterBodies, tile.x, tile.y, snap.seedHash);
         if (ws.inWater) {
-          ctx.fillStyle = isWinter ? '#BFD4E0' : ws.depth > 0.5 ? '#356878' : '#528C94';
+          if (ws.body?.kind === 'ocean') {
+            ctx.fillStyle = isWinter
+              ? ws.depth < 0.22
+                ? '#BFD4E0'
+                : '#234464'
+              : ws.depth > 0.55
+                ? '#2A4C72'
+                : ws.depth > 0.14
+                  ? '#3D7583'
+                  : '#92C8C8';
+          } else {
+            ctx.fillStyle = isWinter ? '#BFD4E0' : ws.depth > 0.5 ? '#356878' : '#528C94';
+          }
         } else if (ws.inShore) {
-          ctx.fillStyle = isWinter ? '#AEB8BE' : '#8E8C7E';
+          ctx.fillStyle = ws.body?.kind === 'ocean' ? (isWinter ? '#C0C8CE' : '#D8CCA4') : isWinter ? '#AEB8BE' : '#8E8C7E';
         } else {
           const gKind = snap.sampleGroundAtWorld(wx, wy);
           ctx.fillStyle = groundColors[gKind];
@@ -447,6 +461,7 @@ export class MapUi {
       const isActiveFort =
         inst.defId === 'watchtower' || inst.defId === 'ballista_tower' || inst.defId === 'guard_post';
       const isCivic = inst.defId === 'blacksmith_forge' || inst.defId === 'granary';
+      const isDock = inst.defId === 'lake_dock';
       const isRoad = inst.defId === 'paved_road';
       const isDamaged = inst.state === 'damaged' || hp < maxHp;
       if (isRoad && inst.state === 'active' && inst.tier >= 1) {
@@ -458,17 +473,19 @@ export class MapUi {
       ctx.fillRect(x - 5, y - 5, 10, 10);
       ctx.fillStyle = isDamaged
         ? '#C24A44'
-        : isCivic
-          ? '#EAB444'
-          : isActiveFort
-            ? '#4678A8'
-            : isDef
-              ? '#9E9C8E'
-              : inst.state === 'active'
-                ? '#D6886E'
-                : '#EAB444';
+        : isDock
+          ? '#528C94'
+          : isCivic
+            ? '#EAB444'
+            : isActiveFort
+              ? '#4678A8'
+              : isDef
+                ? '#9E9C8E'
+                : inst.state === 'active'
+                  ? '#D6886E'
+                  : '#EAB444';
       ctx.fillRect(x - 4, y - 4, 8, 8);
-      ctx.fillStyle = isCivic ? '#3A2522' : isActiveFort ? '#F5F2E0' : isDef ? '#5C3C32' : '#F5F2E0';
+      ctx.fillStyle = isDock ? '#92C8C8' : isCivic ? '#3A2522' : isActiveFort ? '#F5F2E0' : isDef ? '#5C3C32' : '#F5F2E0';
       ctx.fillRect(x - 2, y - 2, 4, 3);
 
       this.hitTargets.push({
@@ -505,6 +522,58 @@ export class MapUi {
       ctx.lineWidth = 1;
       ctx.stroke();
       ctx.restore();
+    }
+
+    // 5c. Active Fishing Ripple Spots & Launched Rowboats (revealed from fog)
+    if (snap.fishing) {
+      for (const sp of snap.fishing.spots) {
+        if (!sp.active || !this.mapState.isTileRevealed(sp.tx, sp.ty)) continue;
+        const scr = tileToScreen(sp.tx, sp.ty, 0);
+        const pt = this.worldToCanvas(scr.x, scr.y);
+        const x = Math.round(pt.x);
+        const y = Math.round(pt.y);
+        ctx.fillStyle = '#92C8C8';
+        ctx.fillRect(x - 2, y - 2, 4, 4);
+        this.hitTargets.push({
+          x,
+          y,
+          radius: 7,
+          title: sp.waterKind === 'lake' && sp.depth >= 0.36 ? 'Deep Lake Fishing Spot' : 'Active Fishing Spot',
+          detail: 'Rippling fish shoal — faster bites & rare Salmon / Pike odds!',
+        });
+      }
+      for (const b of snap.fishing.boats) {
+        if (!this.mapState.isTileRevealed(b.tx, b.ty)) continue;
+        const scr = tileToScreen(b.tx, b.ty, 0);
+        const pt = this.worldToCanvas(scr.x, scr.y);
+        const x = Math.round(pt.x);
+        const y = Math.round(pt.y);
+        ctx.fillStyle = '#1E2024';
+        ctx.beginPath();
+        ctx.moveTo(x, y - 5);
+        ctx.lineTo(x + 5, y);
+        ctx.lineTo(x, y + 5);
+        ctx.lineTo(x - 5, y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#4678A8';
+        ctx.beginPath();
+        ctx.moveTo(x, y - 3);
+        ctx.lineTo(x + 3, y);
+        ctx.lineTo(x, y + 3);
+        ctx.lineTo(x - 3, y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#F5F2E0';
+        ctx.fillRect(x - 1, y - 1, 2, 2);
+        this.hitTargets.push({
+          x,
+          y,
+          radius: 8,
+          title: b.name,
+          detail: snap.fishing.boardedBoatId === b.id ? 'Currently rowing' : 'Moored Rowboat — press E nearby to board',
+        });
+      }
     }
 
     // 6. Placed Overworld Wooden Storage Chests & Bandit Camp/Fortress Treasure Chests (hidden under fog until revealed!)
@@ -548,48 +617,80 @@ export class MapUi {
       this.drawPoiMarker(ctx, poi, snap.diplomacy);
     }
 
-    // 7b. Live Trade Caravans traveling along highways
+    // 7b. Ocean Sea Lanes & Live Trade Caravans / Merchant Ships
     if (snap.diplomacy) {
+      for (const spec of snap.diplomacy.getCitySpecs()) {
+        if (!spec.isCoastal || !spec.seaRoute || spec.seaRoute.length < 2) continue;
+        if (!this.mapState.isTileRevealed(spec.centerTx, spec.centerTy)) continue;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(146, 200, 200, 0.55)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        for (let si = 0; si < spec.seaRoute.length; si++) {
+          const wp = spec.seaRoute[si];
+          const wScr = tileToScreen(wp.tx, wp.ty, 0);
+          const wPt = this.worldToCanvas(wScr.x, wScr.y);
+          if (si === 0) ctx.moveTo(wPt.x, wPt.y);
+          else ctx.lineTo(wPt.x, wPt.y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
       for (const c of snap.diplomacy.caravans) {
         const cScr = tileToScreen(c.tx, c.ty, 0);
         const cPt = this.worldToCanvas(cScr.x, cScr.y);
         const cx = Math.round(cPt.x);
         const cy = Math.round(cPt.y);
+        const isSea = c.transportMode === 'sea';
         ctx.fillStyle = '#1E2024';
         ctx.beginPath();
-        ctx.moveTo(cx, cy - 5);
-        ctx.lineTo(cx + 5, cy);
-        ctx.lineTo(cx, cy + 5);
-        ctx.lineTo(cx - 5, cy);
+        ctx.moveTo(cx, cy - (isSea ? 6 : 5));
+        ctx.lineTo(cx + (isSea ? 6 : 5), cy);
+        ctx.lineTo(cx, cy + (isSea ? 6 : 5));
+        ctx.lineTo(cx - (isSea ? 6 : 5), cy);
         ctx.closePath();
         ctx.fill();
         ctx.fillStyle = c.underAmbush
           ? '#FF4E48'
-          : c.direction === 'inter_city'
-            ? '#62D4FF'
-            : c.direction === 'outgoing'
-              ? '#62F28A'
-              : '#F6D878';
+          : isSea
+            ? '#4678A8'
+            : c.direction === 'inter_city'
+              ? '#62D4FF'
+              : c.direction === 'outgoing'
+                ? '#62F28A'
+                : '#F6D878';
         ctx.beginPath();
-        ctx.moveTo(cx, cy - 3);
-        ctx.lineTo(cx + 3, cy);
-        ctx.lineTo(cx, cy + 3);
-        ctx.lineTo(cx - 3, cy);
+        ctx.moveTo(cx, cy - (isSea ? 4 : 3));
+        ctx.lineTo(cx + (isSea ? 4 : 3), cy);
+        ctx.lineTo(cx, cy + (isSea ? 4 : 3));
+        ctx.lineTo(cx - (isSea ? 4 : 3), cy);
         ctx.closePath();
         ctx.fill();
+        if (isSea) {
+          ctx.fillStyle = '#F5F2E0';
+          ctx.fillRect(cx - 1, cy - 2, 2, 3);
+        }
 
-        const cartText = c.cartBuildingIds && c.cartBuildingIds.length > 0 ? `${c.cartBuildingIds.length} Cart${c.cartBuildingIds.length === 1 ? '' : 's'}` : '';
-        const haulText = c.handPushed
-          ? 'Hand-Pushed'
-          : `${c.packDonkeys ?? 0} Donkey / ${c.draftHorses ?? 0} Horse`;
+        const cartText = isSea
+          ? 'Merchant Ship'
+          : c.cartBuildingIds && c.cartBuildingIds.length > 0
+            ? `${c.cartBuildingIds.length} Cart${c.cartBuildingIds.length === 1 ? '' : 's'}`
+            : '';
+        const haulText = isSea
+          ? 'Ocean Sea Route'
+          : c.handPushed
+            ? 'Hand-Pushed'
+            : `${c.packDonkeys ?? 0} Donkey / ${c.draftHorses ?? 0} Horse`;
         const escText = c.escorts && c.escorts.length > 0 ? ` · ${c.escorts.length} Escort${c.escorts.length === 1 ? '' : 's'}` : '';
         const cargoText = c.cargo.map((it) => `${it.count}× ${it.itemId.replace(/_/g, ' ')}`).join(', ');
+        const noun = isSea ? 'Merchant Ship' : 'Caravan';
         const baseTitle =
           c.direction === 'inter_city'
-            ? `${c.cityName} → ${c.destCityId ?? ''} Trade Caravan`
+            ? `${c.cityName} → ${c.destCityId ?? ''} ${noun}`
             : c.direction === 'outgoing'
-              ? `${c.driverName ? `${c.driverName}'s ` : 'Village '}Caravan → ${c.cityName}`
-              : `${c.cityName} ${c.isSurplusPeddler ? 'Surplus Caravan' : 'Delivery Caravan'}`;
+              ? `${c.driverName ? `${c.driverName}'s ` : 'Village '}${noun} → ${c.cityName}`
+              : `${c.cityName} ${c.isSurplusPeddler ? `Surplus ${noun}` : `Delivery ${noun}`}`;
         this.hitTargets.push({
           x: cx,
           y: cy,

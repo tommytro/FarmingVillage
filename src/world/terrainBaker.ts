@@ -323,7 +323,37 @@ export class ForestTerrainStreamer {
         let b: number;
 
         if (ws && ws.inWater) {
-          if (ws.depth < 0.065) {
+          const isOcean = ws.body?.kind === 'ocean';
+          if (isOcean) {
+            if (ws.depth < 0.045) {
+              // Warm sunlit surf break separating beach from sea
+              r = season === 'winter' ? 216 : 196;
+              g = season === 'winter' ? 230 : 226;
+              b = season === 'winter' ? 238 : 224;
+            } else if (ws.depth < 0.13) {
+              // Bright foaming coastal wave crest
+              r = season === 'winter' ? 214 : 158;
+              g = season === 'winter' ? 230 : 210;
+              b = season === 'winter' ? 238 : 214;
+            } else {
+              [r, g, b] = sampleWrapped(this.waterSrc, wx, wy);
+              if (season === 'winter' && ws.depth < 0.22) {
+                // Only shallow coastal surf freezes in Winter; deep Ocean stays navigable year-round!
+                const t = 0.54;
+                r = Math.round(r * (1 - t) + 194 * t);
+                g = Math.round(g * (1 - t) + 220 * t);
+                b = Math.round(b * (1 - t) + 232 * t);
+              } else {
+                const deepT = Math.min(0.68, Math.max(0, (ws.depth - 0.16) * 0.72));
+                const targetR = season === 'winter' ? 32 : 34;
+                const targetG = season === 'winter' ? 60 : 70;
+                const targetB = season === 'winter' ? 92 : 102;
+                r = Math.round(r * (1 - deepT) + targetR * deepT);
+                g = Math.round(g * (1 - deepT) + targetG * deepT);
+                b = Math.round(b * (1 - deepT) + targetB * deepT);
+              }
+            }
+          } else if (ws.depth < 0.065) {
             // Crisp dark sunken embankment edge separating rocky bank from water surface
             r = 30;
             g = 32;
@@ -357,8 +387,14 @@ export class ForestTerrainStreamer {
             }
           }
         } else if (ws && ws.inShore) {
-          // Hand-painted wet pebble & sandy embankment surrounding every procedural pond & lake
+          // Hand-painted wet pebble & sandy embankment surrounding ponds, lakes & ocean beaches
           [r, g, b] = sampleWrapped(this.waterShoreSrc, wx, wy);
+          if (ws.body?.kind === 'ocean' && season !== 'winter') {
+            // Warm sunlit golden Highland beach sand blend
+            r = Math.round(r * 0.45 + 216 * 0.55);
+            g = Math.round(g * 0.45 + 204 * 0.55);
+            b = Math.round(b * 0.45 + 164 * 0.55);
+          }
           if (season === 'winter') {
             const lum = 0.299 * r + 0.587 * g + 0.114 * b;
             r = Math.round(lum * 0.55 + 214 * 0.45);

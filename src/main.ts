@@ -10,6 +10,7 @@ import {
   BUILDING_DEFS,
   BuildingManager,
   getActiveGranaryCount,
+  getDockChestId,
   getGranaryChestId,
   getMarketChestId,
   getOrientedFootprint,
@@ -24,6 +25,7 @@ import { DefenseCombatSystem } from './sim/defenseCombat';
 import { DiplomacyManager } from './sim/diplomacy';
 import { EnemyManager, type RaidCombatContext } from './sim/enemies';
 import { FarmManager, isCropSeedItem, WATERING_CAN_MAX_CHARGES } from './sim/farming';
+import { FISH_SPECIES, FishingManager } from './sim/fishing';
 import { PlayerInventory, QUICKBAR_SIZE } from './sim/inventory';
 import { getItemDef, ITEM_DEFS, type ItemId } from './sim/items';
 import { isFeedItemForSpecies, LIVESTOCK_DEFS, LivestockManager } from './sim/livestock';
@@ -49,6 +51,7 @@ import { BuildingUi } from './ui/buildingUi';
 import { BuildMenuUi } from './ui/buildMenuUi';
 import { CraftingUi } from './ui/craftingUi';
 import { DiplomacyUi } from './ui/diplomacyUi';
+import { FishingUi } from './ui/fishingUi';
 import { PrototypeHud } from './ui/hud';
 import { InventoryUi } from './ui/inventoryUi';
 import { LivestockUi } from './ui/livestockUi';
@@ -60,6 +63,7 @@ import { VillageUi } from './ui/villageUi';
 import { CaveScene } from './world/caveScene';
 import { DiplomacyRenderer } from './world/diplomacyRenderer';
 import { EnemyRenderer } from './world/enemyRenderer';
+import { FishingRenderer } from './world/fishingRenderer';
 import { LivestockRenderer } from './world/livestockRenderer';
 import { VillagerRenderer } from './world/villagerRenderer';
 import { EnvironmentSystem, type TimePreset, type WeatherKind } from './world/environment';
@@ -139,10 +143,12 @@ async function bootstrap(): Promise<void> {
   const enemyRenderer = new EnemyRenderer(atlas, world.objectLayer);
   const villagers = new VillagerManager(currentBlueprint.captiveSpawn);
   const villagerRenderer = new VillagerRenderer(atlas, world.objectLayer);
-  const diplomacy = new DiplomacyManager(currentBlueprint.neighborCities);
+  const diplomacy = new DiplomacyManager(currentBlueprint.neighborCities, currentBlueprint.ocean);
   const diplomacyRenderer = new DiplomacyRenderer(atlas, world.objectLayer);
   const livestock = new LivestockManager(currentBlueprint.wildAnimalSpawns);
   const livestockRenderer = new LivestockRenderer(atlas, world.objectLayer);
+  const fishing = new FishingManager(currentBlueprint.waterBodies, currentBlueprint.seedHash);
+  const fishingRenderer = new FishingRenderer(atlas, world.objectLayer);
   const raids = new RaidManager();
   const defenseCombat = new DefenseCombatSystem();
   let droppedPacks: DroppedPackRecord[] = [];
@@ -283,6 +289,7 @@ async function bootstrap(): Promise<void> {
     villagerRenderer.reattachToLayer(world.objectLayer);
     diplomacyRenderer.reattachToLayer(world.objectLayer);
     livestockRenderer.reattachToLayer(world.objectLayer);
+    fishingRenderer.reattachToLayer(world.objectLayer);
     if (activeScene === 'overworld') {
       camera.setWorldBounds(world.cameraBounds);
       if (!world.shadowLayer.children.includes(player.shadowSprite)) {
@@ -316,6 +323,7 @@ async function bootstrap(): Promise<void> {
   let diplomacyUi!: DiplomacyUi;
   let livestockUi!: LivestockUi;
   let skillTreeUi!: SkillTreeUi;
+  const fishingUi = new FishingUi(hudEl);
   hud = new PrototypeHud(hudEl, {
     onSeasonChange: setSeason,
     onTimePreset: setTimePreset,
@@ -382,6 +390,33 @@ async function bootstrap(): Promise<void> {
       livestock.sanitizePositions((tx, ty) => world.findSafeSpawnPosition(tx, ty));
       saveWorldToSlot('autosave');
       inventoryUi.showToast(`Spawned debug herd (${spawned.length} adults: Chicken, Sheep, Cow, Donkey, Horse)!`);
+    },
+    onDebugSpawnFishing: () => {
+      if (inventory.getTotalCount('wooden_fishing_rod') === 0) {
+        inventory.addItem('wooden_fishing_rod', 1);
+      }
+      if (inventory.getTotalCount('wooden_rowboat') === 0) {
+        inventory.addItem('wooden_rowboat', 1);
+      }
+      const boat = fishing.spawnDebugBoat(currentBlueprint.waterBodies, currentBlueprint.seedHash, player.tx, player.ty);
+      saveWorldToSlot('autosave');
+      inventoryUi.showToast(
+        boat
+          ? `Granted Fishing Rod & launched ${boat.name} in the nearest pond/lake!`
+          : 'Granted Woodland Fishing Rod & Highland Rowboat!',
+      );
+    },
+    onDebugGoCoast: () => {
+      if (!currentBlueprint.ocean) {
+        inventoryUi.showToast('No Ocean coastline in this world.');
+        return;
+      }
+      if (inventory.getTotalCount('wooden_fishing_rod') === 0) inventory.addItem('wooden_fishing_rod', 1);
+      if (inventory.getTotalCount('wooden_rowboat') === 0) inventory.addItem('wooden_rowboat', 1);
+      const safe = world.findSafeSpawnPosition(currentBlueprint.ocean.villageCoveTx, currentBlueprint.ocean.villageCoveTy, 6);
+      player.teleportTo(safe.tx, safe.ty, 'SE');
+      saveWorldToSlot('autosave');
+      inventoryUi.showToast('Arrived at the Ocean Cove beach! Build a Lake Dock & Merchant Ship to sail sea routes.');
     },
   });
 
@@ -611,13 +646,21 @@ async function bootstrap(): Promise<void> {
       },
       getDemolishLockReason: (buildingId) => {
         const inst = buildings.get(buildingId);
-        return inst?.defId === 'trade_cart' ? diplomacy.getCartDemolishBlockReason(buildingId) : null;
+        return inst?.defId === 'trade_cart'
+          ? diplomacy.getCartDemolishBlockReason(buildingId)
+          : inst?.defId === 'trade_ship' && diplomacy.isShipInUse(buildingId)
+            ? 'Cannot demolish a Merchant Ship while it is queued or sailing on a Sea Route!'
+            : null;
       },
       onDemolishBuilding: (buildingId) => {
         const inst = buildings.get(buildingId);
         const name = inst ? buildings.getCurrentTierDef(inst).name : 'structure';
         const res = buildings.demolishBuilding(buildingId, inventory, (b) =>
-          b.defId === 'trade_cart' ? diplomacy.getCartDemolishBlockReason(b.id) : null,
+          b.defId === 'trade_cart'
+            ? diplomacy.getCartDemolishBlockReason(b.id)
+            : b.defId === 'trade_ship' && diplomacy.isShipInUse(b.id)
+              ? 'Cannot demolish a Merchant Ship while it is queued or sailing on a Sea Route!'
+              : null,
         );
         if (!res.ok) {
           inventoryUi.showToast(res.reason ?? 'Cannot demolish this structure right now.');
@@ -737,6 +780,7 @@ async function bootstrap(): Promise<void> {
         enemies,
         diplomacy,
         livestock,
+        fishing,
       };
     },
     onToast: (msg) => inventoryUi.showToast(msg),
@@ -1029,6 +1073,7 @@ async function bootstrap(): Promise<void> {
         (c) => c.cityId === cityId && c.direction !== 'outgoing' && Math.hypot(player.tx - c.tx, player.ty - c.ty) <= 8.5,
       );
     },
+    isOceanTile: (tx, ty) => world.sampleWaterAtTile(tx, ty).body?.kind === 'ocean',
     onToast: (msg) => inventoryUi.showToast(msg),
   });
 
@@ -1186,6 +1231,11 @@ async function bootstrap(): Promise<void> {
         livestock.dismountHorse();
         player.mounted = false;
       }
+      if (fishing.getBoardedBoat()) {
+        fishing.disembarkBoat();
+        player.boating = false;
+      }
+      fishing.cancelFishing();
     },
   });
   const { caveScenes, enterBuilding, enterCave, exitCave } = scenes;
@@ -1212,6 +1262,8 @@ async function bootstrap(): Promise<void> {
     diplomacyRenderer,
     livestock,
     livestockRenderer,
+    fishing,
+    fishingRenderer,
     raids,
     defenseCombat,
     buildings,
@@ -1368,6 +1420,13 @@ async function bootstrap(): Promise<void> {
     getActiveDoorway: () => activeDoorway,
     getActiveCave: () => activeCave,
     getIsTransitioning: () => isTransitioning,
+    onBeforeDefeatRespawn: () => {
+      fishing.cancelFishing();
+      if (fishing.getBoardedBoat()) {
+        fishing.disembarkBoat();
+        player.boating = false;
+      }
+    },
     getDroppedPacks: () => droppedPacks,
     setDroppedPacks: (packs) => {
       droppedPacks = packs;
@@ -1432,6 +1491,7 @@ async function bootstrap(): Promise<void> {
     villagers,
     diplomacy,
     livestock,
+    fishing,
     pickups,
     scenes,
     inventoryUi,
@@ -1492,7 +1552,14 @@ async function bootstrap(): Promise<void> {
     interactions.handleUseAction();
   });
   input.onAction('dodge', () => {
-    if (activeScene === 'overworld') player.triggerAction('dodge', input);
+    if (activeScene !== 'overworld') return;
+    if (fishing.session) {
+      const res = fishing.onReelInputPressed();
+      if (res.earlyPull && res.message) inventoryUi.showToast(res.message);
+      return;
+    }
+    if (player.boating) return;
+    player.triggerAction('dodge', input);
   });
 
   input.onAction('parry', () => {
@@ -1529,8 +1596,22 @@ async function bootstrap(): Promise<void> {
   });
 
   input.onPress('KeyR', () => {
-    if (placementDefId && !input.uiBlocking) {
+    if (input.uiBlocking) return;
+    if (placementDefId) {
       placementFacing = placementFacing === 'SE' ? 'SW' : 'SE';
+      return;
+    }
+    if (!player.boating && activeScene === 'overworld') {
+      const nearBoat = fishing.findNearbyBoat(player.tx, player.ty);
+      if (nearBoat) {
+        const packed = fishing.packBoat(nearBoat.id);
+        if (packed) {
+          const left = inventory.addItem('wooden_rowboat', 1);
+          if (left > 0) pickups.spawnDrop('wooden_rowboat', left, packed.tx, packed.ty);
+          saveWorldToSlot('autosave');
+          inventoryUi.showToast(`Packed ${packed.name} into your pack!`);
+        }
+      }
     }
   });
 
@@ -1586,6 +1667,25 @@ async function bootstrap(): Promise<void> {
   });
   input.onPress('KeyQ', () => {
     if (isTransitioning || input.uiBlocking) return;
+    const boarded = fishing.getBoardedBoat();
+    if (boarded) {
+      const safe = world.findSafeDisembarkPosition(player.tx, player.ty);
+      if (safe) {
+        fishing.cancelFishing();
+        fishing.disembarkBoat();
+        player.boating = false;
+        player.teleportTo(safe.tx, safe.ty);
+        saveWorldToSlot('autosave');
+        inventoryUi.showToast(
+          safe.onDock
+            ? `Disembarked ${boarded.name} onto the Lake Dock!`
+            : `Stepped ashore from ${boarded.name}.`,
+        );
+      } else {
+        inventoryUi.showToast('Row closer to a shoreline or Lake Dock to disembark!');
+      }
+      return;
+    }
     const h = livestock.dismountHorse();
     if (h) {
       player.mounted = false;
@@ -1632,7 +1732,10 @@ async function bootstrap(): Promise<void> {
   });
   input.onPress('Escape', () => {
     if (placementDefId) exitPlacementMode();
-    else if (skillTreeUi.isOpen) skillTreeUi.close();
+    else if (fishing.session) {
+      fishing.cancelFishing();
+      inventoryUi.showToast('Fishing line reeled in.');
+    } else if (skillTreeUi.isOpen) skillTreeUi.close();
     else if (diplomacyUi.isOpen) diplomacyUi.close();
     else if (livestockUi.isOpen) livestockUi.close();
     else if (villageUi.isOpen) villageUi.close();
@@ -1714,14 +1817,84 @@ async function bootstrap(): Promise<void> {
     }
 
     const skillBonuses = playerStats.getSkillBonuses();
-    const activeWorld = activeScene === 'cave' && activeCave ? activeCave : activeScene === 'overworld' ? world : activeInterior;
-    const onPavedRoad = activeScene === 'overworld' && isPointOnPavedRoad(player.tx, player.ty, buildings);
-    const mountedHorse = activeScene === 'overworld' ? livestock.getMountedHorse() : null;
+    const boardedBoat = activeScene === 'overworld' ? fishing.getBoardedBoat() : null;
+    player.boating = Boolean(boardedBoat);
+    const activeWorld =
+      activeScene === 'cave' && activeCave
+        ? activeCave
+        : activeScene === 'overworld'
+          ? player.boating
+            ? {
+                resolveMovement: (tx: number, ty: number, fromTx?: number, fromTy?: number) =>
+                  world.resolveBoatMovement(tx, ty, fromTx, fromTy),
+                getElevationAt: (tx: number, ty: number) => world.getElevationAt(tx, ty),
+              }
+            : world
+          : activeInterior;
+    const onPavedRoad = !player.boating && activeScene === 'overworld' && isPointOnPavedRoad(player.tx, player.ty, buildings);
+    const mountedHorse = !player.boating && activeScene === 'overworld' ? livestock.getMountedHorse() : null;
     player.mounted = Boolean(mountedHorse);
-    const mountMult = mountedHorse ? (onPavedRoad ? 1.75 : 1.55) : onPavedRoad ? 1.3 : 1.0;
-    hud?.updateMountedStatus(mountedHorse ? mountedHorse.name : null);
+    const mountMult = player.boating
+      ? currentSeason === 'winter'
+        ? 0.65
+        : 1.45
+      : mountedHorse
+        ? onPavedRoad
+          ? 1.75
+          : 1.55
+        : onPavedRoad
+          ? 1.3
+          : 1.0;
+    hud?.updateMountedStatus(boardedBoat ? boardedBoat.name : mountedHorse ? mountedHorse.name : null, Boolean(boardedBoat));
+    const prevPlayerTx = player.tx;
+    const prevPlayerTy = player.ty;
     playerStats.update(dt);
     player.update(dt, input, activeWorld, mountMult * skillBonuses.moveSpeedMult);
+    const playerMoved = Math.hypot(player.tx - prevPlayerTx, player.ty - prevPlayerTy) > 0.01;
+    if (boardedBoat) {
+      fishing.syncBoardedBoat(player.tx, player.ty, player.facing);
+    }
+    if (activeScene === 'overworld') {
+      const fishEv = fishing.update(dt, {
+        holdingReel: input.mouseDown || input.isDown('Space'),
+        season: currentSeason,
+        isRaining: env.weather === 'rain',
+        playerTx: player.tx,
+        playerTy: player.ty,
+        playerMoved,
+      });
+      if (fishEv.event === 'bite') {
+        const bPos = tileToScreen(fishEv.bobberTx, fishEv.bobberTy, 0);
+        player.spawnFarmBurst(bPos.x, bPos.y, 'water');
+      } else if (fishEv.event === 'caught') {
+        const bPos = tileToScreen(fishEv.bobberTx, fishEv.bobberTy, 0);
+        player.spawnFarmBurst(bPos.x, bPos.y - 6, 'water');
+        const fishName = FISH_SPECIES[fishEv.fishId].name;
+        const left = inventory.addItem(fishEv.fishId, 1);
+        if (left > 0) pickups.spawnDrop(fishEv.fishId, left, player.tx, player.ty);
+        let extraMsg = '';
+        if (fishEv.bonusCoins > 0) {
+          playerStats.addCoins(fishEv.bonusCoins);
+          extraMsg += ` + ${fishEv.bonusCoins}c`;
+        }
+        if (fishEv.bonusTreasure) {
+          const tLeft = inventory.addItem(fishEv.bonusTreasure, 1);
+          if (tLeft > 0) pickups.spawnDrop(fishEv.bonusTreasure, tLeft, player.tx, player.ty);
+          extraMsg += ` + ${getItemDef(fishEv.bonusTreasure).name}`;
+        }
+        const lvl = playerStats.addXp(fishEv.xpReward);
+        player.spawnWorldNumber(bPos.x, bPos.y - 26, `+${fishEv.xpReward} XP`, 0xb0d676);
+        if (lvl.leveledUp) player.triggerLevelUpFeedback(lvl.newLevel);
+        saveWorldToSlot('autosave');
+        inventoryUi.showToast(`Caught ${fishName}! (+${fishEv.xpReward} XP${extraMsg})`);
+      } else if (fishEv.event === 'missed' || fishEv.event === 'escaped') {
+        inventoryUi.showToast(fishEv.message);
+      }
+      fishingUi.update(fishing.session);
+    } else {
+      if (fishing.session) fishing.cancelFishing();
+      fishingUi.update(null);
+    }
     inventoryUi.update(dt);
 
     const pPos = player.screenPos;
@@ -1841,6 +2014,7 @@ async function bootstrap(): Promise<void> {
                   (b) =>
                     !isWalkableRoad(b.defId) &&
                     !(b.defId === 'trade_cart' && diplomacy.isCartPhysicallyAway(b.id)) &&
+                    !(b.defId === 'trade_ship' && diplomacy.isShipPhysicallyAway(b.id)) &&
                     (b.tier >= 1 || b.defId === 'camp_tent') &&
                     b.state !== 'building' &&
                     b.state !== 'supplying' &&
@@ -1927,7 +2101,9 @@ async function bootstrap(): Promise<void> {
             const bRes = buildings.applyBuildingDamage(
               inst.id,
               strike.damage,
-              (b) => b.defId === 'trade_cart' && diplomacy.isCartPhysicallyAway(b.id),
+              (b) =>
+                (b.defId === 'trade_cart' && diplomacy.isCartPhysicallyAway(b.id)) ||
+                (b.defId === 'trade_ship' && diplomacy.isShipPhysicallyAway(b.id)),
             );
             if (bRes.applied > 0) {
               world.syncBuildingVisual(inst, buildings);
@@ -1992,6 +2168,46 @@ async function bootstrap(): Promise<void> {
           workSpeedMult: settlementSnap.workSpeedMult * skillBonuses.villagerWorkSpeedMult,
           granaryBonusProduce: granaryCount > 0 ? 1 : 0,
           isOnRoad: (tx, ty) => isPointOnPavedRoad(tx, ty, buildings),
+          findNearestFishingSpot: (fromTx, fromTy) => {
+            let bestDock: { tx: number; ty: number; waterKind: 'pond' | 'lake' | 'ocean'; onDock: boolean; dockTier: number; dockBuildingId?: string } | null = null;
+            let bestDockDist = Infinity;
+            for (const b of buildings.getAll()) {
+              if (b.defId !== 'lake_dock' || b.tier < 1 || b.state !== 'active') continue;
+              const tier = buildings.getCurrentTierDef(b);
+              const { w, h } = getOrientedFootprint(b.defId, tier, b.facing);
+              const dtx = b.tx + w * 0.5;
+              const dty = b.ty + h * 0.5;
+              const d = Math.hypot(dtx - fromTx, dty - fromTy);
+              if (d < bestDockDist) {
+                bestDockDist = d;
+                const ws = world.sampleWaterAtTile(dtx, dty);
+                bestDock = {
+                  tx: dtx,
+                  ty: dty,
+                  waterKind: ws.body?.kind ?? 'pond',
+                  onDock: true,
+                  dockTier: b.tier,
+                  dockBuildingId: b.id,
+                };
+              }
+            }
+            if (bestDock) return bestDock;
+            let bestBody = null;
+            let bestBodyDist = 45;
+            for (const wb of currentBlueprint.waterBodies) {
+              const d = Math.hypot(wb.centerTx - fromTx, wb.centerTy - fromTy);
+              if (d < bestBodyDist) {
+                bestBodyDist = d;
+                bestBody = wb;
+              }
+            }
+            if (!bestBody) return null;
+            const ang = Math.atan2(fromTy - bestBody.centerTy, fromTx - bestBody.centerTx);
+            const stx = bestBody.centerTx + Math.cos(ang) * (bestBody.boundRadius * 0.85);
+            const sty = bestBody.centerTy + Math.sin(ang) * (bestBody.boundRadius * 0.85);
+            const safe = world.findSafeSpawnPosition(stx, sty, 6.0);
+            return { tx: safe.tx, ty: safe.ty, waterKind: bestBody.kind, onDock: false, dockTier: 0 };
+          },
         },
         livestock,
         diplomacy,
@@ -2123,6 +2339,17 @@ async function bootstrap(): Promise<void> {
       diplomacyRenderer.sync(currentBlueprint.neighborCities, diplomacy, elapsedSec, world.showDebugHitboxes);
       world.syncTradeCartUsage(diplomacy, buildings);
       livestockRenderer.sync(livestock.animals, livestock.mountedAnimalId, elapsedSec, world.showDebugHitboxes);
+      fishingRenderer.sync(
+        fishing,
+        player.tx,
+        player.ty,
+        playerMoved,
+        currentSeason,
+        elapsedSec,
+        world.showDebugHitboxes,
+        pPos.x,
+        pPos.y,
+      );
 
       pickups.update(dt, player.tx, player.ty, inventory, (label) => inventoryUi.showToast(label));
       player.updateShadowLight(env.shadowState);
@@ -2326,7 +2553,27 @@ async function bootstrap(): Promise<void> {
             ? world.findForageableNearby(player.tx, player.ty)
             : null;
 
-        if (nearPack) {
+        const nearBoat =
+          !blocked && !player.boating ? fishing.findNearbyBoat(player.tx, player.ty) : null;
+        if (nearBoat && !nearPack && !nearCaravan && !nearEnvoy && !nearVillager && !nearAnimal) {
+          inventoryUi.setInteractPrompt(
+            `Board ${nearBoat.name}`,
+            () => handleContextInteract(),
+            {
+              key: 'R',
+              label: 'Pack Rowboat',
+              onClick: () => {
+                const packed = fishing.packBoat(nearBoat.id);
+                if (packed) {
+                  const left = inventory.addItem('wooden_rowboat', 1);
+                  if (left > 0) pickups.spawnDrop('wooden_rowboat', left, packed.tx, packed.ty);
+                  saveWorldToSlot('autosave');
+                  inventoryUi.showToast(`Packed ${packed.name} into your pack!`);
+                }
+              },
+            },
+          );
+        } else if (nearPack) {
           const totalItems = nearPack.items.reduce((sum, s) => sum + s.count, 0);
           inventoryUi.setInteractPrompt(
             `Recover Dropped Pack (${totalItems} item${totalItems === 1 ? '' : 's'})`,
@@ -2428,6 +2675,16 @@ async function bootstrap(): Promise<void> {
               );
               storageUi.openFor(chest.id);
             });
+          } else if (nearInst.defId === 'lake_dock' && nearInst.state === 'active' && nearInst.tier >= 2) {
+            inventoryUi.setInteractPrompt('Open Harbor Pier Tackle Crate', () => {
+              const chest = storage.ensureBuiltInChest(
+                getDockChestId(nearInst.id),
+                'Harbor Pier Tackle Crate',
+                nearInst.tx + 1.5,
+                nearInst.ty + 1.0,
+              );
+              storageUi.openFor(chest.id);
+            });
           } else if (isLivestockShelter(nearInst.defId) && nearInst.state === 'active' && nearInst.tier >= 1) {
             inventoryUi.setInteractPrompt('Manage Barn & Livestock [L]', () => livestockUi.open());
           } else if (nearInst.defId === 'trade_cart' && nearInst.tier >= 1 && nearInst.state === 'active') {
@@ -2436,6 +2693,13 @@ async function bootstrap(): Promise<void> {
               : diplomacy.isCartInUse(nearInst.id)
                 ? 'Inspect Trade Cart (Staged)'
                 : 'Inspect Trade Cart';
+            inventoryUi.setInteractPrompt(label, () => buildingUi.openFor(nearInst.id));
+          } else if (nearInst.defId === 'trade_ship' && nearInst.tier >= 1 && nearInst.state === 'active') {
+            const label = diplomacy.isShipPhysicallyAway(nearInst.id)
+              ? 'Inspect Merchant Ship (Sailing Sea Route)'
+              : diplomacy.isShipInUse(nearInst.id)
+                ? 'Inspect Merchant Ship (Loading)'
+                : 'Inspect Merchant Ship';
             inventoryUi.setInteractPrompt(label, () => buildingUi.openFor(nearInst.id));
           } else {
             const nextTier = buildings.getNextTierDef(nearInst);

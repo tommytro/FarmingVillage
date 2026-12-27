@@ -16,10 +16,12 @@ const BLUEPRINT_THUMBNAILS: Partial<Record<BuildingDefId, string>> = {
   granary: '/assets/sprites/cottage_tier1.png',
   market_chest: '/assets/sprites/bandit_treasure_chest.png',
   trade_cart: '/assets/sprites/camp_supplies.png',
+  trade_ship: '/assets/sprites/wooden_rowboat_se.png',
   chicken_coop: '/assets/sprites/workshop_tier0.png',
   livestock_barn: '/assets/sprites/cottage_tier1.png',
   horse_stable: '/assets/sprites/workshop_tier0.png',
   paved_road: '/assets/icons/icon_stone.png',
+  lake_dock: '/assets/sprites/lake_dock.png',
   palisade_wall: '/assets/sprites/palisade_wall.png',
   palisade_gate: '/assets/sprites/bandit_gate_closed.png',
   stone_wall: '/assets/sprites/stone_fort_wall.png',
@@ -131,7 +133,7 @@ export class BuildMenuUi {
     const soonNote = document.createElement('div');
     soonNote.className = 'bld-soon-note';
     soonNote.textContent =
-      'Upcoming Village Blueprints: Healer’s Infirmary · Guard Barracks · Harbor Dock';
+      'Upcoming Village Blueprints: Healer’s Infirmary · Guard Barracks';
 
     card.append(header, listEl, soonNote);
     this.backdropEl.appendChild(card);

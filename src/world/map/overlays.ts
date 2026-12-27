@@ -8,7 +8,7 @@ import {
   type GeneratedWorldBlueprint,
   type WaterBodySpec,
 } from '../../sim/worldGen';
-import type { PlayerWallColliderRect } from './collision';
+import type { PlayerWallColliderRect, WalkableDockRect } from './collision';
 import { isMinablePropKind, type BuildingDoorway, type GroundKind, type SpawnedProp } from './types';
 
 /** Renders diegetic 2–3 stage pixel-art cracks carved onto damaged trees, stumps, logs, bushes, boulders & iron ore */
@@ -102,8 +102,28 @@ export function drawWorldDebugHitboxes(
   playerScreenX: number,
   playerScreenY: number,
   playerWallRects: readonly PlayerWallColliderRect[] = [],
+  walkableDockRects: readonly WalkableDockRect[] = [],
 ): void {
   for (const wb of blueprint.waterBodies) {
+    if (wb.kind === 'ocean') {
+      // Fast local scan around player for ocean surf-line debug dots
+      const pTile = tileToScreen(0, 0, 0);
+      void pTile;
+      const centerTx = playerScreenX / 48 + playerScreenY / 24;
+      const centerTy = playerScreenY / 24 - playerScreenX / 48;
+      for (let ty = Math.floor(centerTy - 22); ty <= Math.ceil(centerTy + 22); ty += 1) {
+        for (let tx = Math.floor(centerTx - 22); tx <= Math.ceil(centerTx + 22); tx += 1) {
+          const ws = sampleProceduralWaterAt(blueprint.waterBodies, tx, ty, blueprint.seedHash);
+          if (ws.body?.kind === 'ocean' && ws.inWater && ws.depth < 0.14) {
+            const pt = tileToScreen(tx, ty, 0);
+            if (Math.abs(pt.x - playerScreenX) <= 860 && Math.abs(pt.y - playerScreenY) <= 580) {
+              debugHitboxLayer.rect(Math.round(pt.x - 1), Math.round(pt.y - 1), 2, 2).fill({ color: 0x52c8e8, alpha: 0.9 });
+            }
+          }
+        }
+      }
+      continue;
+    }
     const wScr = tileToScreen(wb.centerTx, wb.centerTy, 0);
     if (Math.abs(wScr.x - playerScreenX) > 950 || Math.abs(wScr.y - playerScreenY) > 650) continue;
     const rMax = Math.ceil(wb.boundRadius + 1);
@@ -146,6 +166,9 @@ export function drawWorldDebugHitboxes(
   for (const w of playerWallRects) {
     const col = w.isPlayerGate ? (w.isOpen ? 0x62f28a : 0xff5a5a) : 0xeab444;
     drawTileRectWire(w.minTx, w.maxTx, w.minTy, w.maxTy, col);
+  }
+  for (const d of walkableDockRects) {
+    drawTileRectWire(d.minTx, d.maxTx, d.minTy, d.maxTy, 0x92c8c8);
   }
 }
 

@@ -26,11 +26,12 @@
 ## 3. Inventory, Quickbar & Tool-Gated Gathering (`src/sim/inventory.ts`, `src/sim/items.ts`)
 - **Quickbar & Backpack**: Minecraft-style bottom hotbar (`1–9`, scroll wheel, click) + upgradeable Backpack (`I`/`Tab`; expandable via Travel Satchel). Unbound items perform no fallback swing.
 - **Diegetic Damage**: Trees, rocks, and ore veins show **2–3 crack/fracture stages** directly on the sprite (no floating HP bars).
-- **Gathering & Clearing**:
+- **Tools & Gathering**:
   - **Axe**: Chops trees (Timber + Saplings; leaves clearable stumps), fallen logs (Timber + Mushrooms), and berry bushes.
   - **Pickaxe**: Mines boulders (`Highland Stone`), surface **Iron Ore**, and cave **Silver / Gold / Highland Crystal** veins.
   - **Foraging (`E`) & Replanting**: Plucks regrowing **Wild Berries** and **Woodland Mushrooms**; plant **Tree Saplings** on grass/moss to grow full choppable trees.
   - **Hammer**: Advances active construction sites (`buildPower` scales with upgrades).
+  - **Fishing Rods (`Woodland Fishing Rod`, `Reinforced Highland Rod` — `src/sim/fishing.ts`, `src/ui/fishingUi.ts`)**: Aim at any procedural Pond or Lake water (`LMB` / `Space` to cast) for active `Cast → Wait → Bite (!) → Reel` fishing with a sweet-spot bar. **4 species** (**Brook Trout**, **Golden Perch**, **Highland Salmon**, **Silver Lake Pike**) scaling with depth, **Lake Docks / Harbor Piers**, **Rowboats**, rain (`-25%` wait), and active ripple spots (`10–16%` sunken ore/coin bonus; Winter pauses slightly slower). Cooks into **Campfire Grilled Fish** (`+38 HP`), **Smoked Highland Salmon** (`+60 HP`), and **Highland Fish Chowder** (`+75 HP`).
 
 ## 4. Farming & Crops (`src/sim/farming.ts`)
 - **Garden Hoe**: Freeform tilling on open grass/moss into 2:1 isometric soil beds (reversible when empty; blocks building placement until cleared).

@@ -12,11 +12,13 @@ export class InputManager {
   mouseClientX = 0;
   mouseClientY = 0;
   hasMouse = false;
+  mouseDown = false;
 
   constructor(canvas?: HTMLCanvasElement) {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
+    window.addEventListener('mouseup', this.onMouseUp);
     window.addEventListener('wheel', this.onWheel, { passive: true });
     window.addEventListener('mousemove', this.onMouseMove);
 
@@ -76,10 +78,15 @@ export class InputManager {
       return;
     }
     if (e.button === 0) {
+      this.mouseDown = true;
       this.emitAction('use');
     } else if (e.button === 2) {
       this.emitAction('parry');
     }
+  };
+
+  private onMouseUp = (e: MouseEvent): void => {
+    if (e.button === 0) this.mouseDown = false;
   };
 
   private onWheel = (e: WheelEvent): void => {
@@ -94,6 +101,7 @@ export class InputManager {
 
   private onBlur = (): void => {
     this.down.clear();
+    this.mouseDown = false;
   };
 
   private emitAction(name: string): void {
@@ -147,6 +155,7 @@ export class InputManager {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
+    window.removeEventListener('mouseup', this.onMouseUp);
     window.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('mousemove', this.onMouseMove);
   }

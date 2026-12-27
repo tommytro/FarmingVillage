@@ -1,9 +1,18 @@
 import type { FacingDir } from '../art/playerSprites';
 import type { Season } from '../engine/palette';
-import { BUILDING_DEFS, getActiveMarketBuildings, getBuildingBedInfo, getMarketChestId, type BuildingInstance, type BuildingManager } from './buildings';
+import {
+  BUILDING_DEFS,
+  getActiveMarketBuildings,
+  getBuildingBedInfo,
+  getDockChestId,
+  getMarketChestId,
+  type BuildingInstance,
+  type BuildingManager,
+} from './buildings';
 import type { DiplomacyManager, EscortVillagerInfo } from './diplomacy';
 import type { EnemyInstance, EnemyManager } from './enemies';
 import { getCropStage, type FarmManager } from './farming';
+import { rollFishSpecies } from './fishing';
 import { getItemDef, isVillagerArmor, isVillagerWeapon, type ItemId } from './items';
 import { LIVESTOCK_DEFS, type LivestockManager } from './livestock';
 import type { StorageManager } from './storage';
@@ -24,9 +33,9 @@ import { TOWN_CENTER_TX, TOWN_CENTER_TY } from './storage';
 export type VillagerGender = 'female' | 'male';
 export type VillagerLifeStage = 'baby' | 'child' | 'teenager' | 'adult';
 export type VillagerTraitId = 'sturdy_mason' | 'green_thumb' | 'keen_forester' | 'gentle_hands' | 'stalwart_heart';
-export type TownTaskCategory = 'build' | 'farm' | 'livestock' | 'trade' | 'gather' | 'mine' | 'guard';
+export type TownTaskCategory = 'build' | 'farm' | 'livestock' | 'trade' | 'fish' | 'gather' | 'mine' | 'guard';
 export type VillagerRoleId = TownTaskCategory | 'healer';
-export type VillagerDuty = 'civilian' | 'rancher' | 'trader' | 'guard' | 'soldier';
+export type VillagerDuty = 'civilian' | 'rancher' | 'trader' | 'fisher' | 'guard' | 'soldier';
 export type TaskPriority = 'high' | 'normal' | 'off';
 export type VillagerStatus = 'captive' | 'visiting' | 'resident';
 
@@ -95,6 +104,11 @@ export const VILLAGER_DUTY_META: Record<VillagerDuty, VillagerDutyDef> = {
     label: 'Trader',
     description: 'Stocks the Market Chest from Town Chests, loads Trade Carts & leads/pushes caravans to fulfill city requests.',
   },
+  fisher: {
+    id: 'fisher',
+    label: 'Fisher',
+    description: 'Fishes from built Lake Docks & shorelines (catching Salmon & Pike on Harbor Piers) and hauls fish into Town Storage.',
+  },
   guard: {
     id: 'guard',
     label: 'Guard',
@@ -121,6 +135,9 @@ export type VillagerActivityKind =
   | 'livestock_tend'
   | 'market_stock_pickup'
   | 'market_stock_deliver'
+  | 'fish_travel'
+  | 'fish_cast'
+  | 'fish_return'
   | 'trade_fetch_cart'
   | 'trade_hitch_animals'
   | 'trade_load_cart'
@@ -218,6 +235,12 @@ export const TOWN_TASK_LIST: readonly TownTaskMeta[] = [
     description: 'Haul surplus into your Market Chest, load built Trade Carts & lead/push caravans to fulfill City Requests.',
   },
   {
+    id: 'fish',
+    name: 'Lake Fishing',
+    shortName: 'Fish',
+    description: 'Fish from built Lake Docks & nearby shorelines and haul fresh Trout, Perch, Salmon & Pike into storage.',
+  },
+  {
     id: 'gather',
     name: 'Woodcut & Gather',
     shortName: 'Gather',
@@ -289,6 +312,7 @@ export interface VillagerRoleSkills {
   farm: number;
   livestock: number;
   trade: number;
+  fish: number;
   gather: number;
   mine: number;
   guard: number;
@@ -439,6 +463,17 @@ export interface VillagerSettlementPerks {
   workSpeedMult?: number;
   granaryBonusProduce?: number;
   isOnRoad?: (tx: number, ty: number) => boolean;
+  findNearestFishingSpot?: (
+    fromTx: number,
+    fromTy: number,
+  ) => {
+    tx: number;
+    ty: number;
+    waterKind: 'pond' | 'lake' | 'ocean';
+    onDock: boolean;
+    dockTier: number;
+    dockBuildingId?: string;
+  } | null;
 }
 
 interface RecruitTemplate {
@@ -527,6 +562,7 @@ export class VillagerManager {
     farm: 'normal',
     livestock: 'normal',
     trade: 'normal',
+    fish: 'normal',
     gather: 'normal',
     mine: 'high',
     guard: 'normal',
@@ -589,6 +625,7 @@ export class VillagerManager {
       farm: 'normal',
       livestock: 'normal',
       trade: 'normal',
+      fish: 'normal',
       gather: 'normal',
       mine: 'high',
       guard: 'normal',
@@ -619,7 +656,7 @@ export class VillagerManager {
         rescuedFromWild: true,
         tintHex: 0xffffff,
         equipment: { weapon: null, armor: null },
-        roleSkills: { build: 0, farm: 10, livestock: 10, trade: 0, gather: 5, mine: 0, guard: 0, healer: 35 },
+        roleSkills: { build: 0, farm: 10, livestock: 10, trade: 0, fish: 0, gather: 5, mine: 0, guard: 0, healer: 35 },
       }),
     );
     this.emit();
@@ -627,7 +664,9 @@ export class VillagerManager {
 
   private createRecord(s: VillagerSaveRecord): VillagerRecord {
     const duty: VillagerDuty =
-      s.duty === 'guard' || s.duty === 'soldier' || s.duty === 'rancher' || s.duty === 'trader' ? s.duty : 'civilian';
+      s.duty === 'guard' || s.duty === 'soldier' || s.duty === 'rancher' || s.duty === 'trader' || s.duty === 'fisher'
+        ? s.duty
+        : 'civilian';
     const equipment: VillagerEquipment = {
       weapon: s.equipment?.weapon && isVillagerWeapon(s.equipment.weapon) ? s.equipment.weapon : null,
       armor: s.equipment?.armor && isVillagerArmor(s.equipment.armor) ? s.equipment.armor : null,
@@ -637,6 +676,7 @@ export class VillagerManager {
       farm: s.roleSkills?.farm ?? 0,
       livestock: s.roleSkills?.livestock ?? 0,
       trade: s.roleSkills?.trade ?? 0,
+      fish: s.roleSkills?.fish ?? 0,
       gather: s.roleSkills?.gather ?? 0,
       mine: s.roleSkills?.mine ?? 0,
       guard: s.roleSkills?.guard ?? 0,
@@ -671,7 +711,9 @@ export class VillagerManager {
                   ? 'Tending Livestock'
                   : duty === 'trader'
                     ? 'Market & Caravan Duty'
-                    : 'Resting at Camp',
+                    : duty === 'fisher'
+                      ? 'Fishing at the Water'
+                      : 'Resting at Camp',
       targetTx: s.tx,
       targetTy: s.ty,
       targetBuildingId: null,
@@ -764,10 +806,11 @@ export class VillagerManager {
     return chosen;
   }
 
-  getDutyCounts(): { civilians: number; ranchers: number; traders: number; guards: number; soldiers: number } {
+  getDutyCounts(): { civilians: number; ranchers: number; traders: number; fishers: number; guards: number; soldiers: number } {
     let civilians = 0;
     let ranchers = 0;
     let traders = 0;
+    let fishers = 0;
     let guards = 0;
     let soldiers = 0;
     for (const v of this.getResidents()) {
@@ -775,9 +818,10 @@ export class VillagerManager {
       else if (v.duty === 'guard') guards++;
       else if (v.duty === 'rancher') ranchers++;
       else if (v.duty === 'trader') traders++;
+      else if (v.duty === 'fisher') fishers++;
       else civilians++;
     }
-    return { civilians, ranchers, traders, guards, soldiers };
+    return { civilians, ranchers, traders, fishers, guards, soldiers };
   }
 
   /** Assigns a resident villager as a Civilian worker, Village Guard, or Garrison Soldier (stats come from equipped gear!). */
@@ -814,6 +858,10 @@ export class VillagerManager {
         v.taskLabel = 'Market & Caravan Duty';
         v.idleTimer = 0.2;
       }
+    } else if (duty === 'fisher') {
+      v.activity = 'idle';
+      v.taskLabel = 'Heading to Fish';
+      v.idleTimer = 0.2;
     } else if (v.activity === 'idle') {
       v.taskLabel = 'Resting at Camp';
       v.idleTimer = 0.2;
@@ -1051,7 +1099,7 @@ export class VillagerManager {
       spouseId: null,
       parentIds: [a.id, b.id],
       ageSec: 0,
-      roleSkills: { build: 0, farm: 0, livestock: 0, trade: 0, gather: 0, mine: 0, guard: 0, healer: 0 },
+      roleSkills: { build: 0, farm: 0, livestock: 0, trade: 0, fish: 0, gather: 0, mine: 0, guard: 0, healer: 0 },
     });
     child.taskLabel = 'Infant at Home';
     this.villagers.push(child);
@@ -1343,7 +1391,7 @@ export class VillagerManager {
         tintHex: bannerTintHex,
         duty: 'soldier',
         equipment: { weapon: 'iron_sword', armor: 'soldier_iron_armor' },
-        roleSkills: { build: 0, farm: 0, livestock: 0, trade: 0, gather: 0, mine: 0, guard: 120, healer: 0 },
+        roleSkills: { build: 0, farm: 0, livestock: 0, trade: 0, fish: 0, gather: 0, mine: 0, guard: 120, healer: 0 },
       });
       guard.temporaryAllyTimer = 95;
       guard.taskLabel = `Allied Vanguard (${cityName})`;
@@ -1492,6 +1540,7 @@ export class VillagerManager {
             farm: tpl.trait === 'green_thumb' ? 20 : 0,
             livestock: tpl.trait === 'gentle_hands' ? 20 : 0,
             trade: 0,
+            fish: 0,
             gather: tpl.trait === 'keen_forester' ? 20 : 0,
             mine: 0,
             guard: tpl.trait === 'stalwart_heart' ? 20 : 0,
@@ -2059,6 +2108,86 @@ export class VillagerManager {
           break;
         }
 
+        case 'fish_travel': {
+          const arrived = moveOnRoad(v, v.targetTx, v.targetTy, 1.9);
+          if (arrived) {
+            v.activity = 'fish_cast';
+            const fishLvl = getRoleLevel(v.roleSkills.fish).level;
+            v.workTimer = Math.max(4.5, 8.2 / (perkWorkMult * (1 + (fishLvl - 1) * 0.14)));
+            v.taskLabel = v.targetBuildingId ? 'Fishing on Lake Dock' : 'Fishing by Shoreline';
+          }
+          break;
+        }
+
+        case 'fish_cast': {
+          v.workTimer -= dt;
+          if (v.workTimer <= 0) {
+            const spot = settlementPerks?.findNearestFishingSpot?.(v.tx, v.ty);
+            const onDock = Boolean(spot?.onDock || v.targetBuildingId);
+            const dockTier = spot?.dockTier ?? (v.targetBuildingId ? 1 : 0);
+            const fishId = rollFishSpecies(
+              spot?.waterKind ?? 'pond',
+              onDock ? 0.5 : 0.2,
+              onDock,
+              dockTier,
+              false,
+              true,
+              dockTier >= 2 ? 2 : 1,
+            );
+            const masterBonus = getRoleLevel(v.roleSkills.fish).level >= 4 ? 1 : 0;
+            const qty = 1 + masterBonus + (Math.random() < 0.35 ? 1 : 0);
+            v.roleSkills.fish += 8;
+            v.carryItem = { itemId: fishId, count: qty };
+            v.activity = 'fish_return';
+            v.taskLabel = `Hauling ${getItemDef(fishId).name}`;
+            const dockChest =
+              v.targetBuildingId && dockTier >= 2
+                ? storage.getChest(getDockChestId(v.targetBuildingId))
+                : undefined;
+            const dropChest = dockChest ?? storage.getOverworldChests()[0];
+            v.targetChestId = dropChest ? dropChest.id : null;
+            v.targetTx = dropChest ? dropChest.tx : TOWN_CENTER_TX + 0.4;
+            v.targetTy = dropChest ? dropChest.ty + 0.5 : TOWN_CENTER_TY + 0.6;
+          }
+          break;
+        }
+
+        case 'fish_return': {
+          const arrived = moveOnRoad(v, v.targetTx, v.targetTy, 2.0);
+          if (arrived) {
+            const carried = v.carryItem;
+            v.carryItem = null;
+            if (carried) {
+              const targetChest = v.targetChestId ? storage.getChest(v.targetChestId) : undefined;
+              let left = carried.count;
+              if (targetChest) {
+                left = storage.addItemToChest(targetChest.id, carried.itemId, left);
+              }
+              if (left > 0) left = storage.addItemToTownChests(carried.itemId, left);
+              events.push({
+                type: 'gathered_resource',
+                villagerId: v.id,
+                villagerName: v.name,
+                tx: v.tx,
+                ty: v.ty,
+                itemId: carried.itemId,
+                count: carried.count,
+                drops: left > 0 ? [{ itemId: carried.itemId, count: left }] : [],
+                message:
+                  left === 0
+                    ? `${v.name} stored ${carried.count}× ${getItemDef(carried.itemId).name} from fishing.`
+                    : `${v.name} caught ${carried.count}× ${getItemDef(carried.itemId).name}.`,
+              });
+            }
+            v.targetChestId = null;
+            v.targetBuildingId = null;
+            v.activity = 'idle';
+            v.taskLabel = 'Caught Fresh Fish';
+            v.idleTimer = 1.4;
+          }
+          break;
+        }
+
         case 'gather_work': {
           const arrived = moveOnRoad(v, v.targetTx, v.targetTy, 2.0);
           if (arrived) {
@@ -2318,7 +2447,12 @@ export class VillagerManager {
           const arrived = moveOnRoad(v, mkt.tx + 1.0, mkt.ty + 2.3, pushSpd);
           if (arrived) {
             v.workTimer -= dt * traderPerks.loadSpeedMult;
-            v.taskLabel = order.handPushed ? 'Loading Boxes onto Cart…' : 'Loading Cargo into Cart…';
+            v.taskLabel =
+              order.transportMode === 'sea'
+                ? 'Loading Cargo onto Ship…'
+                : order.handPushed
+                  ? 'Loading Boxes onto Cart…'
+                  : 'Loading Cargo into Cart…';
             if (v.workTimer > 0) break;
             const res = diplomacy.launchNpcTradeCaravan(
               v.activeTradeOrderId,
@@ -2345,16 +2479,19 @@ export class VillagerManager {
                 }
               }
               const cargoSummary = res.caravan.cargo.map((it) => `${it.count}× ${getItemDef(it.itemId).name}`).join(', ');
-              v.taskLabel = res.caravan.handPushed
-                ? `Pushing Cart → ${res.caravan.cityName}`
-                : `Leading Caravan → ${res.caravan.cityName}`;
+              v.taskLabel =
+                res.caravan.transportMode === 'sea'
+                  ? `Sailing Ship → ${res.caravan.cityName}`
+                  : res.caravan.handPushed
+                    ? `Pushing Cart → ${res.caravan.cityName}`
+                    : `Leading Caravan → ${res.caravan.cityName}`;
               events.push({
                 type: 'hauled_material',
                 villagerId: v.id,
                 villagerName: v.name,
                 tx: v.tx,
                 ty: v.ty,
-                message: `${v.name} launched a Caravan (${cargoSummary}) to ${res.caravan.cityName}${res.caravan.handPushed ? ' — pushing cart by hand!' : ` (${res.caravan.packDonkeys ?? 0} Donkeys, ${res.caravan.draftHorses ?? 0} Horses)`}${escortNote}!`,
+                message: `${v.name} launched a ${res.caravan.transportMode === 'sea' ? 'Merchant Ship' : 'Caravan'} (${cargoSummary}) to ${res.caravan.cityName}${res.caravan.transportMode === 'sea' ? ' across the Highland Ocean' : res.caravan.handPushed ? ' — pushing cart by hand!' : ` (${res.caravan.packDonkeys ?? 0} Donkeys, ${res.caravan.draftHorses ?? 0} Horses)`}${escortNote}!`,
               });
               this.emit();
             } else {
@@ -2484,6 +2621,9 @@ export class VillagerManager {
             if (v.duty === 'trader' && diplomacy && this.assignTradeTask(v, buildings, storage, diplomacy, livestock)) {
               break;
             }
+            if (v.duty === 'fisher' && this.assignFishTask(v, settlementPerks?.findNearestFishingSpot)) {
+              break;
+            }
             const assigned = this.pickNextTaskForVillager(
               v,
               buildings,
@@ -2494,6 +2634,7 @@ export class VillagerManager {
               perkWorkMult,
               livestock,
               diplomacy,
+              settlementPerks?.findNearestFishingSpot,
             );
             if (!assigned) {
               // Pick a cozy stroll spot around camp
@@ -2564,9 +2705,19 @@ export class VillagerManager {
     if (markets.length === 0) return false;
     const mkt = markets[0];
 
-    // 1. Queued City Request trade orders -> physically fetch Trade Cart bay -> hitch Horses/Donkeys -> load at Market Chest!
+    // 1. Queued City Request trade orders -> ships skip cart/animal hitching; land carts stage physically!
     const order = diplomacy.getClaimablePlayerOrder(v.id);
     if (order && livestock) {
+      if (order.transportMode === 'sea') {
+        order.assignedVillagerId = v.id;
+        v.activeTradeOrderId = order.id;
+        v.targetBuildingId = mkt.id;
+        v.targetAnimalId = null;
+        v.activity = 'trade_load_cart';
+        v.workTimer = 1.6;
+        v.taskLabel = 'Loading Merchant Ship';
+        return true;
+      }
       const staged = diplomacy.beginOrderStaging(order.id, v.id, buildings, storage, livestock);
       if (staged.ok) {
         v.activeTradeOrderId = order.id;
@@ -2605,6 +2756,20 @@ export class VillagerManager {
     return false;
   }
 
+  private assignFishTask(
+    v: VillagerRecord,
+    findSpot?: VillagerSettlementPerks['findNearestFishingSpot'],
+  ): boolean {
+    const spot = findSpot?.(v.tx, v.ty);
+    if (!spot) return false;
+    v.activity = 'fish_travel';
+    v.targetTx = spot.tx;
+    v.targetTy = spot.ty;
+    v.targetBuildingId = spot.dockBuildingId ?? null;
+    v.taskLabel = spot.onDock ? 'Heading to Lake Dock' : 'Heading to Fish';
+    return true;
+  }
+
   private pickNextTaskForVillager(
     v: VillagerRecord,
     buildings: BuildingManager,
@@ -2615,12 +2780,17 @@ export class VillagerManager {
     perkWorkMult = 1.0,
     livestock?: LivestockManager,
     diplomacy?: DiplomacyManager,
+    findFishingSpot?: VillagerSettlementPerks['findNearestFishingSpot'],
   ): boolean {
     const tiers: TaskPriority[] = ['high', 'normal'];
     for (const tier of tiers) {
-      for (const cat of ['guard', 'build', 'trade', 'mine', 'livestock', 'farm', 'gather'] as TownTaskCategory[]) {
+      for (const cat of ['guard', 'build', 'trade', 'mine', 'livestock', 'fish', 'farm', 'gather'] as TownTaskCategory[]) {
         if (this.taskPriorities[cat] !== tier) continue;
-        if (cat === 'trade') {
+        if (cat === 'fish') {
+          if (this.assignFishTask(v, findFishingSpot)) {
+            return true;
+          }
+        } else if (cat === 'trade') {
           if (diplomacy && this.assignTradeTask(v, buildings, storage, diplomacy, livestock)) {
             return true;
           }
@@ -2845,6 +3015,7 @@ export class VillagerManager {
       farm: saved.taskPriorities?.farm ?? 'normal',
       livestock: saved.taskPriorities?.livestock ?? 'normal',
       trade: saved.taskPriorities?.trade ?? 'normal',
+      fish: saved.taskPriorities?.fish ?? 'normal',
       gather: saved.taskPriorities?.gather ?? 'normal',
       mine: saved.taskPriorities?.mine ?? 'high',
       guard: saved.taskPriorities?.guard ?? 'normal',

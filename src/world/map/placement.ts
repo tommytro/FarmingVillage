@@ -7,8 +7,10 @@ import {
   BUILDING_DEFS,
   getOrientedFootprint,
   isDefenseBuilding,
+  isWalkableDock,
   isWalkableRoad,
   isWalkableTrap,
+  isWaterBuilding,
   type BuildingDefId,
   type BuildingFacing,
   type BuildingManager,
@@ -69,10 +71,38 @@ export function validatePlanPlacementOnMap(
     return fail('Out of buildable bounds');
   }
 
-  for (let dy = 0; dy <= h; dy += 0.5) {
-    for (let dx = 0; dx <= w; dx += 0.5) {
-      const ws = sampleProceduralWaterAt(ctx.blueprint.waterBodies, gridTx + dx, gridTy + dy, ctx.blueprint.seedHash);
-      if (ws.inWater || ws.inShore) return fail(ws.body?.kind === 'lake' ? 'Blocked by Lake' : 'Blocked by Pond');
+  if (isWaterBuilding(defId)) {
+    const centerSample = sampleProceduralWaterAt(ctx.blueprint.waterBodies, centerTx, centerTy, ctx.blueprint.seedHash);
+    if (!centerSample.inWater || centerSample.body?.kind !== 'ocean') {
+      return fail('Place in Ocean water beside a built Harbor Dock');
+    }
+    const hasNearDock = buildings.getAll().some((b) => {
+      if (b.defId !== 'lake_dock' || b.tier < 1 || b.state !== 'active') return false;
+      const bTier = buildings.getCurrentTierDef(b);
+      const { w: bw, h: bh } = getOrientedFootprint(b.defId, bTier, b.facing);
+      return Math.hypot(centerTx - (b.tx + bw * 0.5), centerTy - (b.ty + bh * 0.5)) <= 7.0;
+    });
+    if (!hasNearDock) {
+      return fail('Build a Timber Lake Dock on the Ocean shore first');
+    }
+  } else if (isWalkableDock(defId)) {
+    let waterSamples = 0;
+    let landOrShoreSamples = 0;
+    for (let dy = 0; dy <= h; dy += 0.5) {
+      for (let dx = 0; dx <= w; dx += 0.5) {
+        const ws = sampleProceduralWaterAt(ctx.blueprint.waterBodies, gridTx + dx, gridTy + dy, ctx.blueprint.seedHash);
+        if (ws.inWater) waterSamples++;
+        else landOrShoreSamples++;
+      }
+    }
+    if (waterSamples === 0) return fail('Place straddling a Pond or Lake shoreline');
+    if (landOrShoreSamples === 0) return fail('Anchor one end on the shoreline');
+  } else {
+    for (let dy = 0; dy <= h; dy += 0.5) {
+      for (let dx = 0; dx <= w; dx += 0.5) {
+        const ws = sampleProceduralWaterAt(ctx.blueprint.waterBodies, gridTx + dx, gridTy + dy, ctx.blueprint.seedHash);
+        if (ws.inWater || ws.inShore) return fail(ws.body?.kind === 'lake' ? 'Blocked by Lake' : 'Blocked by Pond');
+      }
     }
   }
 
@@ -98,8 +128,10 @@ export function validatePlanPlacementOnMap(
   }
 
   const padTiles = 0.22;
+  const allowShoreDecor = isWalkableDock(defId);
   for (const sp of ctx.spawnedProps) {
     if (sp.removed || sp.def.kind === 'fernFlowers') continue;
+    if (allowShoreDecor && (sp.def.kind === 'pondCattails' || sp.def.kind === 'pondLilyPads')) continue;
     const pt = sp.colRx > 0 ? screenToTile(sp.colX, sp.colY, 0) : { x: sp.def.tx, y: sp.def.ty };
     const extraR = sp.colRx > 0 ? Math.max(0.35, sp.colRx / 46) : 0.45;
     if (
@@ -257,7 +289,11 @@ export function updatePlacementPreviewOnMap(
                         ? 0.84
                         : tTarget.exteriorPropKind === 'tradeCart'
                           ? 0.82
-                          : 0.92;
+                          : tTarget.exteriorPropKind === 'tradeShip'
+                            ? 0.64
+                            : tTarget.exteriorPropKind === 'lakeDock'
+                            ? 0.62
+                            : 0.92;
   ctx.placementGhostSprite.texture = ghostTex;
   ctx.placementGhostSprite.anchor.set(gAnchorX, gAnchorY);
   ctx.placementGhostSprite.scale.set(

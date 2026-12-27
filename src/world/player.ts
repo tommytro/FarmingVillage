@@ -62,6 +62,7 @@ export class Player {
   facing: FacingDir = 'SE';
   state: PlayerAnimState = 'idle';
   mounted = false;
+  boating = false;
   private mountBobPhase = 0;
 
   readonly sprite: Sprite;
@@ -649,8 +650,8 @@ export class Player {
       if (this.animTimer >= frameDur) {
         this.animTimer -= frameDur;
         this.animFrame = (this.animFrame + 1) % 6;
-        // Kick up subtle footstep dust on contact frames during sprint (and light puff on walk)
-        if ((this.animFrame === 1 || this.animFrame === 4) && (sprinting || Math.random() < 0.35)) {
+        // Kick up subtle footstep dust on contact frames during sprint (suppressed when boating!)
+        if (!this.boating && (this.animFrame === 1 || this.animFrame === 4) && (sprinting || Math.random() < 0.35)) {
           this.spawnDustBurst(sprinting ? 2 : 1, sprinting ? 0.9 : 0.5);
         }
       }
@@ -689,10 +690,10 @@ export class Player {
       }
     }
 
-    if (this.mounted && (this.state === 'walk' || this.state === 'run')) {
-      this.mountBobPhase += dt * 11;
-    } else if (this.mounted) {
-      this.mountBobPhase = 0;
+    if ((this.mounted || this.boating) && (this.state === 'walk' || this.state === 'run')) {
+      this.mountBobPhase += dt * (this.boating ? 6.5 : 11);
+    } else if (this.mounted || this.boating) {
+      this.mountBobPhase = this.boating ? this.mountBobPhase + dt * 2.4 : 0;
     }
     this.syncVisualPosition();
     this.updateVfx(dt);
@@ -797,10 +798,15 @@ export class Player {
     const pos = tileToScreen(this.tx, this.ty, this.z);
     // Keep continuous logical coordinates; PixiJS snaps cleanly to exact physical display pixels
     // so the player glides in perfect lockstep with the smooth physical-pixel camera (zero vibration!).
-    const mountOffsetY = this.mounted ? -11 - Math.abs(Math.sin(this.mountBobPhase)) * 1.4 : 0;
+    const mountOffsetY = this.mounted
+      ? -11 - Math.abs(Math.sin(this.mountBobPhase)) * 1.4
+      : this.boating
+        ? -4 + Math.sin(this.mountBobPhase) * 1.1
+        : 0;
     this.sprite.x = pos.x;
     this.sprite.y = pos.y + mountOffsetY;
-    this.sprite.zIndex = isoDepth(this.tx, this.ty, this.z, this.mounted ? 21 : 20);
+    this.sprite.zIndex = isoDepth(this.tx, this.ty, this.z, this.mounted || this.boating ? 21 : 20);
+    this.shadowSprite.visible = !this.boating;
     this.shadowSprite.x = pos.x;
     this.shadowSprite.y = pos.y;
   }

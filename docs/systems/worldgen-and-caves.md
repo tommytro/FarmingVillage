@@ -29,8 +29,11 @@
   - **Rare Ores, Crafting & Monsters**: Iron, **Silver**, **Gold**, and **Highland Crystal** veins, smelting recipes, **`Silver-Edged Highland Sword`** (`20 ATK`), and **Cave Slimes / Cave Goblins / Cavern Spiders** *(Goblin & Spider currently honest Guardrail-#5 `TEMP` placeholders pending image-gen 429 quota reset)*.
   - **Permanent Infinite Ore Seams**: Guaranteed `>= 1` per world seed. Claim with **`[E]`** (amber `!` → emerald diamond/aura) so villagers assigned **`Cave Mining`** physically travel to the cave, mine underground, and haul rare ores back to Town Storage Chests. Manual Pickaxe hits have a `6s` cooldown.
 
-## 3. Neighboring Frontier Cities (`src/sim/worldgen/cities.ts`)
-- Places **3 non-overlapping Highland cities** (**Oakhaven**, **Ironhold**, **Thornwatch**) in outer sectors with stone plazas, flanking cottages, campfire, market stall, rear palisade/stone wall backdrop, curved **Caravan Highways**, City Envoys, and dynamic `city` World Map POIs.
+## 3. Neighboring Frontier Cities & Coastal Ports (`src/sim/worldgen/cities.ts`, `WORLD_GEN_VERSION = 6`)
+- Places **4 non-overlapping Highland cities**:
+  - **Oakhaven** (*Coastal Timber & Grain Port*, Envoy **Alderman Corwin**) & **Saltmere** (*Coastal Sea-Port & Shipyard City*, Envoy **Harbor Master Callum**) along opposite stretches of the procedural **Highland Ocean** coastline with built-in walkable **Harbor Piers** (`city-*-harbor-dock`) and curved deep-water **Ocean Sea Lanes**.
+  - **Ironhold** (*Highland Quarry & Smithy Town*, Envoy **Warden Astrid**) & **Thornwatch** (*Border Keep & Ranger Town*, Envoy **Captain Torin**) safely inland.
+- **Highland Ocean Coastline (`makeOceanWaterBody`)**: Borders one outer edge (`south` 50%, `east`/`west` 25% each) with organic dual-sine + noise bays, sunlit sandy beaches, foaming surf, deep cobalt ocean water (unfrozen year-round beyond `depth >= 0.22`), and a curved coastal dirt trail + POI from camp to the **Village Ocean Cove**. All inland camps, caves, lakes, and pastures enforce ocean exclusion so zero land features spawn underwater.
 
 ## 3B. Wild Pasture Glades (`src/sim/worldgen/livestock.ts`, `WORLD_GEN_VERSION = 5`)
 - Places **3 deterministic Wild Pasture Glades** outside camp/water/walls with meadow clearings and dynamic `wildlife` World Map POIs:

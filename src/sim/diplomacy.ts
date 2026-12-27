@@ -1,5 +1,11 @@
 import type { FacingDir } from '../art/playerSprites';
-import { getActiveMarketBuildings, getActiveTradeCartBuildings, type BuildingManager } from './buildings';
+import {
+  getActiveMarketBuildings,
+  getActiveOceanDockBuildings,
+  getActiveTradeCartBuildings,
+  getActiveTradeShipBuildings,
+  type BuildingManager,
+} from './buildings';
 import type { EnemyManager } from './enemies';
 import type { PlayerInventory } from './inventory';
 import { getItemDef, type ItemId } from './items';
@@ -36,6 +42,8 @@ import {
   MIN_CITY_CARTS,
   planCaravanLogistics,
   planMixedCargoManifest,
+  SHIP_CARGO_CAPACITY,
+  SHIP_SPEED_MULT,
   takeCityHerd,
   takeCityStock,
   tickCityEconomyCycle,
@@ -53,7 +61,8 @@ import {
   type TradeLedgerEntry,
   type TradeLedgerKind,
 } from './tradeEconomy';
-import type { CityId, NeighborCitySpec, TilePoint } from './worldgen/types';
+import { buildOceanSeaRoute, findOceanCoastPoint } from './worldgen/math';
+import type { CityId, NeighborCitySpec, OceanCoastSpec, TilePoint } from './worldgen/types';
 
 /**
  * Pure TypeScript Neighboring Cities, Real-Resource Trade Economy, Diplomacy & Physical Caravans (`src/sim/`).
@@ -98,6 +107,8 @@ export interface ActiveCaravan {
   facing: FacingDir;
   state: 'to_village' | 'parked' | 'to_city';
   direction?: 'incoming' | 'outgoing' | 'inter_city';
+  transportMode?: 'land' | 'sea';
+  shipBuildingId?: string;
   // Real-resource & logistics fields
   originCityId?: CityId;
   destCityId?: CityId;
@@ -254,6 +265,7 @@ export class DiplomacyManager {
   private citySpecs: readonly NeighborCitySpec[] = [];
   private readonly states = new Map<CityId, CityDiplomacyState>();
   private readonly economies = new Map<CityId, CityEconomyState>();
+  private ocean?: OceanCoastSpec;
   readonly openRequests: MarketRequest[] = [];
   readonly playerBuyRequests: PlayerBuyRequest[] = [];
   readonly tradeLedger: TradeLedgerEntry[] = [];
@@ -273,8 +285,13 @@ export class DiplomacyManager {
   private simTimeSec = 0;
   private readonly listeners = new Set<() => void>();
 
-  constructor(cities: readonly NeighborCitySpec[] = []) {
-    this.reset(cities);
+  constructor(cities: readonly NeighborCitySpec[] = [], ocean?: OceanCoastSpec) {
+    this.ocean = ocean;
+    this.reset(cities, ocean);
+  }
+
+  setOcean(ocean?: OceanCoastSpec): void {
+    this.ocean = ocean;
   }
 
   subscribe(listener: () => void): () => void {
@@ -326,8 +343,9 @@ export class DiplomacyManager {
     this.emit();
   }
 
-  reset(cities?: readonly NeighborCitySpec[]): void {
+  reset(cities?: readonly NeighborCitySpec[], ocean?: OceanCoastSpec): void {
     if (cities) this.citySpecs = cities;
+    if (ocean !== undefined) this.ocean = ocean;
     this.states.clear();
     this.economies.clear();
     this.openRequests.length = 0;
@@ -667,6 +685,31 @@ export class DiplomacyManager {
     return this.pendingPlayerOrders.some((o) => o.stagedCartsFetched && o.stagedCartIds?.includes(buildingId));
   }
 
+  isShipInUse(buildingId: string): boolean {
+    if (this.caravans.some((c) => c.shipBuildingId === buildingId)) return true;
+    return this.pendingPlayerOrders.some((o) => o.stagedShipId === buildingId);
+  }
+
+  isShipPhysicallyAway(buildingId: string): boolean {
+    return this.caravans.some((c) => c.shipBuildingId === buildingId);
+  }
+
+  getIdleTradeShipIds(buildings: BuildingManager): string[] {
+    return getActiveTradeShipBuildings(buildings)
+      .filter((b) => !this.isShipInUse(b.id))
+      .map((b) => b.id);
+  }
+
+  getCityShipsInUse(cityId: CityId): number {
+    let count = 0;
+    for (const c of this.caravans) {
+      if (c.transportMode !== 'sea') continue;
+      if (c.direction === 'inter_city' && c.originCityId === cityId) count++;
+      else if (c.direction === 'incoming' && c.cityId === cityId) count++;
+    }
+    return count;
+  }
+
   /** Explains why a built `trade_cart` cannot currently be demolished, or `null` if it is idle. */
   getCartDemolishBlockReason(buildingId: string): string | null {
     const active = this.caravans.find((c) => c.cartBuildingIds?.includes(buildingId));
@@ -745,6 +788,9 @@ export class DiplomacyManager {
     cartsTotal: number;
     cartsInUse: number;
     cartsIdle: number;
+    shipsTotal: number;
+    shipsInUse: number;
+    shipsIdle: number;
     donkeysTotal: number;
     donkeysFree: number;
     horsesTotal: number;
@@ -752,6 +798,8 @@ export class DiplomacyManager {
   } {
     const eco = this.ensureCityEconomy(cityId);
     const cartsInUse = this.getCityCartsInUse(cityId);
+    const shipsTotal = eco.shipsTotal ?? 0;
+    const shipsInUse = this.getCityShipsInUse(cityId);
     const inUse = this.getCityDraftAnimalsInUse(cityId);
     const donkeysTotal = getCityHerd(eco, 'donkey');
     const horsesTotal = getCityHerd(eco, 'horse');
@@ -759,6 +807,9 @@ export class DiplomacyManager {
       cartsTotal: eco.cartsTotal,
       cartsInUse,
       cartsIdle: Math.max(0, eco.cartsTotal - cartsInUse),
+      shipsTotal,
+      shipsInUse,
+      shipsIdle: Math.max(0, shipsTotal - shipsInUse),
       donkeysTotal,
       donkeysFree: Math.max(0, donkeysTotal - inUse.donkeys),
       horsesTotal,
@@ -1458,6 +1509,105 @@ export class DiplomacyManager {
   }
 
   /**
+   * Queues a high-capacity (50-unit) Coastal Merchant Ship trade order to a Coastal Port City
+   * (`Oakhaven` or `Saltmere`). Requires a built Market Chest, an Ocean Lake Dock, and an idle Trade Ship.
+   */
+  queueSeaTradeOrder(
+    destCityId: CityId,
+    buildings: BuildingManager,
+    storage: StorageManager,
+    isOceanTile: (tx: number, ty: number) => boolean,
+    opts?: {
+      requestIds?: readonly string[];
+      directItemId?: ItemId;
+      directQty?: number;
+      requestedEscorts?: number;
+    },
+  ): { ok: boolean; message: string; order?: PendingPlayerTradeOrder } {
+    const spec = this.getCitySpec(destCityId);
+    if (!spec) return { ok: false, message: 'Destination port not found.' };
+    if (!spec.isCoastal) return { ok: false, message: `${spec.name} is an inland city — ship by land Trade Cart instead.` };
+    if (this.getStance(destCityId) === 'hostile') {
+      return { ok: false, message: `${spec.name} is Hostile! Restore peace before sailing.` };
+    }
+    if (getActiveMarketBuildings(buildings).length === 0) {
+      return { ok: false, message: 'Build a Market Depot Chest (B Build Menu) first!' };
+    }
+    if (getActiveOceanDockBuildings(buildings, isOceanTile).length === 0) {
+      return { ok: false, message: 'Build a Timber Lake Dock on the Ocean shore first!' };
+    }
+    const idleShips = this.getIdleTradeShipIds(buildings);
+    if (idleShips.length === 0) {
+      return { ok: false, message: 'Build a Coastal Merchant Ship (B Build Menu) beside your Ocean Dock first!' };
+    }
+
+    const marketStock = storage.getMarketStockCounts(buildings);
+    const remainingMarket: Partial<Record<ItemId, number>> = { ...marketStock };
+    for (const o of this.pendingPlayerOrders) {
+      for (const e of o.items) {
+        remainingMarket[e.itemId] = Math.max(0, (remainingMarket[e.itemId] ?? 0) - e.count);
+      }
+    }
+
+    const entries: CargoManifestEntry[] = [];
+    if (opts?.directItemId) {
+      const avail = remainingMarket[opts.directItemId] ?? 0;
+      const take = Math.min(SHIP_CARGO_CAPACITY, avail, Math.max(1, Math.floor(opts.directQty ?? avail)));
+      if (take <= 0) {
+        return { ok: false, message: `No unqueued ${getItemDef(opts.directItemId).name} available in Market Chest.` };
+      }
+      entries.push({
+        requestId: `direct-${destCityId}-${opts.directItemId}-${this.nextOrderCounter}`,
+        itemId: opts.directItemId,
+        count: take,
+      });
+    } else {
+      const candidates = this.getOpenRequests().filter(
+        (r) => r.requesterCityId === destCityId && (!opts?.requestIds || opts.requestIds.includes(r.id)),
+      );
+      let used = 0;
+      for (const req of candidates) {
+        if (used >= SHIP_CARGO_CAPACITY) break;
+        const need = Math.max(0, getRequestRemaining(req) - this.getQueuedQtyForRequest(req.id));
+        const avail = remainingMarket[req.itemId] ?? 0;
+        const take = Math.min(need, avail, SHIP_CARGO_CAPACITY - used);
+        if (take <= 0) continue;
+        entries.push({ requestId: req.id, itemId: req.itemId, count: take });
+        remainingMarket[req.itemId] = avail - take;
+        used += take;
+      }
+    }
+
+    if (entries.length === 0) {
+      return { ok: false, message: `No matching Market Chest cargo to load onto the ship for ${spec.name}.` };
+    }
+    const totalLoad = entries.reduce((sum, e) => sum + e.count, 0);
+    const order: PendingPlayerTradeOrder = {
+      id: `porder-${this.nextOrderCounter++}`,
+      requestId: entries[0].requestId,
+      destCityId,
+      itemId: entries[0].itemId,
+      requestedQty: totalLoad,
+      items: entries,
+      assignedVillagerId: null,
+      autoTriggered: false,
+      createdAtSec: this.simTimeSec,
+      handPushed: false,
+      speedMult: SHIP_SPEED_MULT,
+      requestedEscorts: Math.max(0, Math.min(2, Math.floor(opts?.requestedEscorts ?? 0))),
+      transportMode: 'sea',
+      stagedShipId: idleShips[0],
+    };
+    this.pendingPlayerOrders.push(order);
+    this.emit();
+    return {
+      ok: true,
+      order,
+      message: `Queued Sea Shipment (${totalLoad} units) to ${spec.name} via Coastal Merchant Ship!`,
+    };
+  }
+
+  /**
    * Called by a villager once they physically arrive at the built Market Depot Chest with their cart/team.
    * Uses the staged carts/animals (or plans fresh if invoked directly without staging), withdraws REAL
    * mixed cargo from Market Chest, hitches the animals, and launches the caravan directly from `(startTx, startTy)`.
@@ -1507,6 +1657,101 @@ export class DiplomacyManager {
     }
 
     const rankBonus = Math.max(0, Math.min(3, Math.floor((driver.tradeRank ?? 1) - 1)));
+    if (order.transportMode === 'sea') {
+      const shipId = order.stagedShipId ?? this.getIdleTradeShipIds(buildings)[0];
+      if (!shipId) {
+        this.pendingPlayerOrders.splice(idx, 1);
+        this.emit();
+        return { ok: false, reason: 'No Coastal Merchant Ship available.' };
+      }
+      const { packed } = planMixedCargoManifest(entries, SHIP_CARGO_CAPACITY);
+      if (packed.length === 0) {
+        this.pendingPlayerOrders.splice(idx, 1);
+        this.emit();
+        return { ok: false, reason: 'Nothing fit into the ship hold.' };
+      }
+      const cargoManifest: CargoManifestEntry[] = [];
+      const cargoByItem = new Map<ItemId, number>();
+      let paymentCoins = 0;
+      let totalTaken = 0;
+      for (const p of packed) {
+        const taken = storage.takeFromMarketChests(buildings, p.itemId, p.count);
+        if (taken <= 0) continue;
+        cargoManifest.push({ requestId: p.requestId, itemId: p.itemId, count: taken });
+        cargoByItem.set(p.itemId, (cargoByItem.get(p.itemId) ?? 0) + taken);
+        const quote = this.quoteItem(p.itemId, order.destCityId, 'sell_to_city', marketStock, discountBonus);
+        paymentCoins += Math.max(1, quote.unitFee * taken);
+        totalTaken += taken;
+        const req = this.openRequests.find((r) => r.id === p.requestId);
+        if (req) req.quantityInTransit += taken;
+      }
+      if (totalTaken <= 0) {
+        this.pendingPlayerOrders.splice(idx, 1);
+        this.emit();
+        return { ok: false, reason: 'Market Chest ran empty before loading the ship.' };
+      }
+      paymentCoins = Math.round(paymentCoins * (1 + rankBonus * 0.05));
+      const standingGain =
+        Math.max(5, Math.min(16, 4 + Math.floor(totalTaken / 5) + (cargoManifest.length > 1 ? 2 : 0))) + rankBonus;
+      const caravanId = `vship-${spec.id}-${this.nextCaravanCounter++}`;
+      this.pendingPlayerOrders.splice(idx, 1);
+
+      const destBerth: TilePoint =
+        spec.harborWaterTx !== undefined && spec.harborWaterTy !== undefined
+          ? { tx: spec.harborWaterTx, ty: spec.harborWaterTy }
+          : { tx: spec.centerTx, ty: spec.centerTy };
+      const originBerth: TilePoint =
+        startTx !== undefined && startTy !== undefined
+          ? { tx: Math.round(startTx * 10) / 10, ty: Math.round(startTy * 10) / 10 }
+          : this.ocean
+            ? (() => {
+                const pt = findOceanCoastPoint(this.ocean, 90, 90, 0, 13, 130);
+                return { tx: pt.tx, ty: pt.ty };
+              })()
+            : { tx: TOWN_CENTER_TX, ty: TOWN_CENTER_TY + 20 };
+      const route: TilePoint[] = this.ocean
+        ? buildOceanSeaRoute(this.ocean, destBerth.tx, destBerth.ty, originBerth.tx, originBerth.ty, 90, 90, 13, 115)
+        : [destBerth, originBerth];
+      const launchPt = route[route.length - 1] ?? originBerth;
+
+      const ship: ActiveCaravan = {
+        id: caravanId,
+        cityId: spec.id,
+        cityName: spec.name,
+        bannerTintHex: 0x92c8c8,
+        tx: launchPt.tx,
+        ty: launchPt.ty,
+        facing: 'SE',
+        state: 'to_city',
+        direction: 'outgoing',
+        transportMode: 'sea',
+        shipBuildingId: shipId,
+        destCityId: spec.id,
+        requestId: cargoManifest[0].requestId,
+        driverVillagerId: driver.id,
+        driverName: driver.name,
+        driverGender: driver.gender,
+        driverTintHex: driver.tintHex,
+        handPushed: false,
+        speedMult: Math.round(SHIP_SPEED_MULT * (1 + rankBonus * 0.06) * 100) / 100,
+        paymentCoins,
+        expectedRewards: [],
+        expectedStandingGain: standingGain,
+        route,
+        routeIndex: Math.max(0, route.length - 2),
+        parkTimerSec: 8,
+        walkPhase: 0,
+        cargo: Array.from(cargoByItem.entries()).map(([itemId, count]) => ({ itemId, count })),
+        cargoManifest,
+        escortVillagerIds: escorts && escorts.length > 0 ? escorts.map((e) => e.id) : undefined,
+        escorts: escorts && escorts.length > 0 ? escorts.map((e) => ({ ...e })) : undefined,
+        escortedBonusAwarded: true,
+      };
+      this.caravans.push(ship);
+      this.emit();
+      return { ok: true, caravan: ship };
+    }
+
     const totalWanted = entries.reduce((sum, e) => sum + e.count, 0);
     let cartIds: string[];
     let donkeyIds: string[];
@@ -2137,10 +2382,30 @@ export class DiplomacyManager {
         const avail = getCityAvailableForTrade(originEco, req.itemId);
         if (avail < 3) continue;
 
-        const transport = this.planCityCaravanTransport(originSpec.id, Math.min(remaining, avail, 14));
+        const useSeaRoute = Boolean(
+          this.ocean &&
+            originSpec.isCoastal &&
+            destSpec.isCoastal &&
+            originSpec.harborWaterTx !== undefined &&
+            originSpec.harborWaterTy !== undefined &&
+            destSpec.harborWaterTx !== undefined &&
+            destSpec.harborWaterTy !== undefined &&
+            (originEco.shipsTotal ?? 0) > this.getCityShipsInUse(originSpec.id),
+        );
+        const transport = useSeaRoute
+          ? {
+              canDispatch: true,
+              maxLoad: SHIP_CARGO_CAPACITY,
+              packDonkeys: 0,
+              draftHorses: 0,
+              handPushed: false,
+              speedMult: SHIP_SPEED_MULT,
+            }
+          : this.planCityCaravanTransport(originSpec.id, Math.min(remaining, avail, 14));
         if (!transport.canDispatch) continue;
 
-        const shipQty = Math.min(remaining, avail, 14, transport.maxLoad);
+        const capLimit = useSeaRoute ? SHIP_CARGO_CAPACITY : 14;
+        const shipQty = Math.min(remaining, avail, capLimit, transport.maxLoad);
         const quote = computeScarcityQuote(
           req.itemId,
           destEco,
@@ -2157,10 +2422,23 @@ export class DiplomacyManager {
         takeCityStock(originEco, req.itemId, finalQty);
         req.quantityInTransit += finalQty;
         const paymentCoins = finalQty * quote.unitFee;
-        const route = buildInterCityRoute(originSpec, destSpec, this.nextCaravanCounter * 19);
+        const route =
+          useSeaRoute && this.ocean
+            ? buildOceanSeaRoute(
+                this.ocean,
+                originSpec.harborWaterTx!,
+                originSpec.harborWaterTy!,
+                destSpec.harborWaterTx!,
+                destSpec.harborWaterTy!,
+                90,
+                90,
+                this.nextCaravanCounter * 17,
+                145,
+              )
+            : buildInterCityRoute(originSpec, destSpec, this.nextCaravanCounter * 19);
         const start = route[0] ?? { tx: originSpec.centerTx, ty: originSpec.centerTy + 4 };
         const caravan: ActiveCaravan = {
-          id: `icaravan-${originSpec.id}-${destSpec.id}-${this.nextCaravanCounter++}`,
+          id: `${useSeaRoute ? 'iship' : 'icaravan'}-${originSpec.id}-${destSpec.id}-${this.nextCaravanCounter++}`,
           cityId: originSpec.id,
           cityName: originSpec.name,
           bannerTintHex: originSpec.bannerTintHex,
@@ -2169,6 +2447,7 @@ export class DiplomacyManager {
           facing: 'SE',
           state: 'to_city',
           direction: 'inter_city',
+          transportMode: useSeaRoute ? 'sea' : 'land',
           originCityId: originSpec.id,
           destCityId: destSpec.id,
           requestId: req.id,
@@ -2192,7 +2471,7 @@ export class DiplomacyManager {
           cityName: originSpec.name,
           tx: caravan.tx,
           ty: caravan.ty,
-          message: `${originSpec.name} dispatched ${finalQty}× ${getItemDef(req.itemId).name} to fulfill ${destSpec.name}'s request.`,
+          message: `${originSpec.name} ${useSeaRoute ? 'sailed a Merchant Ship with' : 'dispatched'} ${finalQty}× ${getItemDef(req.itemId).name} to fulfill ${destSpec.name}'s request.`,
         };
       }
     }
@@ -2511,25 +2790,45 @@ export class DiplomacyManager {
         const distTown = Math.hypot(c.tx - TOWN_CENTER_TX, c.ty - TOWN_CENTER_TY);
         const nearCity = this.citySpecs.some((s) => Math.hypot(c.tx - s.centerTx, c.ty - s.centerTy) <= 12);
         if (distTown > 18 && !nearCity) {
-          const assessment = this.computeRouteAmbushAssessment(c.tx, c.ty, enemies, storage, isOutgoing);
-          if (Math.random() < assessment.chance) {
-            const usePrivateer =
-              Boolean(assessment.rivalSpec) && (assessment.nearestCamp === null || Math.random() < 0.65);
-            const ev = this.triggerCaravanAmbush(
-              c.id,
-              enemies,
-              findSafeSpawn,
-              usePrivateer && assessment.rivalSpec
-                ? { source: 'rival_privateer', rivalCityId: assessment.rivalSpec.id }
-                : {
-                    source: 'bandit',
-                    campChestId: assessment.nearestCamp?.chestId,
-                    campTx: assessment.nearestCamp?.tx,
-                    campTy: assessment.nearestCamp?.ty,
-                  },
+          if (c.transportMode === 'sea') {
+            // Sea vessels are immune to land bandit camp ambushes — only hostile coastal privateers or rare corsairs!
+            const hostileCoastal = this.citySpecs.find(
+              (s) => s.isCoastal && s.id !== c.cityId && this.getStance(s.id) === 'hostile',
             );
-            if (ev) events.push(ev);
-            continue;
+            const seaRisk = hostileCoastal ? 0.18 : 0.05;
+            if (Math.random() < seaRisk) {
+              const ev = this.triggerCaravanAmbush(
+                c.id,
+                enemies,
+                findSafeSpawn,
+                hostileCoastal
+                  ? { source: 'rival_privateer', rivalCityId: hostileCoastal.id }
+                  : { source: 'bandit' },
+              );
+              if (ev) events.push(ev);
+              continue;
+            }
+          } else {
+            const assessment = this.computeRouteAmbushAssessment(c.tx, c.ty, enemies, storage, isOutgoing);
+            if (Math.random() < assessment.chance) {
+              const usePrivateer =
+                Boolean(assessment.rivalSpec) && (assessment.nearestCamp === null || Math.random() < 0.65);
+              const ev = this.triggerCaravanAmbush(
+                c.id,
+                enemies,
+                findSafeSpawn,
+                usePrivateer && assessment.rivalSpec
+                  ? { source: 'rival_privateer', rivalCityId: assessment.rivalSpec.id }
+                  : {
+                      source: 'bandit',
+                      campChestId: assessment.nearestCamp?.chestId,
+                      campTx: assessment.nearestCamp?.tx,
+                      campTy: assessment.nearestCamp?.ty,
+                    },
+              );
+              if (ev) events.push(ev);
+              continue;
+            }
           }
         }
       }
@@ -2916,6 +3215,7 @@ export class DiplomacyManager {
         const defaults = createInitialCityEconomy(c.id);
         this.economies.set(c.id, {
           ...savedEco,
+          shipsTotal: typeof savedEco.shipsTotal === 'number' ? savedEco.shipsTotal : defaults.shipsTotal,
           stock: { ...savedEco.stock },
           reserveTargets: { ...savedEco.reserveTargets },
           herds: savedEco.herds ? { ...defaults.herds, ...savedEco.herds } : { ...defaults.herds },

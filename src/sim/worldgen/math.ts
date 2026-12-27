@@ -1,4 +1,4 @@
-import type { WaterBodySpec, WaterLobe, WaterSampleResult, WorldRoadSegment } from './types';
+import type { OceanCoastSpec, OceanSide, TilePoint, WaterBodySpec, WaterLobe, WaterSampleResult, WorldRoadSegment } from './types';
 
 const SEED_WORDS = [
   'HIGHLAND',
@@ -96,6 +96,158 @@ export function pureValueNoise2D(x: number, y: number, salt: number): number {
   return a * (1 - ux) * (1 - uy) + b * ux * (1 - uy) + c * (1 - ux) * uy + d * ux * uy;
 }
 
+/** Computes organic dual-sine + noise coastline shift (in screen pixels) at an along-shore coordinate */
+export function sampleOceanCoastShiftPx(
+  ocean: OceanCoastSpec,
+  alongPx: number,
+  tx: number,
+  ty: number,
+  seedHash: number,
+): number {
+  const salt = (seedHash & 0xffff) + 911;
+  const w1 = Math.sin(alongPx * ocean.waveFreq1 + ocean.wavePhase1) * ocean.waveAmp1;
+  const w2 = Math.sin(alongPx * ocean.waveFreq2 + ocean.wavePhase2) * ocean.waveAmp2;
+  const n = (pureValueNoise2D(tx * 0.22, ty * 0.22, salt) - 0.5) * 44;
+  return w1 + w2 + n;
+}
+
+/**
+ * Returns the exact tile & screen offset at `alongPx` along the coastline,
+ * displaced by `seaOffsetPx` (`< 0` = dry land/beach, `0` = surf line, `> 0` = open ocean water).
+ */
+export function findOceanCoastPoint(
+  ocean: OceanCoastSpec,
+  cx: number,
+  cy: number,
+  alongPx: number,
+  _seedHash: number,
+  seaOffsetPx: number,
+): { tx: number; ty: number; dxScr: number; dyScr: number } {
+  const w1 = Math.sin(alongPx * ocean.waveFreq1 + ocean.wavePhase1) * ocean.waveAmp1;
+  const w2 = Math.sin(alongPx * ocean.waveFreq2 + ocean.wavePhase2) * ocean.waveAmp2;
+  const shift = w1 + w2;
+  let dxScr = 0;
+  let dyScr = 0;
+  if (ocean.side === 'south') {
+    dxScr = alongPx;
+    dyScr = ocean.baseOffsetPx + shift + seaOffsetPx;
+  } else if (ocean.side === 'east') {
+    dxScr = ocean.baseOffsetPx + shift + seaOffsetPx;
+    dyScr = alongPx;
+  } else {
+    dxScr = ocean.baseOffsetPx - shift - seaOffsetPx;
+    dyScr = alongPx;
+  }
+  const t = screenOffsetToTile(cx, cy, dxScr, dyScr);
+  return { tx: Math.round(t.tx * 10) / 10, ty: Math.round(t.ty * 10) / 10, dxScr, dyScr };
+}
+
+/** Generates a navigable Highland Ocean coastline bordering one edge of the `180×180` valley */
+export function makeOceanWaterBody(
+  rng: SeededRng,
+  cx: number,
+  cy: number,
+  seedHash: number,
+): WaterBodySpec {
+  const sides: readonly OceanSide[] = ['south', 'south', 'east', 'west'];
+  const side = rng.pick(sides);
+  const baseOffsetPx =
+    side === 'south'
+      ? rng.range(800, 880)
+      : side === 'east'
+        ? rng.range(1380, 1520)
+        : rng.range(-1520, -1380);
+  const waveAmp1 = rng.range(52, 86);
+  const waveFreq1 = rng.range(0.0021, 0.0031);
+  const wavePhase1 = rng.range(0, Math.PI * 2);
+  const waveAmp2 = rng.range(24, 42);
+  const waveFreq2 = rng.range(0.0046, 0.0068);
+  const wavePhase2 = rng.range(0, Math.PI * 2);
+
+  const rawOcean: OceanCoastSpec = {
+    side,
+    baseOffsetPx,
+    waveAmp1,
+    waveFreq1,
+    wavePhase1,
+    waveAmp2,
+    waveFreq2,
+    wavePhase2,
+    villageCoveTx: cx,
+    villageCoveTy: cy,
+  };
+  const cove = findOceanCoastPoint(rawOcean, cx, cy, 0, seedHash, -72);
+  const ocean: OceanCoastSpec = {
+    ...rawOcean,
+    villageCoveTx: cove.tx,
+    villageCoveTy: cove.ty,
+  };
+  const coastName =
+    side === 'south'
+      ? 'Southern Highland Ocean'
+      : side === 'east'
+        ? 'Eastern Highland Ocean'
+        : 'Western Highland Ocean';
+  const anchor = findOceanCoastPoint(ocean, cx, cy, 0, seedHash, 180);
+  return {
+    id: 'highland-ocean',
+    name: coastName,
+    kind: 'ocean',
+    centerTx: anchor.tx,
+    centerTy: anchor.ty,
+    lobes: [],
+    waterThreshold: 0.44,
+    shoreThreshold: 0.27,
+    boundRadius: 999,
+    ocean,
+  };
+}
+
+/** Builds a curved deep-water ocean sea lane between two coastal harbor berths */
+export function buildOceanSeaRoute(
+  ocean: OceanCoastSpec,
+  startTx: number,
+  startTy: number,
+  endTx: number,
+  endTy: number,
+  cx: number,
+  cy: number,
+  seedHash: number,
+  outwardBowPx = 110,
+): TilePoint[] {
+  const sScr = tileToScreenOffset(cx, cy, startTx, startTy);
+  const eScr = tileToScreenOffset(cx, cy, endTx, endTy);
+  const pts: TilePoint[] = [];
+  const steps = 10;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const arch = Math.sin(t * Math.PI) * outwardBowPx;
+    const lx = sScr.dxScr + (eScr.dxScr - sScr.dxScr) * t;
+    const ly = sScr.dyScr + (eScr.dyScr - sScr.dyScr) * t;
+    const alongPx = ocean.side === 'south' ? lx : ly;
+    const rawTile = screenOffsetToTile(cx, cy, lx, ly);
+    const shift = sampleOceanCoastShiftPx(ocean, alongPx, rawTile.tx, rawTile.ty, seedHash);
+    let dxScr = lx;
+    let dyScr = ly;
+    if (ocean.side === 'south') {
+      const minY = ocean.baseOffsetPx + shift + 135 + arch;
+      dyScr = Math.max(ly + arch * 0.55, minY);
+    } else if (ocean.side === 'east') {
+      const minX = ocean.baseOffsetPx + shift + 135 + arch;
+      dxScr = Math.max(lx + arch * 0.55, minX);
+    } else {
+      const maxX = ocean.baseOffsetPx - shift - 135 - arch;
+      dxScr = Math.min(lx - arch * 0.55, maxX);
+    }
+    const p = screenOffsetToTile(cx, cy, dxScr, dyScr);
+    pts.push({
+      tx: Math.round(p.tx * 10) / 10,
+      ty: Math.round(p.ty * 10) / 10,
+    });
+  }
+  return pts;
+}
+
 /**
  * Evaluates the exact organic multi-lobe procedural water & shoreline field at tile `(tx, ty)`.
  * Shared identically by `ForestTerrainStreamer`, `WorldMap` collisions/refills, and `MapUi` cartography!
@@ -105,13 +257,36 @@ export function sampleProceduralWaterAt(
   tx: number,
   ty: number,
   seedHash: number,
+  worldCenterTx = 90,
+  worldCenterTy = 90,
 ): WaterSampleResult {
   let bestField = 0;
   let bestBody: WaterBodySpec | null = null;
+  let oceanResult: WaterSampleResult | null = null;
   const salt = (seedHash & 0xffff) + 73;
 
   for (let i = 0; i < waterBodies.length; i++) {
     const body = waterBodies[i];
+    if (body.kind === 'ocean' && body.ocean) {
+      const { dxScr, dyScr } = tileToScreenOffset(worldCenterTx, worldCenterTy, tx, ty);
+      const alongPx = body.ocean.side === 'south' ? dxScr : dyScr;
+      const shift = sampleOceanCoastShiftPx(body.ocean, alongPx, tx, ty, seedHash);
+      const seaDistPx =
+        body.ocean.side === 'south'
+          ? dyScr - (body.ocean.baseOffsetPx + shift)
+          : body.ocean.side === 'east'
+            ? dxScr - (body.ocean.baseOffsetPx + shift)
+            : body.ocean.baseOffsetPx - shift - dxScr;
+      const inWater = seaDistPx >= 0;
+      const inShore = !inWater && seaDistPx >= -58;
+      if (inWater || inShore) {
+        const depth = inWater ? Math.min(1.5, seaDistPx / 260) : 0;
+        const field = body.waterThreshold + seaDistPx / 180;
+        oceanResult = { inWater, inShore, depth, field, body };
+      }
+      continue;
+    }
+
     const bdx = tx - body.centerTx;
     const bdy = ty - body.centerTy;
     const maxR = body.boundRadius + 2.5;
@@ -141,6 +316,9 @@ export function sampleProceduralWaterAt(
     }
   }
 
+  if (oceanResult && (!bestBody || oceanResult.inWater || oceanResult.field >= bestField)) {
+    return oceanResult;
+  }
   if (!bestBody) {
     return { inWater: false, inShore: false, depth: 0, field: 0, body: null };
   }

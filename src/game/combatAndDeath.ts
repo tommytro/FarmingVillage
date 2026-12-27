@@ -50,6 +50,7 @@ export interface CombatControllerDeps {
   getActiveDoorway: () => BuildingDoorway | null;
   getActiveCave: () => CaveScene | null;
   getIsTransitioning: () => boolean;
+  onBeforeDefeatRespawn?: () => void;
   getDroppedPacks: () => DroppedPackRecord[];
   setDroppedPacks: (packs: DroppedPackRecord[]) => void;
   nextDroppedPackId: () => number;
@@ -131,6 +132,7 @@ export function createCombatController(deps: CombatControllerDeps) {
       const respawnFacing = homeDoor?.returnFacing ?? 'SE';
 
       deps.scenes.runSceneFade(() => {
+        deps.onBeforeDefeatRespawn?.();
         deps.scenes.showOverworldImmediate();
         deps.playerStats.revive(1.0);
         deps.player.teleportTo(respawnTx, respawnTy, respawnFacing);

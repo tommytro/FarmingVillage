@@ -4,7 +4,7 @@ import type { ItemId } from '../items';
 import type { WorldPoiDef } from '../worldMapState';
 import type { SeededRng } from './math';
 
-export const WORLD_GEN_VERSION = 5;
+export const WORLD_GEN_VERSION = 6;
 export const DEFAULT_WORLD_WIDTH = 180;
 export const DEFAULT_WORLD_HEIGHT = 180;
 export const DEFAULT_WORLD_CENTER_TX = 90;
@@ -24,10 +24,27 @@ export interface WaterLobe {
   readonly sinR: number;
 }
 
+export type OceanSide = 'south' | 'east' | 'west';
+
+export interface OceanCoastSpec {
+  readonly side: OceanSide;
+  /** Baseline screen offset from map center where surf line sits (`+` south/east, `-` west) */
+  readonly baseOffsetPx: number;
+  readonly waveAmp1: number;
+  readonly waveFreq1: number;
+  readonly wavePhase1: number;
+  readonly waveAmp2: number;
+  readonly waveFreq2: number;
+  readonly wavePhase2: number;
+  /** Safe dry beach tile directly accessible from our starting village via dirt trail */
+  readonly villageCoveTx: number;
+  readonly villageCoveTy: number;
+}
+
 export interface WaterBodySpec {
   readonly id: string;
   readonly name: string;
-  readonly kind: 'pond' | 'lake';
+  readonly kind: 'pond' | 'lake' | 'ocean';
   readonly centerTx: number;
   readonly centerTy: number;
   readonly lobes: readonly WaterLobe[];
@@ -36,6 +53,8 @@ export interface WaterBodySpec {
   readonly waterThreshold: number;
   /** Conservative outer bounding radius in tiles for fast broadphase & placement exclusion */
   readonly boundRadius: number;
+  /** Present only when `kind === 'ocean'` */
+  readonly ocean?: OceanCoastSpec;
 }
 
 export interface WallColliderRect {
@@ -119,6 +138,9 @@ export type WorldPropKind =
   | 'stoneFortWall'
   | 'stoneGateClosed'
   | 'stoneGateOpen'
+  | 'marketChest'
+  | 'tradeCart'
+  | 'lakeDock'
   | 'banditTreasureChest'
   | 'caveEntranceMossy'
   | 'caveEntranceCrag'
@@ -209,8 +231,8 @@ export interface WaterSampleResult {
   readonly body: WaterBodySpec | null;
 }
 
-export type CityId = 'oakhaven' | 'ironhold' | 'thornwatch';
-export type CityArchetype = 'trade_guild' | 'industrial' | 'frontier_keep';
+export type CityId = 'oakhaven' | 'ironhold' | 'thornwatch' | 'saltmere';
+export type CityArchetype = 'trade_guild' | 'industrial' | 'frontier_keep' | 'maritime_port';
 
 export interface NeighborCitySpec {
   readonly id: CityId;
@@ -228,6 +250,13 @@ export interface NeighborCitySpec {
   readonly envoyTy: number;
   /** Waypoints from city plaza along the dirt highway to our village edge */
   readonly caravanRoute: readonly TilePoint[];
+  /** Optional coastal harbor & ocean sea-lane metadata */
+  readonly isCoastal?: boolean;
+  readonly harborDockTx?: number;
+  readonly harborDockTy?: number;
+  readonly harborWaterTx?: number;
+  readonly harborWaterTy?: number;
+  readonly seaRoute?: readonly TilePoint[];
 }
 
 export interface GeneratedWorldBlueprint {
@@ -240,6 +269,7 @@ export interface GeneratedWorldBlueprint {
   readonly centerTy: number;
   readonly pondTile: TilePoint;
   readonly waterBodies: readonly WaterBodySpec[];
+  readonly ocean?: OceanCoastSpec;
   readonly gates: readonly FortressGateSpec[];
   readonly fortressOutlines: readonly FortressOutlineSpec[];
   readonly banditCampCount: number;
@@ -281,6 +311,7 @@ export interface WorldGenContext {
   readonly rng: SeededRng;
   readonly baseRotation: number;
   readonly waterBodies: WaterBodySpec[];
+  readonly ocean?: OceanCoastSpec;
   readonly pois: WorldPoiDef[];
   readonly structureProps: BlueprintPropSpec[];
   readonly decorProps: BlueprintPropSpec[];

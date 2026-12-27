@@ -43,6 +43,16 @@ export const TRADABLE_MARKET_ITEMS: readonly ItemId[] = [
   'highland_cheese',
   'highland_omelet',
   'animal_feed',
+  'brook_trout',
+  'pond_perch',
+  'highland_salmon',
+  'silver_pike',
+  'grilled_fish',
+  'smoked_salmon',
+  'fish_chowder',
+  'highland_cod',
+  'sea_bass',
+  'salted_cod',
 ];
 
 /** Identical neutral base fee for EVERY item — zero rarity weighting! */
@@ -77,6 +87,17 @@ export const CITY_CART_BUILD_COST = {
   coins: 35,
 } as const;
 
+export const SHIP_CARGO_CAPACITY = 50;
+export const SHIP_SPEED_MULT = 1.65;
+export const MIN_CITY_SHIPS = 1;
+export const MAX_CITY_SHIPS = 3;
+export const CITY_SHIP_BUILD_COST = {
+  timber_log: 18,
+  iron_ingot: 4,
+  wool_fleece: 6,
+  coins: 60,
+} as const;
+
 export type ScarcityLabel = 'Vast Surplus' | 'Abundant' | 'Balanced' | 'Tight' | 'Scarce' | 'Critical';
 
 export interface CityEconomyState {
@@ -87,6 +108,7 @@ export interface CityEconomyState {
   herdReserveTargets: Record<LivestockSpecies, number>;
   coins: number;
   cartsTotal: number;
+  shipsTotal?: number;
   cycleCount: number;
 }
 
@@ -157,6 +179,8 @@ export interface PendingPlayerTradeOrder {
   handPushed?: boolean;
   speedMult?: number;
   requestedEscorts?: number;
+  transportMode?: 'land' | 'sea';
+  stagedShipId?: string;
 }
 
 export interface ScarcityQuote {
@@ -189,6 +213,7 @@ export type LogisticsPlan = LogisticsPlanSuccess | LogisticsPlanFailure;
 interface CityEconomyTemplate {
   readonly coins: number;
   readonly cartsTotal: number;
+  readonly shipsTotal?: number;
   readonly stock: Partial<Record<ItemId, number>>;
   readonly reserveTargets: Partial<Record<ItemId, number>>;
   readonly herds: Record<LivestockSpecies, number>;
@@ -205,6 +230,7 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
   oakhaven: {
     coins: 260,
     cartsTotal: 2,
+    shipsTotal: 2,
     herds: { chicken: 7, sheep: 4, cow: 5, donkey: 4, horse: 2 },
     herdReserveTargets: { chicken: 3, sheep: 2, cow: 2, donkey: 2, horse: 2 },
     stock: {
@@ -219,6 +245,8 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       root_stew: 18,
       berry_tart: 16,
       animal_feed: 18,
+      brook_trout: 10,
+      highland_salmon: 6,
       rough_stone: 5,
       iron_ore: 3,
       iron_ingot: 2,
@@ -237,6 +265,8 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       root_stew: 6,
       berry_tart: 6,
       animal_feed: 6,
+      brook_trout: 6,
+      highland_salmon: 4,
       rough_stone: 14,
       iron_ore: 12,
       iron_ingot: 8,
@@ -275,6 +305,13 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
         inputs: [{ itemId: 'fresh_milk', amount: 2 }],
         output: { itemId: 'highland_cheese', amount: 1 },
       },
+      {
+        inputs: [
+          { itemId: 'highland_salmon', amount: 1 },
+          { itemId: 'timber_log', amount: 1 },
+        ],
+        output: { itemId: 'smoked_salmon', amount: 1 },
+      },
     ],
     consumption: [
       { itemId: 'timber_log', amount: 2 },
@@ -282,6 +319,63 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       { itemId: 'rough_stone', amount: 1 },
       { itemId: 'iron_ore', amount: 1 },
       { itemId: 'wild_hide', amount: 1 },
+      { itemId: 'brook_trout', amount: 1 },
+    ],
+  },
+  saltmere: {
+    coins: 290,
+    cartsTotal: 1,
+    shipsTotal: 2,
+    herds: { chicken: 4, sheep: 4, cow: 2, donkey: 2, horse: 2 },
+    herdReserveTargets: { chicken: 2, sheep: 2, cow: 2, donkey: 2, horse: 1 },
+    stock: {
+      highland_cod: 44,
+      sea_bass: 28,
+      salted_cod: 20,
+      timber_log: 36,
+      wool_fleece: 26,
+      highland_salmon: 16,
+      iron_ingot: 2,
+      silver_ingot: 1,
+      wheat: 4,
+      highland_cheese: 1,
+      wild_hide: 3,
+      root_stew: 2,
+    },
+    reserveTargets: {
+      highland_cod: 12,
+      sea_bass: 8,
+      salted_cod: 6,
+      timber_log: 14,
+      wool_fleece: 10,
+      highland_salmon: 6,
+      iron_ingot: 10,
+      silver_ingot: 6,
+      wheat: 14,
+      highland_cheese: 6,
+      wild_hide: 10,
+      root_stew: 8,
+    },
+    production: [
+      { itemId: 'highland_cod', amount: 6 },
+      { itemId: 'sea_bass', amount: 4 },
+      { itemId: 'timber_log', amount: 4 },
+      { itemId: 'highland_salmon', amount: 2, everyCycles: 2 },
+    ],
+    refinements: [
+      {
+        inputs: [
+          { itemId: 'highland_cod', amount: 1 },
+          { itemId: 'timber_log', amount: 1 },
+        ],
+        output: { itemId: 'salted_cod', amount: 1 },
+      },
+    ],
+    consumption: [
+      { itemId: 'wheat', amount: 2 },
+      { itemId: 'iron_ingot', amount: 1 },
+      { itemId: 'wild_hide', amount: 1 },
+      { itemId: 'salted_cod', amount: 1 },
     ],
   },
   ironhold: {
@@ -303,6 +397,8 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       root_stew: 2,
       wild_hide: 3,
       highland_cheese: 1,
+      grilled_fish: 2,
+      smoked_salmon: 1,
     },
     reserveTargets: {
       rough_stone: 16,
@@ -318,6 +414,8 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       root_stew: 8,
       wild_hide: 10,
       highland_cheese: 6,
+      grilled_fish: 10,
+      smoked_salmon: 8,
     },
     production: [
       { itemId: 'rough_stone', amount: 6 },
@@ -375,6 +473,9 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       iron_ore: 3,
       root_stew: 2,
       fresh_milk: 1,
+      pond_perch: 8,
+      fish_chowder: 1,
+      smoked_salmon: 1,
     },
     reserveTargets: {
       wild_hide: 14,
@@ -389,6 +490,9 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       iron_ore: 10,
       root_stew: 8,
       fresh_milk: 6,
+      pond_perch: 6,
+      fish_chowder: 8,
+      smoked_salmon: 6,
     },
     production: [
       { itemId: 'wild_hide', amount: 5 },
@@ -425,6 +529,7 @@ export function createInitialCityEconomy(cityId: CityId): CityEconomyState {
     herdReserveTargets: { ...tpl.herdReserveTargets },
     coins: tpl.coins,
     cartsTotal: tpl.cartsTotal,
+    shipsTotal: tpl.shipsTotal ?? 0,
     cycleCount: 0,
   };
 }
@@ -569,6 +674,25 @@ export function tickCityEconomyCycle(cities: Iterable<CityEconomyState>): string
         city.cartsTotal += 1;
         const label = city.cityId.charAt(0).toUpperCase() + city.cityId.slice(1);
         notices.push(`${label} constructed Trade Cart #${city.cartsTotal} from surplus timber, iron, and hides.`);
+      }
+    }
+
+    // 5b. Dynamic coastal ship fleet construction from real surplus materials & coins
+    const shipsTotal = city.shipsTotal ?? 0;
+    if ((tpl.shipsTotal ?? 0) > 0 && city.cycleCount % 3 === 0 && shipsTotal < MAX_CITY_SHIPS) {
+      if (
+        city.coins >= 160 &&
+        getCityStock(city, 'timber_log') >= CITY_SHIP_BUILD_COST.timber_log + 6 &&
+        getCityStock(city, 'iron_ingot') >= CITY_SHIP_BUILD_COST.iron_ingot &&
+        getCityStock(city, 'wool_fleece') >= CITY_SHIP_BUILD_COST.wool_fleece
+      ) {
+        takeCityStock(city, 'timber_log', CITY_SHIP_BUILD_COST.timber_log);
+        takeCityStock(city, 'iron_ingot', CITY_SHIP_BUILD_COST.iron_ingot);
+        takeCityStock(city, 'wool_fleece', CITY_SHIP_BUILD_COST.wool_fleece);
+        city.coins -= CITY_SHIP_BUILD_COST.coins;
+        city.shipsTotal = shipsTotal + 1;
+        const label = city.cityId.charAt(0).toUpperCase() + city.cityId.slice(1);
+        notices.push(`${label} launched Merchant Ship #${city.shipsTotal} from its coastal shipyard!`);
       }
     }
 

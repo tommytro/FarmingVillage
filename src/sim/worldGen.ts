@@ -9,11 +9,14 @@ import {
 import { generateNeighboringCities } from './worldgen/cities';
 import { generateWildLivestockGlades } from './worldgen/livestock';
 import {
+  buildCurvedRoad,
   compassLabelFromScreen,
   hashSeedString,
+  makeOceanWaterBody,
   makeWaterBody,
   normalizeWorldSeed,
   roundHalf,
+  sampleOceanCoastShiftPx,
   screenOffsetToTile,
   SeededRng,
   tileToScreenOffset,
@@ -78,15 +81,31 @@ export function generateWorldBlueprint(
   const campPond = makeWaterBody(rng, 'camp-pond', 'Highland Forest Pond', 'pond', pondCenterTx, pondCenterTy, campPondScale);
   waterBodies.push(campPond);
 
+  // 1b. Procedural Highland Ocean Coastline bordering one outer edge of the valley
+  const oceanBody = makeOceanWaterBody(rng, cx, cy, seedHash);
+  const ocean = oceanBody.ocean!;
+  waterBodies.push(oceanBody);
+
+  const isSafeFromOcean = (tx: number, ty: number, inlandPadPx = 110): boolean => {
+    const { dxScr, dyScr } = tileToScreenOffset(cx, cy, tx, ty);
+    const alongPx = ocean.side === 'south' ? dxScr : dyScr;
+    const shift = sampleOceanCoastShiftPx(ocean, alongPx, tx, ty, seedHash);
+    if (ocean.side === 'south') return dyScr < ocean.baseOffsetPx + shift - inlandPadPx;
+    if (ocean.side === 'east') return dxScr < ocean.baseOffsetPx + shift - inlandPadPx;
+    return dxScr > ocean.baseOffsetPx - shift + inlandPadPx;
+  };
+
   const placedAnchors: Array<{ tx: number; ty: number; radius: number }> = [
     { tx: cx, ty: cy, radius: 19.5 },
     { tx: campPond.centerTx, ty: campPond.centerTy, radius: campPond.boundRadius + 3.0 },
+    { tx: ocean.villageCoveTx, ty: ocean.villageCoveTy, radius: 8.5 },
   ];
 
   const isInsidePlayableScreen = (tx: number, ty: number, marginX = 1980, marginY = 1010): boolean => {
     if (tx < 18 || ty < 18 || tx > width - 18 || ty > height - 18) return false;
     const { dxScr, dyScr } = tileToScreenOffset(cx, cy, tx, ty);
-    return Math.abs(dxScr) <= marginX && Math.abs(dyScr) <= marginY;
+    if (Math.abs(dxScr) > marginX || Math.abs(dyScr) > marginY) return false;
+    return isSafeFromOcean(tx, ty, 115);
   };
 
   const placeInSector = (
@@ -113,7 +132,18 @@ export function generateWorldBlueprint(
       return { tx, ty, dxScr: scr.dxScr, dyScr: scr.dyScr };
     }
     const rNorm = (minNormR + maxNormR) * 0.5;
-    const raw = screenOffsetToTile(cx, cy, Math.cos(angleCenter) * 1600 * rNorm, Math.sin(angleCenter) * 840 * rNorm);
+    for (let fallback = 0; fallback < 12; fallback++) {
+      const a = angleCenter + (fallback * Math.PI * 2) / 12;
+      const raw = screenOffsetToTile(cx, cy, Math.cos(a) * 1400 * rNorm, Math.sin(a) * 760 * rNorm);
+      const tx = snapInt ? Math.round(raw.tx) : roundHalf(raw.tx);
+      const ty = snapInt ? Math.round(raw.ty) : roundHalf(raw.ty);
+      if (isSafeFromOcean(tx, ty, 115)) {
+        placedAnchors.push({ tx, ty, radius: selfRadius });
+        const scr = tileToScreenOffset(cx, cy, tx, ty);
+        return { tx, ty, dxScr: scr.dxScr, dyScr: scr.dyScr };
+      }
+    }
+    const raw = screenOffsetToTile(cx, cy, 0, ocean.side === 'south' ? -520 : 0);
     const tx = snapInt ? Math.round(raw.tx) : roundHalf(raw.tx);
     const ty = snapInt ? Math.round(raw.ty) : roundHalf(raw.ty);
     placedAnchors.push({ tx, ty, radius: selfRadius });
@@ -147,6 +177,15 @@ export function generateWorldBlueprint(
       ty: campPond.centerTy,
       discoverRadius: Math.max(8.0, campPond.boundRadius + 3.5),
     },
+    {
+      id: 'poi-ocean-coast',
+      name: `${ocean.side === 'south' ? 'Southern' : ocean.side === 'east' ? 'Eastern' : 'Western'} Ocean Cove`,
+      description: 'Open Highland Ocean shore — build a Timber Lake Dock & Coastal Merchant Ship to launch sea trade routes!',
+      category: 'landmark',
+      tx: ocean.villageCoveTx,
+      ty: ocean.villageCoveTy,
+      discoverRadius: 12.0,
+    },
   ];
 
   for (let wi = 0; wi < outerWaterCount; wi++) {
@@ -163,8 +202,8 @@ export function generateWorldBlueprint(
       id: `poi-water-${wi + 1}`,
       name: wName,
       description: isLake
-        ? 'Expansive deep Highland lake with rocky coves — prime waters for future docks and boats!'
-        : 'Secluded spring-fed pond tucked deep in the timberlands.',
+        ? 'Expansive deep Highland lake with rocky coves — prime waters for Lake Docks, Rowboats, Salmon & Pike!'
+        : 'Secluded spring-fed pond tucked deep in the timberlands — great for shoreline fishing & Rowboats.',
       category: 'landmark',
       tx: body.centerTx,
       ty: body.centerTy,
@@ -200,13 +239,16 @@ export function generateWorldBlueprint(
   const wallRects: WallColliderRect[] = [];
   const gates: FortressGateSpec[] = [];
   const fortressOutlines: FortressOutlineSpec[] = [];
-  const roads: WorldRoadSegment[] = [];
+  const roads: WorldRoadSegment[] = [...buildCurvedRoad(rng, cx, cy, ocean.villageCoveTx, ocean.villageCoveTy, 1.0, 0.1)];
   const meadowGlades: MeadowGladeSpec[] = [];
-  const clearingPads: ClearingPadSpec[] = [];
+  const clearingPads: ClearingPadSpec[] = [{ cx: ocean.villageCoveTx, cy: ocean.villageCoveTy, rx: 5.5, ry: 4.5, stoneCore: false }];
   const rectPads: RectPadSpec[] = [];
   const treeExclusionCircles: ExclusionCircle[] = [
     { cx: cx + 1.0, cy: cy + 0.6, rx: 12.6, ry: 10.8 },
-    ...waterBodies.map((wb) => ({ cx: wb.centerTx, cy: wb.centerTy, rx: wb.boundRadius + 1.4, ry: wb.boundRadius + 1.4 })),
+    { cx: ocean.villageCoveTx, cy: ocean.villageCoveTy, rx: 7.5, ry: 6.5 },
+    ...waterBodies
+      .filter((wb) => wb.kind !== 'ocean')
+      .map((wb) => ({ cx: wb.centerTx, cy: wb.centerTy, rx: wb.boundRadius + 1.4, ry: wb.boundRadius + 1.4 })),
   ];
   const treeExclusionBoxes: ExclusionBox[] = [];
   const enemySpawns: EnemySpawnSpec[] = [];
@@ -225,6 +267,7 @@ export function generateWorldBlueprint(
     rng,
     baseRotation,
     waterBodies,
+    ocean,
     pois,
     structureProps,
     decorProps,
@@ -277,6 +320,7 @@ export function generateWorldBlueprint(
     centerTy: cy,
     pondTile: { tx: campPond.centerTx, ty: campPond.centerTy },
     waterBodies,
+    ocean,
     gates,
     fortressOutlines,
     banditCampCount: totalBanditCamps,

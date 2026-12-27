@@ -445,6 +445,7 @@ export function generateDecorAndSanitizeSpawns(
 
   let shorePropIdx = 0;
   for (const wb of waterBodies) {
+    if (wb.kind === 'ocean') continue;
     const reedTarget = wb.kind === 'lake' ? 14 : 5;
     const lilyTarget = wb.kind === 'lake' ? 10 : 3;
     const placedShore: Array<{ tx: number; ty: number }> = [];

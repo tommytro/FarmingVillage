@@ -22,6 +22,8 @@ export interface HudCallbacks {
   onDebugEndRaid?: () => void;
   onDebugSpawnCaravan?: () => void;
   onDebugSpawnHerd?: () => void;
+  onDebugSpawnFishing?: () => void;
+  onDebugGoCoast?: () => void;
 }
 
 export class PrototypeHud {
@@ -226,7 +228,25 @@ export class PrototypeHud {
       herdBtn.blur();
       callbacks.onDebugSpawnHerd?.();
     });
-    this.debugHpStripEl.append(dmg25, faintBtn, xpBtn, raidTestBtn, raidEndBtn, caravanBtn, herdBtn);
+    const fishBtn = document.createElement('button');
+    fishBtn.type = 'button';
+    fishBtn.className = 'pixel-btn hud-dbg-btn';
+    fishBtn.textContent = '+Fish/Boat';
+    fishBtn.title = 'F3 Debug: Grant Fishing Rod & launch a Rowboat in the nearest pond/lake';
+    fishBtn.addEventListener('click', () => {
+      fishBtn.blur();
+      callbacks.onDebugSpawnFishing?.();
+    });
+    const coastBtn = document.createElement('button');
+    coastBtn.type = 'button';
+    coastBtn.className = 'pixel-btn hud-dbg-btn';
+    coastBtn.textContent = 'Go Coast';
+    coastBtn.title = 'F3 Debug: Teleport straight to the Ocean Cove beach & grant Fishing Rod';
+    coastBtn.addEventListener('click', () => {
+      coastBtn.blur();
+      callbacks.onDebugGoCoast?.();
+    });
+    this.debugHpStripEl.append(dmg25, faintBtn, xpBtn, raidTestBtn, raidEndBtn, caravanBtn, herdBtn, fishBtn, coastBtn);
     this.hpBarPanelEl.appendChild(this.debugHpStripEl);
 
     // Compact RPG Level & XP Bar right beneath HP Bar
@@ -474,9 +494,9 @@ export class PrototypeHud {
     this.xpPanelEl.classList.toggle('has-sp', skillPoints > 0);
   }
 
-  updateMountedStatus(horseName: string | null): void {
-    if (horseName) {
-      this.mountedPillEl.textContent = `Riding ${horseName} [Q Dismount]`;
+  updateMountedStatus(label: string | null, isBoat = false): void {
+    if (label) {
+      this.mountedPillEl.textContent = isBoat ? `Rowing ${label} [Q Disembark]` : `Riding ${label} [Q Dismount]`;
       this.mountedPillEl.classList.remove('hidden');
     } else {
       this.mountedPillEl.classList.add('hidden');

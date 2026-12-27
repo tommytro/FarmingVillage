@@ -12,6 +12,7 @@ import {
   getOrientedFootprint,
   isDefenseBuilding,
   isGateBuilding,
+  isWalkableDock,
   isWalkableRoad,
   isWallOrGateBuilding,
   type BuildingDefId,
@@ -38,11 +39,16 @@ import type { ShadowLightState } from './environment';
 import type { WalkableWorld } from './interiorScene';
 import { classifyForestGroundAt, ForestTerrainStreamer } from './terrainBaker';
 import {
+  findSafeDisembarkTile,
   findSafeWorldSpawnPosition,
   isNearPondShoreTile,
+  isPointOverPondWater,
   isWorldPositionBlockedForSpawn,
+  resolveBoatMovement as resolveBoatWorldMovement,
   resolveWorldMovement,
+  validateBoatLaunchOnMap,
   type PlayerWallColliderRect,
+  type WalkableDockRect,
   type WorldCollisionContext,
 } from './map/collision';
 import { buildCartographySnapshot, drawPropDamageCracks, drawWorldDebugHitboxes } from './map/overlays';
@@ -113,6 +119,7 @@ export class WorldMap implements WalkableWorld {
   private readonly buildingProgress = new Map<string, { workDone: number; workRequired: number; isBuilding: boolean }>();
   private readonly buildingHealth = new Map<string, { hp: number; maxHp: number; damaged: boolean }>();
   private playerWallRects: PlayerWallColliderRect[] = [];
+  private walkableDockRects: WalkableDockRect[] = [];
   private readonly placedPlans = new Map<string, PlacedPlanVisual>();
   private readonly blendedBuildings = new Set<string>();
   private meadowTufts: MeadowGrassTuft[] = [];
@@ -835,6 +842,7 @@ export class WorldMap implements WalkableWorld {
       spawnedProps: this.spawnedProps,
       openGateIds: this.openGateIds,
       playerWallRects: this.playerWallRects,
+      walkableDockRects: this.walkableDockRects,
     };
   }
 
@@ -1148,10 +1156,23 @@ export class WorldMap implements WalkableWorld {
     };
   }
 
-  /** Rebuilds dynamic tile wall/gate colliders for all standing player-built fortifications. */
+  /** Rebuilds dynamic tile wall/gate colliders and walkable Lake Dock decks for all standing buildings. */
   rebuildPlayerWallRects(buildings: BuildingManager): void {
     const next: PlayerWallColliderRect[] = [];
+    const nextDocks: WalkableDockRect[] = [];
     for (const inst of buildings.getAll()) {
+      if (isWalkableDock(inst.defId) && inst.tier >= 1 && inst.state === 'active' && buildings.getBuildingHp(inst) > 0) {
+        const curTier = buildings.getCurrentTierDef(inst);
+        const { w, h } = getOrientedFootprint(inst.defId, curTier, inst.facing);
+        nextDocks.push({
+          buildingId: inst.id,
+          minTx: inst.tx,
+          maxTx: inst.tx + w,
+          minTy: inst.ty,
+          maxTy: inst.ty + h,
+        });
+        continue;
+      }
       if (!isWallOrGateBuilding(inst.defId) || inst.tier < 1 || inst.state === 'building' || inst.state === 'supplying') {
         continue;
       }
@@ -1183,7 +1204,20 @@ export class WorldMap implements WalkableWorld {
         });
       }
     }
+    // Include built-in coastal City Harbor Piers so players can walk straight onto Oakhaven & Saltmere docks!
+    for (const sp of this.blueprint.structureProps) {
+      if (sp.kind === 'lakeDock') {
+        nextDocks.push({
+          buildingId: sp.id,
+          minTx: sp.tx - 1.6,
+          maxTx: sp.tx + 1.6,
+          minTy: sp.ty - 1.2,
+          maxTy: sp.ty + 1.2,
+        });
+      }
+    }
     this.playerWallRects = next;
+    this.walkableDockRects = nextDocks;
   }
 
   /** Finds the nearest standing player-built gate within `[E]` interact range. */
@@ -1808,10 +1842,14 @@ export class WorldMap implements WalkableWorld {
     redrawStakedPlansOnMap(this.stakedPlanLayer, this.placedPlans);
   }
 
-  /** Auto-clears ONLY non-resource cosmetic foliage (ferns & grass tufts) inside a newly placed plan */
-  private clearCosmeticFoliageInFootprint(gridTx: number, gridTy: number, w: number, h: number): void {
+  /** Auto-clears ONLY non-resource cosmetic foliage (ferns, grass tufts, and shoreline cattails/lilies for Lake Docks) */
+  private clearCosmeticFoliageInFootprint(gridTx: number, gridTy: number, w: number, h: number, includeShoreDecor = false): void {
     for (const sp of this.spawnedProps) {
-      if (sp.removed || sp.def.kind !== 'fernFlowers') continue;
+      if (sp.removed) continue;
+      const isCosmetic =
+        sp.def.kind === 'fernFlowers' ||
+        (includeShoreDecor && (sp.def.kind === 'pondCattails' || sp.def.kind === 'pondLilyPads'));
+      if (!isCosmetic) continue;
       if (sp.def.tx >= gridTx - 0.3 && sp.def.tx <= gridTx + w + 0.3 && sp.def.ty >= gridTy - 0.3 && sp.def.ty <= gridTy + h + 0.3) {
         sp.removed = true;
         this.removedPropIds.add(sp.def.id);
@@ -1834,7 +1872,7 @@ export class WorldMap implements WalkableWorld {
   placeBuildingPlanVisual(inst: BuildingInstance, buildings: BuildingManager): void {
     const tNext = buildings.getNextTierDef(inst) ?? buildings.getCurrentTierDef(inst);
     const { w, h } = getOrientedFootprint(inst.defId, tNext, inst.facing);
-    this.clearCosmeticFoliageInFootprint(inst.tx, inst.ty, w, h);
+    this.clearCosmeticFoliageInFootprint(inst.tx, inst.ty, w, h, isWalkableDock(inst.defId));
     this.placedPlans.set(inst.id, {
       id: inst.id,
       defId: inst.defId,
@@ -1885,6 +1923,7 @@ export class WorldMap implements WalkableWorld {
       this.rebuildPlayerWallRects(buildings);
     } else {
       this.playerWallRects = this.playerWallRects.filter((w) => w.buildingId !== buildingId);
+      this.walkableDockRects = this.walkableDockRects.filter((d) => d.buildingId !== buildingId);
     }
     return needsRebake;
   }
@@ -2026,8 +2065,10 @@ export class WorldMap implements WalkableWorld {
     if (sp.colRy > 0) {
       const footTile = screenToTile(sp.colX, sp.colY, 0);
       spr.zIndex = isoDepth(footTile.x, footTile.y, 0, def.depthBias ?? 0);
+    } else {
+      spr.zIndex = isoDepth(def.tx, def.ty, 0, def.depthBias ?? 0);
     }
-    if (def.kind !== 'spikeTrap') {
+    if (def.kind !== 'spikeTrap' && def.kind !== 'lakeDock') {
       this.attachPropGrassFringe(sp, Math.round(bx * 5 + by));
     }
     this.spawnedProps.push(sp);
@@ -2113,6 +2154,7 @@ export class WorldMap implements WalkableWorld {
       (desiredKind === 'smallHouse' ||
         desiredKind === 'timberLonghouse' ||
         desiredKind === 'workbench' ||
+        desiredKind === 'lakeDock' ||
         isWallOrGateBuilding(inst.defId)) &&
       inst.facing === 'SW';
     const wantAnchorX = desiredKind === 'guardPost' ? 0.31 : desiredKind === 'campTent' ? 0.48 : 0.5;
@@ -2129,9 +2171,13 @@ export class WorldMap implements WalkableWorld {
           ? 0.89
           : desiredKind === 'ballistaTower'
             ? 0.86
-            : desiredKind === 'spikeTrap'
-              ? 0.82
-              : desiredKind === 'guardPost'
+                    : desiredKind === 'spikeTrap'
+                    ? 0.82
+                    : desiredKind === 'lakeDock'
+                      ? 0.62
+                      : desiredKind === 'tradeShip'
+                        ? 0.64
+                        : desiredKind === 'guardPost'
                 ? 0.91
                 : desiredKind === 'palisadeWall'
                   ? 0.804
@@ -2154,13 +2200,17 @@ export class WorldMap implements WalkableWorld {
           ? 130
           : desiredKind === 'spikeTrap'
           ? -12
-          : desiredKind === 'watchtower' || desiredKind === 'ballistaTower'
+          : desiredKind === 'lakeDock'
+            ? -80
+            : desiredKind === 'watchtower' || desiredKind === 'ballistaTower'
             ? 28
             : desiredKind === 'guardPost' || isGateBuilding(inst.defId)
               ? 18
               : desiredKind === 'marketChest' || desiredKind === 'tradeCart'
                 ? 20
-                : isWallOrGateBuilding(inst.defId)
+                : desiredKind === 'tradeShip'
+                  ? 16
+                  : isWallOrGateBuilding(inst.defId)
                   ? 10
                   : 110;
 
@@ -2179,7 +2229,7 @@ export class WorldMap implements WalkableWorld {
         anchorY: wantAnchorY,
         flipX: wantFlipX,
         depthBias: wantDepthBias,
-        occluder: desiredKind !== 'constructionScaffolding' && desiredKind !== 'spikeTrap',
+        occluder: desiredKind !== 'constructionScaffolding' && desiredKind !== 'spikeTrap' && desiredKind !== 'lakeDock',
         occludeBox:
           desiredKind === 'smallHouse' || desiredKind === 'granary' || desiredKind === 'timberLonghouse'
             ? { dx: -136, dy: -224, w: 272, h: 175 }
@@ -2222,7 +2272,7 @@ export class WorldMap implements WalkableWorld {
       sp.def.anchorY = wantAnchorY;
       sp.def.flipX = wantFlipX;
       sp.def.depthBias = wantDepthBias;
-      sp.def.occluder = desiredKind !== 'constructionScaffolding' && desiredKind !== 'spikeTrap';
+      sp.def.occluder = desiredKind !== 'constructionScaffolding' && desiredKind !== 'spikeTrap' && desiredKind !== 'lakeDock';
       sp.def.occludeBox =
         desiredKind === 'smallHouse' || desiredKind === 'granary' || desiredKind === 'timberLonghouse'
           ? { dx: -136, dy: -224, w: 272, h: 175 }
@@ -2291,8 +2341,11 @@ export class WorldMap implements WalkableWorld {
 
       this.syncPropCollider(sp);
       const footTile = screenToTile(sp.colX, sp.colY, 0);
-      sp.sprite.zIndex = isoDepth(footTile.x, footTile.y, 0, sp.def.depthBias ?? 0);
-      if (desiredKind !== 'spikeTrap') {
+      sp.sprite.zIndex =
+        desiredKind === 'lakeDock'
+          ? isoDepth(sp.def.tx, sp.def.ty, 0, sp.def.depthBias ?? -80)
+          : isoDepth(footTile.x, footTile.y, 0, sp.def.depthBias ?? 0);
+      if (desiredKind !== 'spikeTrap' && desiredKind !== 'lakeDock') {
         this.attachPropGrassFringe(sp, Math.round(sp.baseX * 5 + sp.baseY));
       }
     }
@@ -2330,13 +2383,16 @@ export class WorldMap implements WalkableWorld {
     return needsTerrainRebake;
   }
 
-  /** Dims parked `trade_cart` sprites while an NPC caravan is actively using them on a trade route. */
+  /** Dims parked `trade_cart` and `trade_ship` sprites while an NPC caravan/ship is actively out on a trade route. */
   syncTradeCartUsage(diplomacy: import('../sim/diplomacy').DiplomacyManager, buildings: BuildingManager): void {
     for (const inst of buildings.getAll()) {
-      if (inst.defId !== 'trade_cart' || inst.tier < 1 || inst.state === 'building' || inst.state === 'supplying') continue;
+      if ((inst.defId !== 'trade_cart' && inst.defId !== 'trade_ship') || inst.tier < 1 || inst.state === 'building' || inst.state === 'supplying') continue;
       const sp = this.spawnedProps.find((p) => p.def.id === inst.id && !p.removed);
       if (!sp) continue;
-      const inUse = diplomacy.isCartPhysicallyAway(inst.id);
+      const inUse =
+        inst.defId === 'trade_ship'
+          ? diplomacy.isShipPhysicallyAway(inst.id)
+          : diplomacy.isCartPhysicallyAway(inst.id);
       sp.sprite.alpha = inUse ? 0.28 : 1;
       if (sp.contactShadowSprite) sp.contactShadowSprite.alpha = inUse ? 0.25 : 1;
       if (sp.castShadowSprite) sp.castShadowSprite.alpha = inUse ? 0.2 : 1;
@@ -2467,6 +2523,26 @@ export class WorldMap implements WalkableWorld {
     return findSafeWorldSpawnPosition(this.collisionCtx(), tx, ty, maxRadius);
   }
 
+  resolveBoatMovement(targetTx: number, targetTy: number, fromTx?: number, fromTy?: number): { tx: number; ty: number } {
+    return resolveBoatWorldMovement(this.collisionCtx(), targetTx, targetTy, fromTx, fromTy);
+  }
+
+  findSafeDisembarkPosition(boatTx: number, boatTy: number, maxRadius = 3.4): { tx: number; ty: number; onDock: boolean } | null {
+    return findSafeDisembarkTile(this.collisionCtx(), boatTx, boatTy, maxRadius);
+  }
+
+  isPointOverWater(wx: number, wy: number): boolean {
+    return isPointOverPondWater(this.collisionCtx(), wx, wy);
+  }
+
+  sampleWaterAtTile(tx: number, ty: number) {
+    return sampleProceduralWaterAt(this.blueprint.waterBodies, tx, ty, this.blueprint.seedHash);
+  }
+
+  validateBoatLaunch(worldX: number, worldY: number, playerTx: number, playerTy: number) {
+    return validateBoatLaunchOnMap(this.collisionCtx(), worldX, worldY, playerTx, playerTy);
+  }
+
   updateOcclusion(playerScreenX: number, playerScreenY: number, playerZIndex: number, dt: number): void {
     const speed = 1 - Math.exp(-12 * dt);
     for (const sp of this.spawnedProps) {
@@ -2505,25 +2581,43 @@ export class WorldMap implements WalkableWorld {
     playerScreenX: number,
     playerScreenY: number,
   ): void {
-    // Gentle animated pixel glints across ALL unfrozen procedural Ponds & Highland Lakes!
+    // Gentle animated pixel glints across ALL unfrozen procedural Ponds, Highland Lakes & Ocean waves!
     this.pondRippleLayer.clear();
-    if (this.currentSeason !== 'winter') {
-      const nightDim = 1 - emissiveStrength * 0.72;
-      for (let wi = 0; wi < this.blueprint.waterBodies.length; wi++) {
-        const wb = this.blueprint.waterBodies[wi];
-        for (let li = 0; li < wb.lobes.length; li++) {
-          const lobe = wb.lobes[li];
-          const pCenter = tileToScreen(lobe.tx, lobe.ty, 0);
-          if (Math.abs(pCenter.x - playerScreenX) > 680 || Math.abs(pCenter.y - playerScreenY) > 460) continue;
-          const phase = wi * 1.7 + li * 2.3;
-          const shift = Math.round(Math.sin(timeSec * 1.9 + phase) * 4);
-          this.pondRippleLayer
-            .rect(Math.round(pCenter.x - 16 + shift), Math.round(pCenter.y - 4), 8, 1)
-            .fill({ color: PALETTE.waterLight, alpha: 0.58 * nightDim });
-          this.pondRippleLayer
-            .rect(Math.round(pCenter.x + 10 - shift), Math.round(pCenter.y + 6), 10, 1)
-            .fill({ color: PALETTE.waterLight, alpha: 0.52 * nightDim });
+    const nightDim = 1 - emissiveStrength * 0.72;
+    for (let wi = 0; wi < this.blueprint.waterBodies.length; wi++) {
+      const wb = this.blueprint.waterBodies[wi];
+      if (wb.kind === 'ocean') {
+        const cTx = Math.floor(playerScreenX / 48 + playerScreenY / 24);
+        const cTy = Math.floor(playerScreenY / 24 - playerScreenX / 48);
+        for (let oy = -14; oy <= 14; oy += 3) {
+          for (let ox = -14; ox <= 14; ox += 3) {
+            const ws = sampleProceduralWaterAt(this.blueprint.waterBodies, cTx + ox, cTy + oy, this.blueprint.seedHash);
+            if (!ws.inWater || ws.body?.kind !== 'ocean') continue;
+            const pt = tileToScreen(cTx + ox, cTy + oy, 0);
+            if (Math.abs(pt.x - playerScreenX) > 640 || Math.abs(pt.y - playerScreenY) > 420) continue;
+            const shift = Math.round(Math.sin(timeSec * 2.1 + (cTx + ox) * 0.7 + (cTy + oy) * 0.5) * 5);
+            const col = ws.depth < 0.16 ? PALETTE.ivory : PALETTE.waterLight;
+            const w = ws.depth < 0.16 ? 12 : 9;
+            this.pondRippleLayer
+              .rect(Math.round(pt.x - w * 0.5 + shift), Math.round(pt.y), w, 1)
+              .fill({ color: col, alpha: (ws.depth < 0.16 ? 0.65 : 0.44) * nightDim });
+          }
         }
+        continue;
+      }
+      if (this.currentSeason === 'winter') continue;
+      for (let li = 0; li < wb.lobes.length; li++) {
+        const lobe = wb.lobes[li];
+        const pCenter = tileToScreen(lobe.tx, lobe.ty, 0);
+        if (Math.abs(pCenter.x - playerScreenX) > 680 || Math.abs(pCenter.y - playerScreenY) > 460) continue;
+        const phase = wi * 1.7 + li * 2.3;
+        const shift = Math.round(Math.sin(timeSec * 1.9 + phase) * 4);
+        this.pondRippleLayer
+          .rect(Math.round(pCenter.x - 16 + shift), Math.round(pCenter.y - 4), 8, 1)
+          .fill({ color: PALETTE.waterLight, alpha: 0.58 * nightDim });
+        this.pondRippleLayer
+          .rect(Math.round(pCenter.x + 10 - shift), Math.round(pCenter.y + 6), 10, 1)
+          .fill({ color: PALETTE.waterLight, alpha: 0.52 * nightDim });
       }
     }
 
@@ -2716,6 +2810,7 @@ export class WorldMap implements WalkableWorld {
         playerScreenX,
         playerScreenY,
         this.playerWallRects,
+        this.walkableDockRects,
       );
     }
   }

@@ -40,6 +40,8 @@ export type EnvPropKind =
   | 'horseStable'
   | 'marketChest'
   | 'tradeCart'
+  | 'tradeShip'
+  | 'lakeDock'
   | 'banditTreasureChest'
   | 'caveEntranceMossy'
   | 'caveEntranceCrag'
@@ -98,6 +100,8 @@ export interface EnvTextureSet {
   horseStable: Texture;
   marketChest: Texture;
   tradeCart: Texture;
+  tradeShip: Texture;
+  lakeDock: Texture;
   banditTreasureChest: Texture;
   caveEntranceMossy: Texture;
   caveEntranceCrag: Texture;
@@ -395,6 +399,14 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
   });
   const tradeCart = buildSpriteTextureFromImage(atlas.tradeCart, {
     groundContactAO: true,
+  });
+  const lakeDock = buildSpriteTextureFromImage(atlas.lakeDock, {
+    winterRoofSnow: isWinter,
+    groundContactAO: false,
+  });
+  // TEMP: dedicated merchant ship sprite pending 429 quota reset
+  const tradeShip = buildSpriteTextureFromImage(atlas.tradeShip, {
+    groundContactAO: false,
   });
 
   // Paved roads render as baked 'stones' terrain tiles once completed; fallback texture satisfies PropDef map.
@@ -1006,6 +1018,20 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
       maxCastHeight: 36,
       southShadowDepth: 6,
     }),
+    lakeDock: buildGroundShadowAsset(atlas.lakeDock, 0.5, 0.72, {
+      mode: 'grounded',
+      sunDx: 0.25,
+      sunDy: 0.14,
+      maxCastHeight: 16,
+      southShadowDepth: 4,
+    }),
+    tradeShip: buildGroundShadowAsset(atlas.tradeShip, 0.5, 0.64, {
+      mode: 'grounded',
+      sunDx: 0.24,
+      sunDy: 0.14,
+      maxCastHeight: 18,
+      southShadowDepth: 4,
+    }),
     banditTreasureChest: buildGroundShadowAsset(atlas.banditTreasureChest, 0.5, 0.88, {
       mode: 'grounded',
       sunDx: 0.34,
@@ -1093,6 +1119,8 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     horseStable,
     marketChest,
     tradeCart,
+    tradeShip,
+    lakeDock,
     banditTreasureChest,
     caveEntranceMossy,
     caveEntranceCrag,
