@@ -24,6 +24,8 @@ export interface HudCallbacks {
   onDebugSpawnHerd?: () => void;
   onDebugSpawnFishing?: () => void;
   onDebugGoCoast?: () => void;
+  onDebugTriggerSickness?: () => void;
+  onDebugSpawnFamily?: () => void;
 }
 
 export class PrototypeHud {
@@ -44,6 +46,8 @@ export class PrototypeHud {
   private readonly xpFillEl: HTMLElement;
   private readonly xpTextEl: HTMLElement;
   private readonly mountedPillEl: HTMLElement;
+  private readonly familyPillEl: HTMLButtonElement;
+  private readonly healthAlertPillEl: HTMLButtonElement;
   private readonly debugHpStripEl: HTMLElement;
   private readonly raidBannerEl: HTMLElement;
   private readonly raidBannerTitleEl: HTMLElement;
@@ -246,7 +250,25 @@ export class PrototypeHud {
       coastBtn.blur();
       callbacks.onDebugGoCoast?.();
     });
-    this.debugHpStripEl.append(dmg25, faintBtn, xpBtn, raidTestBtn, raidEndBtn, caravanBtn, herdBtn, fishBtn, coastBtn);
+    const sickBtn = document.createElement('button');
+    sickBtn.type = 'button';
+    sickBtn.className = 'pixel-btn hud-dbg-btn';
+    sickBtn.textContent = '+Sickness';
+    sickBtn.title = 'F3 Debug: Trigger Highland Fever on a resident & grant Poultices/Salve';
+    sickBtn.addEventListener('click', () => {
+      sickBtn.blur();
+      callbacks.onDebugTriggerSickness?.();
+    });
+    const familyBtn = document.createElement('button');
+    familyBtn.type = 'button';
+    familyBtn.className = 'pixel-btn hud-dbg-btn';
+    familyBtn.textContent = '+Family';
+    familyBtn.title = 'F3 Debug: Prepare a Small House, 5♥ resident & Highland Promise Ring for marriage testing';
+    familyBtn.addEventListener('click', () => {
+      familyBtn.blur();
+      callbacks.onDebugSpawnFamily?.();
+    });
+    this.debugHpStripEl.append(dmg25, faintBtn, xpBtn, raidTestBtn, raidEndBtn, caravanBtn, herdBtn, fishBtn, coastBtn, sickBtn, familyBtn);
     this.hpBarPanelEl.appendChild(this.debugHpStripEl);
 
     // Compact RPG Level & XP Bar right beneath HP Bar
@@ -272,7 +294,24 @@ export class PrototypeHud {
     this.mountedPillEl.style.alignSelf = 'flex-start';
     this.mountedPillEl.style.padding = '3px 8px';
 
-    topLeftStack.append(titlePanel, this.hpBarPanelEl, xpPanel, this.mountedPillEl);
+    this.familyPillEl = document.createElement('button');
+    this.familyPillEl.type = 'button';
+    this.familyPillEl.className = 'pixel-btn hud-family-pill hidden';
+    this.familyPillEl.title = 'Open Town & Family Panel [V]';
+    this.familyPillEl.addEventListener('click', () => {
+      this.familyPillEl.blur();
+      callbacks.onOpenTownBoard?.();
+    });
+
+    this.healthAlertPillEl = document.createElement('button');
+    this.healthAlertPillEl.type = 'button';
+    this.healthAlertPillEl.className = 'pixel-btn hud-health-alert-pill hidden';
+    this.healthAlertPillEl.addEventListener('click', () => {
+      this.healthAlertPillEl.blur();
+      callbacks.onOpenTownBoard?.();
+    });
+
+    topLeftStack.append(titlePanel, this.hpBarPanelEl, xpPanel, this.mountedPillEl, this.familyPillEl, this.healthAlertPillEl);
 
     // Top-Right: Environment Controls (Season, Time, Weather, Zoom)
     const envPanel = document.createElement('div');
@@ -501,6 +540,33 @@ export class PrototypeHud {
     } else {
       this.mountedPillEl.classList.add('hidden');
     }
+  }
+
+  updateFamilyStatus(spouseName: string | null, following: boolean, blessingSec: number): void {
+    if (!spouseName && blessingSec <= 0) {
+      this.familyPillEl.classList.add('hidden');
+      return;
+    }
+    this.familyPillEl.classList.remove('hidden');
+    const parts: string[] = [];
+    if (spouseName) parts.push(`♥ ${spouseName}${following ? ' (Following)' : ''}`);
+    if (blessingSec > 0) {
+      const m = Math.floor(blessingSec / 60);
+      const s = Math.floor(blessingSec % 60);
+      parts.push(`Hearth Blessing ${m}:${String(s).padStart(2, '0')}`);
+    }
+    this.familyPillEl.textContent = parts.join(' · ');
+    this.familyPillEl.classList.toggle('blessed', blessingSec > 0);
+  }
+
+  updateVillageHealthAlert(sickCount: number, criticalCount: number): void {
+    if (sickCount <= 0) {
+      this.healthAlertPillEl.classList.add('hidden');
+      return;
+    }
+    this.healthAlertPillEl.classList.remove('hidden');
+    this.healthAlertPillEl.classList.toggle('critical', criticalCount > 0);
+    this.healthAlertPillEl.textContent = `⚕ ${sickCount} Sick/Wounded${criticalCount > 0 ? ' (Critical!)' : ''} · Open Town [V]`;
   }
 
   updateRaidBanner(snap: RaidHudSnapshot): void {

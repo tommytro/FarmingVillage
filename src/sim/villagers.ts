@@ -2,9 +2,12 @@ import type { FacingDir } from '../art/playerSprites';
 import type { Season } from '../engine/palette';
 import {
   BUILDING_DEFS,
+  getActiveInfirmaryBuildings,
   getActiveMarketBuildings,
   getBuildingBedInfo,
   getDockChestId,
+  getInfirmaryChestId,
+  getInfirmaryStats,
   getMarketChestId,
   type BuildingInstance,
   type BuildingManager,
@@ -12,8 +15,33 @@ import {
 import type { DiplomacyManager, EscortVillagerInfo } from './diplomacy';
 import type { EnemyInstance, EnemyManager } from './enemies';
 import { getCropStage, type FarmManager } from './farming';
+import {
+  CHILD_MENTORSHIP_XP_AMOUNT,
+  CHILD_MENTORSHIP_XP_INTERVAL_SEC,
+  createDefaultPlayerFamilyState,
+  getPlayerChildDialogue,
+  getSpouseDialogue,
+  HEARTH_BLESSING_DURATION_SEC,
+  isPlayerSpouseId,
+  LOCAL_PLAYER_SPOUSE_ID,
+  pickSpouseCarePackage,
+  PLAYER_CHILD_COOLDOWN_SEC,
+  PLAYER_MARRIAGE_MIN_FRIENDSHIP,
+  sanitizeChildName,
+  SPOUSE_GIFT_COOLDOWN_SEC,
+  type ChildMentorshipFocus,
+  type PlayerFamilySaveState,
+} from './family';
 import { rollFishSpecies } from './fishing';
-import { getItemDef, isVillagerArmor, isVillagerWeapon, type ItemId } from './items';
+import {
+  AILMENT_DEFS,
+  getHealerPerks,
+  pickBestMedicineForAilment,
+  pickOutbreakAilment,
+  type VillagerAilmentKind,
+  type VillagerAilmentState,
+} from './health';
+import { getItemDef, isMedicineItem, isVillagerArmor, isVillagerWeapon, MEDICINE_ITEM_IDS, type ItemId } from './items';
 import { LIVESTOCK_DEFS, type LivestockManager } from './livestock';
 import type { StorageManager } from './storage';
 import { TOWN_CENTER_TX, TOWN_CENTER_TY } from './storage';
@@ -33,9 +61,9 @@ import { TOWN_CENTER_TX, TOWN_CENTER_TY } from './storage';
 export type VillagerGender = 'female' | 'male';
 export type VillagerLifeStage = 'baby' | 'child' | 'teenager' | 'adult';
 export type VillagerTraitId = 'sturdy_mason' | 'green_thumb' | 'keen_forester' | 'gentle_hands' | 'stalwart_heart';
-export type TownTaskCategory = 'build' | 'farm' | 'livestock' | 'trade' | 'fish' | 'gather' | 'mine' | 'guard';
-export type VillagerRoleId = TownTaskCategory | 'healer';
-export type VillagerDuty = 'civilian' | 'rancher' | 'trader' | 'fisher' | 'guard' | 'soldier';
+export type TownTaskCategory = 'build' | 'heal' | 'farm' | 'livestock' | 'trade' | 'fish' | 'gather' | 'mine' | 'guard';
+export type VillagerRoleId = Exclude<TownTaskCategory, 'heal'> | 'healer';
+export type VillagerDuty = 'civilian' | 'healer' | 'rancher' | 'trader' | 'fisher' | 'guard' | 'soldier';
 export type TaskPriority = 'high' | 'normal' | 'off';
 export type VillagerStatus = 'captive' | 'visiting' | 'resident';
 
@@ -94,6 +122,11 @@ export const VILLAGER_DUTY_META: Record<VillagerDuty, VillagerDutyDef> = {
     label: 'Civilian',
     description: 'Works Town Task Board chores (Build, Farm, Livestock, Gather, Mine). Stats come from traits, experience & equipped gear.',
   },
+  healer: {
+    id: 'healer',
+    label: 'Healer',
+    description: 'Tends sick & wounded residents from the Infirmary, administers medicines, stabilizes patients & auto-brews poultices at T2/Master.',
+  },
   rancher: {
     id: 'rancher',
     label: 'Rancher',
@@ -148,6 +181,11 @@ export type VillagerActivityKind =
   | 'cave_travel_to'
   | 'cave_mine_inside'
   | 'cave_return'
+  | 'heal_fetch_meds'
+  | 'heal_treat_patient'
+  | 'heal_brew_meds'
+  | 'seek_infirmary'
+  | 'spouse_follow'
   | 'guard_fight';
 
 export interface VillagerTraitDef {
@@ -215,6 +253,12 @@ export const TOWN_TASK_LIST: readonly TownTaskMeta[] = [
     name: 'Haul & Build',
     shortName: 'Build',
     description: 'Haul materials from Town Chests to staked plans & hammer active scaffolding.',
+  },
+  {
+    id: 'heal',
+    name: 'Tend Sick & Wounded',
+    shortName: 'Heal',
+    description: 'Fetch herbal medicines from Infirmary/Town Storage to cure sick or wounded neighbors.',
   },
   {
     id: 'farm',
@@ -358,9 +402,13 @@ export interface VillagerRecord {
   equipment: VillagerEquipment;
   spouseId: string | null;
   parentIds?: [string, string];
+  mentorshipFocus?: ChildMentorshipFocus | null;
   ageSec: number;
   familyCooldownSec: number;
+  ailment: VillagerAilmentState | null;
+  immunityTimerSec: number;
   // Transient runtime AI fields
+  mentorshipTimerSec: number;
   activity: VillagerActivityKind;
   taskLabel: string;
   targetTx: number;
@@ -370,6 +418,7 @@ export interface VillagerRecord {
   targetChestId: string | null;
   targetPlotKey: string | null;
   targetAnimalId: string | null;
+  targetPatientId: string | null;
   targetEnemyId: string | null;
   targetCaveId: string | null;
   inCaveId: string | null;
@@ -409,7 +458,10 @@ export interface VillagerSaveRecord {
   equipment?: VillagerEquipment;
   spouseId?: string | null;
   parentIds?: [string, string];
+  mentorshipFocus?: ChildMentorshipFocus | null;
   ageSec?: number;
+  ailment?: VillagerAilmentState | null;
+  immunityTimerSec?: number;
 }
 
 export interface VillagersSaveState {
@@ -417,7 +469,9 @@ export interface VillagersSaveState {
   taskPriorities: Record<TownTaskCategory, TaskPriority>;
   nextRecruitIndex: number;
   visitorArrivalTimer: number;
+  sicknessTimerSec?: number;
   claimedCaveSeams?: ClaimedCaveSeam[];
+  playerFamily?: PlayerFamilySaveState;
 }
 
 export interface VillagerWorldEvent {
@@ -438,13 +492,20 @@ export interface VillagerWorldEvent {
     | 'villager_killed'
     | 'villager_downed'
     | 'villagers_married'
+    | 'player_married'
     | 'child_born'
-    | 'villager_aged_up';
+    | 'player_child_born'
+    | 'villager_aged_up'
+    | 'villager_sick'
+    | 'villager_cured'
+    | 'villager_died_sickness'
+    | 'healer_brewed';
   villagerId: string;
   villagerName: string;
   tx: number;
   ty: number;
   message?: string;
+  ailmentName?: string;
   buildingId?: string;
   itemId?: ItemId;
   count?: number;
@@ -462,7 +523,13 @@ export interface VillagerSettlementPerks {
   bonusBeds?: number;
   workSpeedMult?: number;
   granaryBonusProduce?: number;
+  season?: Season;
+  weather?: string;
+  raidsDefended?: number;
   isOnRoad?: (tx: number, ty: number) => boolean;
+  playerTx?: number;
+  playerTy?: number;
+  playerOnOverworld?: boolean;
   findNearestFishingSpot?: (
     fromTx: number,
     fromTy: number,
@@ -557,8 +624,10 @@ const CAMP_IDLE_SPOTS: readonly { tx: number; ty: number }[] = [
 
 export class VillagerManager {
   readonly villagers: VillagerRecord[] = [];
+  playerFamily: PlayerFamilySaveState = createDefaultPlayerFamilyState();
   taskPriorities: Record<TownTaskCategory, TaskPriority> = {
     build: 'high',
+    heal: 'high',
     farm: 'normal',
     livestock: 'normal',
     trade: 'normal',
@@ -573,6 +642,8 @@ export class VillagerManager {
   private nextChildCounter = 1;
   private familyCheckTimer = 40;
   private visitorArrivalTimer = 10;
+  private sicknessTimerSec = 140;
+  private contagionTimerSec = 24;
   private gatherSpotCursor = 0;
   private listeners = new Set<() => void>();
 
@@ -622,6 +693,7 @@ export class VillagerManager {
     this.caveSeamCursor = 0;
     this.taskPriorities = {
       build: 'high',
+      heal: 'high',
       farm: 'normal',
       livestock: 'normal',
       trade: 'normal',
@@ -633,7 +705,10 @@ export class VillagerManager {
     this.nextRecruitIndex = 0;
     this.nextChildCounter = 1;
     this.familyCheckTimer = 40;
+    this.playerFamily = createDefaultPlayerFamilyState();
     this.visitorArrivalTimer = 10;
+    this.sicknessTimerSec = 140;
+    this.contagionTimerSec = 24;
     this.gatherSpotCursor = 0;
 
     // Unique-trait captive traveler Elara held at the seeded Bandit Scout Captive Outpost!
@@ -664,7 +739,12 @@ export class VillagerManager {
 
   private createRecord(s: VillagerSaveRecord): VillagerRecord {
     const duty: VillagerDuty =
-      s.duty === 'guard' || s.duty === 'soldier' || s.duty === 'rancher' || s.duty === 'trader' || s.duty === 'fisher'
+      s.duty === 'guard' ||
+      s.duty === 'soldier' ||
+      s.duty === 'rancher' ||
+      s.duty === 'trader' ||
+      s.duty === 'fisher' ||
+      s.duty === 'healer'
         ? s.duty
         : 'civilian';
     const equipment: VillagerEquipment = {
@@ -695,8 +775,19 @@ export class VillagerManager {
       roleSkills,
       spouseId: s.spouseId ?? null,
       parentIds: s.parentIds ? [s.parentIds[0], s.parentIds[1]] : undefined,
+      mentorshipFocus: s.mentorshipFocus ?? null,
+      mentorshipTimerSec: 0,
       ageSec: typeof s.ageSec === 'number' ? Math.max(0, s.ageSec) : s.lifeStage === 'adult' ? AGE_ADULT_SEC : 0,
       familyCooldownSec: 0,
+      ailment: s.ailment && s.ailment.kind in AILMENT_DEFS
+        ? {
+            kind: s.ailment.kind,
+            severity: AILMENT_DEFS[s.ailment.kind].severity,
+            progress: Math.max(0, Math.min(99, s.ailment.progress)),
+            stabilizedTimerSec: Math.max(0, s.ailment.stabilizedTimerSec ?? 0),
+          }
+        : null,
+      immunityTimerSec: typeof s.immunityTimerSec === 'number' ? Math.max(0, s.immunityTimerSec) : 0,
       activity: s.status === 'captive' ? 'captive' : s.status === 'visiting' ? 'visiting' : 'idle',
       taskLabel:
         s.status === 'captive'
@@ -707,13 +798,15 @@ export class VillagerManager {
               ? 'Garrison Soldier'
               : duty === 'guard'
                 ? 'On Guard Patrol'
-                : duty === 'rancher'
-                  ? 'Tending Livestock'
-                  : duty === 'trader'
-                    ? 'Market & Caravan Duty'
-                    : duty === 'fisher'
-                      ? 'Fishing at the Water'
-                      : 'Resting at Camp',
+                : duty === 'healer'
+                  ? 'Village Healer'
+                  : duty === 'rancher'
+                    ? 'Tending Livestock'
+                    : duty === 'trader'
+                      ? 'Market & Caravan Duty'
+                      : duty === 'fisher'
+                        ? 'Fishing at the Water'
+                        : 'Resting at Camp',
       targetTx: s.tx,
       targetTy: s.ty,
       targetBuildingId: null,
@@ -721,6 +814,7 @@ export class VillagerManager {
       targetChestId: null,
       targetPlotKey: null,
       targetAnimalId: null,
+      targetPatientId: null,
       targetEnemyId: null,
       targetCaveId: null,
       inCaveId: null,
@@ -739,6 +833,71 @@ export class VillagerManager {
 
   getById(id: string): VillagerRecord | undefined {
     return this.villagers.find((v) => v.id === id);
+  }
+
+  isPlayerSpouse(v: VillagerRecord): boolean {
+    return isPlayerSpouseId(v.spouseId);
+  }
+
+  isPlayerChild(v: VillagerRecord): boolean {
+    return Boolean(v.parentIds?.some((pid) => isPlayerSpouseId(pid)));
+  }
+
+  getPlayerSpouse(): VillagerRecord | null {
+    return (
+      this.villagers.find(
+        (v) => v.status === 'resident' && v.temporaryAllyTimer === undefined && isPlayerSpouseId(v.spouseId),
+      ) ?? null
+    );
+  }
+
+  getPlayerChildren(): VillagerRecord[] {
+    return this.villagers.filter(
+      (v) => v.status === 'resident' && v.temporaryAllyTimer === undefined && this.isPlayerChild(v),
+    );
+  }
+
+  getPlayerGrandchildren(): VillagerRecord[] {
+    const childIds = new Set(this.getPlayerChildren().map((c) => c.id));
+    if (childIds.size === 0) return [];
+    return this.villagers.filter(
+      (v) =>
+        v.status === 'resident' &&
+        v.temporaryAllyTimer === undefined &&
+        !this.isPlayerChild(v) &&
+        Boolean(v.parentIds?.some((pid) => childIds.has(pid))),
+    );
+  }
+
+  areCloseRelatives(a: VillagerRecord, b: VillagerRecord): boolean {
+    if (a.id === b.id) return true;
+    if (a.parentIds?.includes(b.id) || b.parentIds?.includes(a.id)) return true;
+    if (a.parentIds && b.parentIds) {
+      if (a.parentIds.some((pid) => b.parentIds!.includes(pid))) return true;
+    }
+    return false;
+  }
+
+  getPlayerHomeId(buildings?: BuildingManager): string | null {
+    const id = this.playerFamily.homeBuildingId;
+    if (!id) return null;
+    if (!buildings) return id;
+    const inst = buildings.get(id);
+    if (!inst) return null;
+    const info = getBuildingBedInfo(inst, buildings);
+    if (info.housingKind !== 'family_home' || info.beds <= 0) return null;
+    return id;
+  }
+
+  getHomeOccupantCount(homeId: string): number {
+    const resCount = this.villagers.filter(
+      (r) => r.status === 'resident' && r.temporaryAllyTimer === undefined && r.homeBuildingId === homeId,
+    ).length;
+    return resCount + (this.playerFamily.homeBuildingId === homeId ? 1 : 0);
+  }
+
+  isHearthBlessingActive(): boolean {
+    return this.playerFamily.hearthBlessingTimerSec > 0 && this.getPlayerSpouse() !== null;
   }
 
   getResidents(): VillagerRecord[] {
@@ -806,8 +965,17 @@ export class VillagerManager {
     return chosen;
   }
 
-  getDutyCounts(): { civilians: number; ranchers: number; traders: number; fishers: number; guards: number; soldiers: number } {
+  getDutyCounts(): {
+    civilians: number;
+    healers: number;
+    ranchers: number;
+    traders: number;
+    fishers: number;
+    guards: number;
+    soldiers: number;
+  } {
     let civilians = 0;
+    let healers = 0;
     let ranchers = 0;
     let traders = 0;
     let fishers = 0;
@@ -816,12 +984,101 @@ export class VillagerManager {
     for (const v of this.getResidents()) {
       if (v.duty === 'soldier') soldiers++;
       else if (v.duty === 'guard') guards++;
+      else if (v.duty === 'healer') healers++;
       else if (v.duty === 'rancher') ranchers++;
       else if (v.duty === 'trader') traders++;
       else if (v.duty === 'fisher') fishers++;
       else civilians++;
     }
-    return { civilians, ranchers, traders, fishers, guards, soldiers };
+    return { civilians, healers, ranchers, traders, fishers, guards, soldiers };
+  }
+
+  getSickOrWoundedResidents(): VillagerRecord[] {
+    return this.getResidents().filter((v) => v.ailment !== null);
+  }
+
+  /** Inflicts an illness or battle wound on a permanent resident (respects immunity unless `force` is true). */
+  inflictAilment(villagerId: string, kind: VillagerAilmentKind, initialProgress = 12, force = false): boolean {
+    const v = this.villagers.find((r) => r.id === villagerId && r.status === 'resident' && r.temporaryAllyTimer === undefined);
+    if (!v) return false;
+    const def = AILMENT_DEFS[kind];
+    if (!force && v.immunityTimerSec > 0) return false;
+    if (!force && v.ailment && v.ailment.severity >= def.severity) return false;
+    v.ailment = {
+      kind,
+      severity: def.severity,
+      progress: Math.max(5, Math.min(90, initialProgress)),
+      stabilizedTimerSec: 0,
+    };
+    this.emit();
+    return true;
+  }
+
+  /** Administers 1 medicine item to a resident villager (shared by player Talk/Gift & Healer NPCs). */
+  treatVillagerWithItem(
+    villagerId: string,
+    itemId: ItemId,
+    healerBonusImmunity = 0,
+  ): { ok: boolean; cured: boolean; healedHp: number; message: string } {
+    const v = this.getById(villagerId);
+    if (!v || v.status !== 'resident') {
+      return { ok: false, cured: false, healedHp: 0, message: 'Only village residents can be treated.' };
+    }
+    const def = getItemDef(itemId);
+    if (!isMedicineItem(itemId) || !def.medicineTier) {
+      return { ok: false, cured: false, healedHp: 0, message: 'That item is not a medicine.' };
+    }
+    if (!v.ailment && v.hp >= v.maxHp) {
+      return { ok: false, cured: false, healedHp: 0, message: `${v.name} is already healthy and at full HP!` };
+    }
+
+    const baseHeal = def.villagerHealAmount ?? def.healAmount ?? 40;
+    const oldHp = v.hp;
+    if (!v.ailment) {
+      v.hp = Math.min(v.maxHp, v.hp + baseHeal);
+      v.friendship = Math.min(100, v.friendship + 6);
+      this.emit();
+      return {
+        ok: true,
+        cured: false,
+        healedHp: Math.round(v.hp - oldHp),
+        message: `Treated ${v.name} with ${def.name} (+${Math.round(v.hp - oldHp)} HP).`,
+      };
+    }
+
+    const aDef = AILMENT_DEFS[v.ailment.kind];
+    if (def.medicineTier >= v.ailment.severity) {
+      v.ailment = null;
+      v.immunityTimerSec = (itemId === 'crystal_elixir' ? 240 : 150) + healerBonusImmunity;
+      v.hp = Math.min(v.maxHp, v.hp + baseHeal);
+      v.friendship = Math.min(100, v.friendship + 10);
+      if (v.activity === 'seek_infirmary') {
+        v.activity = 'idle';
+        v.taskLabel = 'Fully Recovered!';
+        v.idleTimer = 1.0;
+      }
+      this.emit();
+      return {
+        ok: true,
+        cured: true,
+        healedHp: Math.round(v.hp - oldHp),
+        message: `Cured ${v.name}'s ${aDef.name} with ${def.name}! (+${Math.round(v.hp - oldHp)} HP)`,
+      };
+    }
+
+    // Lower-tier medicine stabilizes and eases progression instead of fully curing
+    const heal = Math.round(baseHeal * 0.6);
+    v.hp = Math.min(v.maxHp, v.hp + heal);
+    v.ailment.progress = Math.max(5, v.ailment.progress - 35);
+    v.ailment.stabilizedTimerSec = Math.max(v.ailment.stabilizedTimerSec, 25);
+    v.friendship = Math.min(100, v.friendship + 6);
+    this.emit();
+    return {
+      ok: true,
+      cured: false,
+      healedHp: Math.round(v.hp - oldHp),
+      message: `${def.name} eased ${v.name}'s ${aDef.name} (-35% severity), but a Tier ${aDef.minMedicineTier} remedy is needed to cure it!`,
+    };
   }
 
   /** Assigns a resident villager as a Civilian worker, Village Guard, or Garrison Soldier (stats come from equipped gear!). */
@@ -846,6 +1103,11 @@ export class VillagerManager {
         v.idleTimer = 0.2;
       }
       v.taskLabel = duty === 'soldier' ? 'Garrison Soldier' : 'On Guard Patrol';
+    } else if (duty === 'healer') {
+      v.activity = 'idle';
+      v.targetPatientId = null;
+      v.taskLabel = 'Village Healer';
+      v.idleTimer = 0.2;
     } else if (duty === 'rancher') {
       v.activity = 'idle';
       v.targetAnimalId = null;
@@ -933,7 +1195,8 @@ export class VillagerManager {
 
     const safeBonus = Math.max(0, bonusBeds);
     const totalBeds = familyHomeBeds + groupDwellingBeds + shopQuartersBeds + safeBonus;
-    const occupiedBeds = this.getResidents().filter((r) => r.homeBuildingId !== null).length;
+    const playerHomeValid = this.getPlayerHomeId(buildings) !== null ? 1 : 0;
+    const occupiedBeds = this.getResidents().filter((r) => r.homeBuildingId !== null).length + playerHomeValid;
     return {
       totalBeds,
       familyHomeBeds,
@@ -953,6 +1216,7 @@ export class VillagerManager {
 
   private getMarriedHomeIds(): Set<string> {
     const ids = new Set<string>();
+    if (this.playerFamily.homeBuildingId) ids.add(this.playerFamily.homeBuildingId);
     for (const r of this.getResidents()) {
       if (r.spouseId && r.homeBuildingId) ids.add(r.homeBuildingId);
     }
@@ -961,21 +1225,21 @@ export class VillagerManager {
 
   private findOpenBedForSingle(buildings: BuildingManager, excludeHomeIds?: Set<string>): BuildingInstance | undefined {
     const all = buildings.getAll().filter((b) => getBuildingBedInfo(b, buildings).beds > 0);
-    // Prefer shop quarters & group dwellings first so private Family Homes remain open for married couples!
+    // Prefer shop quarters & group dwellings first so private Family Homes remain open for married couples & the player!
     const order = ['shop_quarters', 'group_dwelling', 'family_home'] as const;
     for (const kind of order) {
       for (const b of all) {
         if (excludeHomeIds?.has(b.id)) continue;
+        if (b.id === this.playerFamily.homeBuildingId) continue;
         const info = getBuildingBedInfo(b, buildings);
         if (info.housingKind !== kind) continue;
-        const occ = this.villagers.filter((r) => r.homeBuildingId === b.id && r.temporaryAllyTimer === undefined).length;
-        if (occ < info.beds) return b;
+        if (this.getHomeOccupantCount(b.id) < info.beds) return b;
       }
     }
     return undefined;
   }
 
-  /** Returns an active private Family Home not currently claimed by a married couple. */
+  /** Returns an active private Family Home not currently claimed by a married couple or the player. */
   findAvailableFamilyHome(buildings: BuildingManager): BuildingInstance | null {
     const marriedHomes = this.getMarriedHomeIds();
     for (const b of buildings.getAll()) {
@@ -985,6 +1249,338 @@ export class VillagerManager {
       }
     }
     return null;
+  }
+
+  getHouseDemolishBlockReason(buildingId: string): string | null {
+    if (buildingId === this.playerFamily.homeBuildingId) {
+      return 'Cannot demolish your claimed Family Home! Move your family to another Small House first.';
+    }
+    const marriedLivingHere = this.getResidents().some((r) => r.homeBuildingId === buildingId && r.spouseId !== null);
+    if (marriedLivingHere) {
+      return 'Cannot demolish a Family Home while a married couple lives inside it.';
+    }
+    return null;
+  }
+
+  /** Claims an active private Family Home for the player (and relocates their spouse/unmarried children into it). */
+  claimPlayerHome(
+    buildingId: string,
+    buildings: BuildingManager,
+  ): { ok: boolean; reason?: string; message?: string } {
+    const home = buildings.get(buildingId);
+    if (!home) return { ok: false, reason: 'Building not found.' };
+    const info = getBuildingBedInfo(home, buildings);
+    if (info.housingKind !== 'family_home' || info.beds < 2) {
+      return { ok: false, reason: 'Only a completed Small House or Family Homestead can be claimed as your Family Home.' };
+    }
+    if (this.playerFamily.homeBuildingId === home.id) {
+      return { ok: true, message: 'This is already your Family Home.' };
+    }
+    const otherMarried = this.getResidents().some(
+      (r) => r.homeBuildingId === home.id && r.spouseId !== null && !isPlayerSpouseId(r.spouseId),
+    );
+    if (otherMarried) {
+      return { ok: false, reason: 'Another married couple already lives in this Family Home.' };
+    }
+
+    const spouse = this.getPlayerSpouse();
+    const myKids = this.getPlayerChildren().filter((k) => k.homeBuildingId === this.playerFamily.homeBuildingId || !k.spouseId);
+    const neededBeds = 1 + (spouse ? 1 : 0) + myKids.length;
+    if (info.beds < neededBeds) {
+      return {
+        ok: false,
+        reason: `Your family needs ${neededBeds} beds, but this house only has ${info.beds}. Upgrade to a Family Homestead (5 Beds)!`,
+      };
+    }
+
+    // Relocate unrelated single occupants
+    const exclude = new Set([home.id]);
+    const familyIds = new Set<string>(myKids.map((k) => k.id));
+    if (spouse) familyIds.add(spouse.id);
+    for (const other of this.getResidents()) {
+      if (familyIds.has(other.id)) continue;
+      if (other.homeBuildingId === home.id) {
+        const alt = this.findOpenBedForSingle(buildings, exclude);
+        other.homeBuildingId = alt?.id ?? null;
+      }
+    }
+
+    this.playerFamily.homeBuildingId = home.id;
+    if (spouse) spouse.homeBuildingId = home.id;
+    for (const kid of myKids) kid.homeBuildingId = home.id;
+    this.emit();
+    return {
+      ok: true,
+      message: `Claimed ${buildings.getCurrentTierDef(home).name} as your Family Home!`,
+    };
+  }
+
+  canProposeTo(
+    villagerId: string,
+    buildings: BuildingManager,
+  ): {
+    ok: boolean;
+    reason?: string;
+    hasHearts: boolean;
+    hasHome: boolean;
+    isEligibleTarget: boolean;
+    playerAlreadyMarried: boolean;
+  } {
+    const playerAlreadyMarried = this.getPlayerSpouse() !== null;
+    const v = this.getById(villagerId);
+    const isEligibleTarget = Boolean(
+      v &&
+        v.status === 'resident' &&
+        v.temporaryAllyTimer === undefined &&
+        v.lifeStage === 'adult' &&
+        !v.spouseId &&
+        !this.isPlayerChild(v),
+    );
+    const hasHearts = Boolean(v && v.friendship >= PLAYER_MARRIAGE_MIN_FRIENDSHIP);
+    const hasHome = this.getPlayerHomeId(buildings) !== null || this.findAvailableFamilyHome(buildings) !== null;
+
+    if (playerAlreadyMarried) {
+      return { ok: false, reason: 'You are already married!', hasHearts, hasHome, isEligibleTarget, playerAlreadyMarried };
+    }
+    if (!v || !isEligibleTarget) {
+      return {
+        ok: false,
+        reason: 'Only an unmarried adult resident outside your immediate family can accept a proposal.',
+        hasHearts,
+        hasHome,
+        isEligibleTarget,
+        playerAlreadyMarried,
+      };
+    }
+    if (!hasHearts) {
+      return {
+        ok: false,
+        reason: `Raise ${v.name} to 4+ Friendship Hearts (${v.friendship}/${PLAYER_MARRIAGE_MIN_FRIENDSHIP}) before proposing!`,
+        hasHearts,
+        hasHome,
+        isEligibleTarget,
+        playerAlreadyMarried,
+      };
+    }
+    if (!hasHome) {
+      return {
+        ok: false,
+        reason: 'Build or claim an available private Family Home (Small House / Family Homestead) first!',
+        hasHearts,
+        hasHome,
+        isEligibleTarget,
+        playerAlreadyMarried,
+      };
+    }
+    return { ok: true, hasHearts, hasHome, isEligibleTarget, playerAlreadyMarried };
+  }
+
+  /** Marries the local player to an eligible adult resident (consumes ring in caller). */
+  marryPlayerToVillager(
+    villagerId: string,
+    buildings: BuildingManager,
+    playTimeSec = 0,
+  ): { ok: boolean; reason?: string; homeId?: string; spouse?: VillagerRecord; message?: string } {
+    const check = this.canProposeTo(villagerId, buildings);
+    if (!check.ok) return { ok: false, reason: check.reason };
+    const spouse = this.getById(villagerId)!;
+
+    const existingHomeId = this.getPlayerHomeId(buildings);
+    const home = existingHomeId ? buildings.get(existingHomeId)! : this.findAvailableFamilyHome(buildings);
+    if (!home) {
+      return { ok: false, reason: 'Needs an available private Family Home (Small House / Family Homestead).' };
+    }
+
+    const exclude = new Set([home.id]);
+    for (const other of this.getResidents()) {
+      if (other.id === spouse.id) continue;
+      if (other.homeBuildingId === home.id && !other.spouseId) {
+        const alt = this.findOpenBedForSingle(buildings, exclude);
+        other.homeBuildingId = alt?.id ?? null;
+      }
+    }
+
+    this.playerFamily = {
+      homeBuildingId: home.id,
+      marriedAtPlayTimeSec: Math.round(playTimeSec),
+      spouseGiftCooldownSec: 0,
+      hearthBlessingTimerSec: HEARTH_BLESSING_DURATION_SEC,
+      childCooldownSec: 0,
+      spouseFollowing: false,
+    };
+    spouse.spouseId = LOCAL_PLAYER_SPOUSE_ID;
+    spouse.homeBuildingId = home.id;
+    spouse.friendship = 100;
+    spouse.familyCooldownSec = 0;
+    this.emit();
+    return {
+      ok: true,
+      homeId: home.id,
+      spouse,
+      message: `♥ You married ${spouse.name} and moved into your ${buildings.getCurrentTierDef(home).name}! Hearthside Blessing granted!`,
+    };
+  }
+
+  /** Welcomes a child for the player & their spouse inside their shared Family Home. */
+  tryHavePlayerChild(
+    buildings: BuildingManager,
+    customName?: string,
+    preferredGender?: 'male' | 'female' | 'random',
+  ): { ok: boolean; reason?: string; child?: VillagerRecord; message?: string } {
+    const spouse = this.getPlayerSpouse();
+    if (!spouse) {
+      return { ok: false, reason: 'Marry a resident villager first to start a family!' };
+    }
+    if (this.playerFamily.childCooldownSec > 0) {
+      return {
+        ok: false,
+        reason: `Wait ${Math.ceil(this.playerFamily.childCooldownSec)}s before welcoming another child.`,
+      };
+    }
+    const homeId = this.getPlayerHomeId(buildings);
+    const home = homeId ? buildings.get(homeId) : undefined;
+    if (!home) {
+      return { ok: false, reason: 'Claim a private Family Home (Small House / Family Homestead) first.' };
+    }
+    const info = getBuildingBedInfo(home, buildings);
+    const occupants = this.getHomeOccupantCount(home.id);
+    if (occupants >= info.beds) {
+      return {
+        ok: false,
+        reason: `Family Home is full (${occupants}/${info.beds} Beds) — upgrade to Family Homestead (5 Beds) for more room!`,
+      };
+    }
+
+    const usedNames = new Set(this.villagers.map((r) => r.name.toLowerCase()));
+    const poolPick =
+      CHILD_NAME_POOL.find((p) => !usedNames.has(p.name.toLowerCase())) ??
+      CHILD_NAME_POOL[(this.nextChildCounter - 1) % CHILD_NAME_POOL.length];
+    const gender: VillagerGender =
+      preferredGender === 'male' || preferredGender === 'female' ? preferredGender : poolPick.gender;
+    const childName = sanitizeChildName(customName, poolPick.name);
+    const trait: VillagerTraitId = spouse.trait;
+    const baseHp = VILLAGER_BASE_MAX_HP + VILLAGER_TRAITS[trait].bonusMaxHp;
+    const childId = `child-${this.nextChildCounter++}`;
+    const defaultFocus: ChildMentorshipFocus =
+      trait === 'sturdy_mason'
+        ? 'build'
+        : trait === 'green_thumb'
+          ? 'farm'
+          : trait === 'keen_forester'
+            ? 'gather'
+            : trait === 'stalwart_heart'
+              ? 'guard'
+              : 'healer';
+
+    const approach = this.getBuildingApproachPoint(home, buildings);
+    const child = this.createRecord({
+      id: childId,
+      name: childName,
+      gender,
+      lifeStage: 'baby',
+      trait,
+      status: 'resident',
+      homeBuildingId: home.id,
+      tx: approach.tx + (Math.random() - 0.5) * 0.6,
+      ty: approach.ty + (Math.random() - 0.5) * 0.4,
+      facing: 'SE',
+      hp: baseHp,
+      maxHp: baseHp,
+      friendship: 60,
+      giftsReceived: 0,
+      rescuedFromWild: false,
+      tintHex: 0xfff8e4,
+      duty: 'civilian',
+      equipment: { weapon: null, armor: null },
+      spouseId: null,
+      parentIds: [LOCAL_PLAYER_SPOUSE_ID, spouse.id],
+      mentorshipFocus: defaultFocus,
+      ageSec: 0,
+      roleSkills: { build: 0, farm: 0, livestock: 0, trade: 0, fish: 0, gather: 0, mine: 0, guard: 0, healer: 0 },
+    });
+    child.taskLabel = 'Infant at Home';
+    this.villagers.push(child);
+    this.playerFamily.childCooldownSec = PLAYER_CHILD_COOLDOWN_SEC;
+    this.emit();
+    return {
+      ok: true,
+      child,
+      message: `★ You & ${spouse.name} welcomed baby ${child.name} into your ${buildings.getCurrentTierDef(home).name}!`,
+    };
+  }
+
+  setSpouseFollowing(following: boolean): { ok: boolean; reason?: string } {
+    const spouse = this.getPlayerSpouse();
+    if (!spouse) return { ok: false, reason: 'You are not married yet.' };
+    if (following) {
+      if (spouse.activity === 'trade_caravan' || spouse.activity === 'trade_escort') {
+        return { ok: false, reason: `${spouse.name} is away on a trade caravan right now.` };
+      }
+      if (spouse.ailment && spouse.ailment.progress >= 65) {
+        return { ok: false, reason: `${spouse.name} is too unwell to travel — treat them first!` };
+      }
+      this.playerFamily.spouseFollowing = true;
+      spouse.activity = 'spouse_follow';
+      spouse.taskLabel = 'Adventuring Together';
+      spouse.targetBuildingId = null;
+      spouse.targetChestId = null;
+      spouse.targetPlotKey = null;
+      spouse.inCaveId = null;
+      spouse.carryItem = null;
+    } else {
+      this.playerFamily.spouseFollowing = false;
+      if (spouse.activity === 'spouse_follow') {
+        spouse.activity = 'idle';
+        spouse.taskLabel = 'Resting at Home';
+        spouse.idleTimer = 0.5;
+      }
+    }
+    this.emit();
+    return { ok: true };
+  }
+
+  claimSpouseCarePackage(
+    playerHpRatio: number,
+  ): { ok: boolean; reason?: string; itemId?: ItemId; count?: number; quote?: string } {
+    const spouse = this.getPlayerSpouse();
+    if (!spouse) return { ok: false, reason: 'You are not married yet.' };
+    if (this.playerFamily.spouseGiftCooldownSec > 0) {
+      return {
+        ok: false,
+        reason: `Next care package ready in ${Math.ceil(this.playerFamily.spouseGiftCooldownSec)}s.`,
+      };
+    }
+    const hasSick = this.getSickOrWoundedResidents().length > 0;
+    const pkg = pickSpouseCarePackage(spouse.trait, playerHpRatio, hasSick);
+    this.playerFamily.spouseGiftCooldownSec = SPOUSE_GIFT_COOLDOWN_SEC;
+    spouse.friendship = 100;
+    this.emit();
+    return { ok: true, itemId: pkg.itemId, count: pkg.count, quote: pkg.quote };
+  }
+
+  grantHearthsideBlessing(): boolean {
+    if (!this.getPlayerSpouse()) return false;
+    this.playerFamily.hearthBlessingTimerSec = HEARTH_BLESSING_DURATION_SEC;
+    this.emit();
+    return true;
+  }
+
+  setChildMentorship(childId: string, focus: ChildMentorshipFocus): boolean {
+    const child = this.getById(childId);
+    if (!child || !this.isPlayerChild(child)) return false;
+    child.mentorshipFocus = focus;
+    this.emit();
+    return true;
+  }
+
+  renamePlayerChild(childId: string, rawName: string): { ok: boolean; newName?: string } {
+    const child = this.getById(childId);
+    if (!child || !this.isPlayerChild(child)) return { ok: false };
+    const next = sanitizeChildName(rawName, child.name);
+    if (!next) return { ok: false };
+    child.name = next;
+    this.emit();
+    return { ok: true, newName: next };
   }
 
   /** Marries two unmarried adult residents ONLY if an available private Family Home exists! */
@@ -1007,6 +1603,9 @@ export class VillagerManager {
     }
     if (a.spouseId || b.spouseId) {
       return { ok: false, reason: 'One of these villagers is already married.' };
+    }
+    if (this.areCloseRelatives(a, b)) {
+      return { ok: false, reason: 'Close family members cannot marry.' };
     }
 
     const home = this.findAvailableFamilyHome(buildings);
@@ -1158,7 +1757,8 @@ export class VillagerManager {
     const v = this.getById(villagerId);
     if (!v || v.status !== 'visiting') return { recruited: false, reason: 'No longer visiting.' };
     const summary = this.getHousingSummary(buildings, bonusBeds);
-    if (summary.totalBeds <= 0 || this.getResidents().length >= summary.totalBeds) {
+    const playerBed = this.getPlayerHomeId(buildings) !== null ? 1 : 0;
+    if (summary.totalBeds <= 0 || this.getResidents().length + playerBed >= summary.totalBeds) {
       return { recruited: false, reason: 'Build a House, Longhouse, Forge, or Granary to add beds first!' };
     }
     const openHome = this.findOpenBedForSingle(buildings);
@@ -1205,9 +1805,43 @@ export class VillagerManager {
       };
     }
 
+    if (isMedicineItem(itemId) && v.status === 'resident' && (v.ailment || v.hp < v.maxHp)) {
+      const treated = this.treatVillagerWithItem(villagerId, itemId);
+      if (treated.ok) {
+        return {
+          ok: true,
+          pointsGained: treated.cured ? 10 : 6,
+          newHearts: getFriendshipHearts(v.friendship),
+          reaction: treated.cured
+            ? `"Thank the Highlands! That ${def.name} chased the sickness right out of me — I feel strong again!"`
+            : `"Oh, that ${def.name} eases the ache... thank you for watching out for me."`,
+        };
+      }
+    }
+
+    if (itemId === 'wedding_ring') {
+      return {
+        ok: false,
+        reason: 'Use "Propose Marriage" in the Talk window to present your Highland Promise Ring!',
+        pointsGained: 0,
+        newHearts: getFriendshipHearts(v.friendship),
+        reaction: '',
+      };
+    }
+
     let gain = 10;
     let reaction = `"Thank you kindly for the ${def.name} — this will come in handy around camp!"`;
-    if (itemId === 'root_stew' || itemId === 'berry_tart' || itemId === 'roasted_meat') {
+    if (
+      itemId === 'root_stew' ||
+      itemId === 'berry_tart' ||
+      itemId === 'roasted_meat' ||
+      itemId === 'highland_omelet' ||
+      itemId === 'highland_cheese' ||
+      itemId === 'grilled_fish' ||
+      itemId === 'smoked_salmon' ||
+      itemId === 'fish_chowder' ||
+      itemId === 'salted_cod'
+    ) {
       gain = 22;
       reaction = `"Whoa, fresh ${def.name}?! That's the best meal I've had in seasons — thank you!"`;
     } else if (def.category === 'consumable' || def.category === 'seed') {
@@ -1235,6 +1869,29 @@ export class VillagerManager {
       const traitDef = VILLAGER_TRAITS[v.trait];
       return `"Greetings, traveler! I spotted your smoke rising over the Highland pines and saw you've built sturdy shelter. I'm ${v.name} — folks call me a ${traitDef.name}. Mind if I settle in and pitch in on the Town Task Board?"`;
     }
+    if (v.ailment) {
+      const aDef = AILMENT_DEFS[v.ailment.kind];
+      return `"*cough* This ${aDef.name} is wearing me down (${Math.round(v.ailment.progress)}%)... Please brew a Tier ${aDef.minMedicineTier} remedy or send our Healer soon!"`;
+    }
+    if (this.isPlayerSpouse(v)) {
+      const kidNames = this.getPlayerChildren().map((c) => c.name);
+      return getSpouseDialogue(
+        v.name,
+        v.trait,
+        season,
+        weather,
+        kidNames,
+        this.playerFamily.spouseFollowing,
+        v.activity === 'guard_fight',
+      );
+    }
+    if (this.isPlayerChild(v)) {
+      const spouse = this.getPlayerSpouse();
+      return getPlayerChildDialogue(v.name, v.lifeStage, v.mentorshipFocus, spouse?.name ?? null, season);
+    }
+    if (v.duty === 'healer') {
+      return `"I keep watch over the sick and wounded. Build or upgrade a Village Infirmary and stock Poultices, Salves, or Crystal Panaceas so nobody falls to fever!"`;
+    }
     const hearts = getFriendshipHearts(v.friendship);
     if (weather === 'rain') {
       return `"Good Highland rain saves us trips to the pond! Don't worry, I'll keep an eye on the Task Board while you explore."`;
@@ -1243,7 +1900,7 @@ export class VillagerManager {
       return `"Crisp winter air out here, eh? Good thing the crops rest safe under the frost and our campfire stays roaring."`;
     }
     if (v.rescuedFromWild && hearts <= 2) {
-      return `"I still can't thank you enough for pulling me out of that bandit camp! Once we build an Infirmary someday, I'll make sure nobody in this town goes without a Healer."`;
+      return `"I still can't thank you enough for pulling me out of that bandit camp! Assign me as Healer anytime there's an Infirmary or medicine to tend our neighbors."`;
     }
     if (v.activity === 'build_hammer' || v.activity === 'haul_pickup' || v.activity === 'haul_deliver') {
       return `"Making steady progress on the construction site! Check the Town Task Board anytime if you want me shifting priorities."`;
@@ -1280,7 +1937,8 @@ export class VillagerManager {
       trait.bonusRole === role || (role === 'livestock' && v.trait === 'gentle_hands');
     const traitMult = traitMatch ? trait.workSpeedMultiplier : 1.0;
     const rank = getRoleLevel(v.roleSkills[role]).level;
-    return traitMult * (1 + (rank - 1) * 0.2) * Math.max(1.0, settlementMult);
+    const ailmentMult = v.ailment ? AILMENT_DEFS[v.ailment.kind].workSpeedMult : 1.0;
+    return traitMult * (1 + (rank - 1) * 0.2) * Math.max(1.0, settlementMult) * ailmentMult;
   }
 
   /** Shifts any villager (captive, visitor, or resident) out of walls, buildings, props, or water. */
@@ -1317,7 +1975,8 @@ export class VillagerManager {
       return true;
     }
     const roadMult = isOnRoad?.(v.tx, v.ty) ? 1.3 : 1.0;
-    const step = Math.min(dist, speed * roadMult * dt);
+    const ailmentSpd = v.ailment ? AILMENT_DEFS[v.ailment.kind].moveSpeedMult : 1.0;
+    const step = Math.min(dist, speed * roadMult * ailmentSpd * dt);
     const nx = v.tx + (dx / dist) * step;
     const ny = v.ty + (dy / dist) * step;
     const resolved = resolveMove(nx, ny, v.tx, v.ty);
@@ -1352,12 +2011,25 @@ export class VillagerManager {
       if (v.equipment.weapon) droppedEquipment.push(v.equipment.weapon);
       if (v.equipment.armor) droppedEquipment.push(v.equipment.armor);
       if (v.spouseId) {
-        const spouse = this.getById(v.spouseId);
-        if (spouse) spouse.spouseId = null;
+        if (isPlayerSpouseId(v.spouseId)) {
+          this.playerFamily.spouseFollowing = false;
+          this.playerFamily.hearthBlessingTimerSec = 0;
+        } else {
+          const spouse = this.getById(v.spouseId);
+          if (spouse) spouse.spouseId = null;
+        }
       }
       this.villagers.splice(idx, 1);
       this.emit();
       return { applied, killed: true, villager: v, droppedEquipment };
+    }
+    if (v.hp < v.maxHp * 0.55 && !v.ailment && v.temporaryAllyTimer === undefined && v.status === 'resident' && Math.random() < 0.38) {
+      v.ailment = {
+        kind: 'wounded',
+        severity: 1,
+        progress: 10,
+        stabilizedTimerSec: 0,
+      };
     }
     this.emit();
     return { applied, killed: false, villager: v, droppedEquipment: [] };
@@ -1443,6 +2115,8 @@ export class VillagerManager {
     const perkWorkMult = settlementPerks?.workSpeedMult ?? 1.0;
     const perkGranaryBonus = settlementPerks?.granaryBonusProduce ?? 0;
     const donkeyHaulBonus = livestock?.getTownHaulBonus() ?? 0;
+    const infirmaries = getActiveInfirmaryBuildings(buildings);
+    const infStats = getInfirmaryStats(buildings);
     const moveOnRoad = (
       v: VillagerRecord,
       tx: number,
@@ -1450,7 +2124,21 @@ export class VillagerManager {
       spd: number,
     ) => this.moveToward(v, tx, ty, spd, dt, resolveMove, settlementPerks?.isOnRoad);
 
-    // 1. Auto-assign any homeless resident to an open bed (prefers Shop Quarters & Group Dwellings!)
+    // 1. Tick player family timers (gift cooldown, Hearthside Blessing, child cooldown)
+    if (this.playerFamily.spouseGiftCooldownSec > 0) {
+      this.playerFamily.spouseGiftCooldownSec = Math.max(0, this.playerFamily.spouseGiftCooldownSec - dt);
+    }
+    if (this.playerFamily.hearthBlessingTimerSec > 0) {
+      this.playerFamily.hearthBlessingTimerSec = Math.max(0, this.playerFamily.hearthBlessingTimerSec - dt);
+    }
+    if (this.playerFamily.childCooldownSec > 0) {
+      this.playerFamily.childCooldownSec = Math.max(0, this.playerFamily.childCooldownSec - dt);
+    }
+    if (this.playerFamily.homeBuildingId && !this.getPlayerHomeId(buildings)) {
+      this.playerFamily.homeBuildingId = null;
+    }
+
+    // 1a. Auto-assign any homeless resident to an open bed (prefers Shop Quarters & Group Dwellings!)
     for (const v of this.villagers) {
       if (v.status === 'resident' && !v.homeBuildingId && v.temporaryAllyTimer === undefined) {
         const openHome = this.findOpenBedForSingle(buildings);
@@ -1467,10 +2155,13 @@ export class VillagerManager {
         this.familyCheckTimer = 45;
         const freeHome = this.findAvailableFamilyHome(buildings);
         if (freeHome) {
-          const singles = this.getResidents().filter((r) => r.lifeStage === 'adult' && !r.spouseId);
+          // Protect villagers courting the player (4+ Hearts) from automatically eloping with another NPC!
+          const singles = this.getResidents().filter(
+            (r) => r.lifeStage === 'adult' && !r.spouseId && r.friendship < PLAYER_MARRIAGE_MIN_FRIENDSHIP,
+          );
           const male = singles.find((s) => s.gender === 'male');
-          const female = singles.find((s) => s.gender === 'female');
-          if (male && female) {
+          const female = singles.find((s) => s.gender === 'female' && !this.areCloseRelatives(male ?? s, s));
+          if (male && female && !this.areCloseRelatives(male, female)) {
             const mRes = this.tryMarryVillagers(male.id, female.id, buildings);
             if (mRes.ok && mRes.message) {
               events.push({
@@ -1486,7 +2177,11 @@ export class VillagerManager {
           }
         } else {
           const couples = this.getResidents().filter(
-            (r) => r.lifeStage === 'adult' && r.spouseId && r.familyCooldownSec <= 0,
+            (r) =>
+              r.lifeStage === 'adult' &&
+              r.spouseId &&
+              !isPlayerSpouseId(r.spouseId) &&
+              r.familyCooldownSec <= 0,
           );
           for (const parent of couples) {
             const cRes = this.tryHaveChild(parent.id, buildings);
@@ -1500,6 +2195,85 @@ export class VillagerManager {
                 message: cRes.message,
               });
               break;
+            }
+          }
+        }
+      }
+    }
+
+    // 1c. Periodic sickness outbreaks & contagion checks during peace (needs >= 2 residents for early-game safety)
+    if (raidAlert?.phase !== 'active') {
+      const permanentResidents = this.getResidents();
+      if (permanentResidents.length >= 2) {
+        const weatherStr = settlementPerks?.weather ?? 'clear';
+        const seasonVal = settlementPerks?.season ?? 'summer';
+        const weatherRate = seasonVal === 'winter' || weatherStr === 'rain' || weatherStr === 'snow' ? 1.25 : 1.0;
+        const resistRate = 1 - infStats.sicknessResistance;
+        this.sicknessTimerSec -= dt * weatherRate * resistRate;
+        if (this.sicknessTimerSec <= 0) {
+          this.sicknessTimerSec = 115 + Math.random() * 50;
+          const kind = pickOutbreakAilment(
+            permanentResidents.length,
+            seasonVal,
+            weatherStr,
+            settlementPerks?.raidsDefended ?? 0,
+          );
+          if (kind) {
+            const eligible = permanentResidents.filter(
+              (r) =>
+                !r.ailment &&
+                r.immunityTimerSec <= 0 &&
+                r.activity !== 'trade_caravan' &&
+                r.activity !== 'trade_escort' &&
+                r.activity !== 'guard_fight',
+            );
+            if (eligible.length > 0) {
+              const victim = eligible[Math.floor(Math.random() * eligible.length)];
+              if (this.inflictAilment(victim.id, kind, 10)) {
+                const aDef = AILMENT_DEFS[kind];
+                events.push({
+                  type: 'villager_sick',
+                  villagerId: victim.id,
+                  villagerName: victim.name,
+                  ailmentName: aDef.name,
+                  tx: victim.tx,
+                  ty: victim.ty,
+                  message: `${victim.name} came down with ${aDef.name}! Build an Infirmary, assign a Healer, or treat them with medicine.`,
+                });
+              }
+            }
+          }
+        }
+
+        // Contagion check between sick villagers NOT isolated at an Infirmary and close neighbors
+        this.contagionTimerSec -= dt;
+        if (this.contagionTimerSec <= 0) {
+          this.contagionTimerSec = 24;
+          const sickNonIsolated = permanentResidents.filter(
+            (r) => r.ailment && AILMENT_DEFS[r.ailment.kind].contagious && r.activity !== 'seek_infirmary' && !r.inCaveId,
+          );
+          const infirmaryHalving = infirmaries.length > 0 ? 0.5 : 1.0;
+          for (const src of sickNonIsolated) {
+            const aDef = AILMENT_DEFS[src.ailment!.kind];
+            for (const other of permanentResidents) {
+              if (other.id === src.id || other.ailment || other.immunityTimerSec > 0 || other.inCaveId) continue;
+              if (other.activity === 'trade_caravan' || other.activity === 'trade_escort') continue;
+              if (Math.hypot(other.tx - src.tx, other.ty - src.ty) <= aDef.contagionRadius) {
+                if (Math.random() < aDef.contagionChance * infirmaryHalving) {
+                  if (this.inflictAilment(other.id, src.ailment!.kind, 8)) {
+                    events.push({
+                      type: 'villager_sick',
+                      villagerId: other.id,
+                      villagerName: other.name,
+                      ailmentName: aDef.name,
+                      tx: other.tx,
+                      ty: other.ty,
+                      message: `${other.name} caught ${aDef.name} from ${src.name}!`,
+                    });
+                    break;
+                  }
+                }
+              }
             }
           }
         }
@@ -1578,6 +2352,51 @@ export class VillagerManager {
       if (v.hitFlashTimer > 0) v.hitFlashTimer = Math.max(0, v.hitFlashTimer - dt);
       if (v.attackCooldown > 0) v.attackCooldown = Math.max(0, v.attackCooldown - dt);
       if (v.familyCooldownSec > 0) v.familyCooldownSec = Math.max(0, v.familyCooldownSec - dt);
+      if (v.immunityTimerSec > 0) v.immunityTimerSec = Math.max(0, v.immunityTimerSec - dt);
+
+      // Check proximity to an active Village Infirmary / Apothecary Hall
+      const nearestInfirmary = infirmaries.find(
+        (b) => Math.hypot(b.tx + 2.0 - v.tx, b.ty + 2.0 - v.ty) <= 5.5,
+      );
+
+      // Sickness & Injury progression (lethal if neglected without a Healer or medicine!)
+      if (v.status === 'resident' && v.temporaryAllyTimer === undefined && v.ailment) {
+        const aDef = AILMENT_DEFS[v.ailment.kind];
+        if (v.ailment.stabilizedTimerSec > 0) {
+          v.ailment.stabilizedTimerSec = Math.max(0, v.ailment.stabilizedTimerSec - dt);
+        } else {
+          const infirmarySlow = nearestInfirmary ? 0.45 : 1.0;
+          v.ailment.progress = Math.min(100, v.ailment.progress + aDef.progressPerSec * infirmarySlow * dt);
+          v.hp = Math.max(0, v.hp - aDef.hpDrainPerSec * infirmarySlow * dt);
+        }
+        if (v.ailment.progress >= 100 || v.hp <= 0) {
+          const drops: Array<{ itemId: ItemId; count: number }> = [];
+          if (v.equipment.weapon) drops.push({ itemId: v.equipment.weapon, count: 1 });
+          if (v.equipment.armor) drops.push({ itemId: v.equipment.armor, count: 1 });
+          if (v.spouseId) {
+            if (isPlayerSpouseId(v.spouseId)) {
+              this.playerFamily.spouseFollowing = false;
+              this.playerFamily.hearthBlessingTimerSec = 0;
+            } else {
+              const spouse = this.getById(v.spouseId);
+              if (spouse) spouse.spouseId = null;
+            }
+          }
+          events.push({
+            type: 'villager_died_sickness',
+            villagerId: v.id,
+            villagerName: v.name,
+            ailmentName: aDef.name,
+            tx: v.tx,
+            ty: v.ty,
+            drops,
+            message: `${v.name} succumbed to ${aDef.name}! Build an Infirmary & assign a Healer to save sick residents.`,
+          });
+          this.villagers.splice(vi, 1);
+          this.emit();
+          continue;
+        }
+      }
 
       if (v.status === 'resident' && v.lifeStage !== 'adult') {
         v.ageSec += dt;
@@ -1633,9 +2452,27 @@ export class VillagerManager {
         continue;
       }
 
-      // Babies & children stay safe near camp/home instead of fighting or doing heavy labor
+      // Babies & children stay safe near home instead of fighting or doing heavy labor
       if (v.lifeStage === 'baby' || v.lifeStage === 'child') {
+        // Mentorship XP accumulation for player's children
+        if (this.isPlayerChild(v) && v.lifeStage === 'child' && v.mentorshipFocus) {
+          v.mentorshipTimerSec += dt;
+          if (v.mentorshipTimerSec >= CHILD_MENTORSHIP_XP_INTERVAL_SEC) {
+            v.mentorshipTimerSec = 0;
+            v.roleSkills[v.mentorshipFocus] += CHILD_MENTORSHIP_XP_AMOUNT;
+            if (v.mentorshipFocus === 'guard') this.syncVillagerMaxHpOnProgress(v);
+          }
+        }
         v.activity = 'idle';
+        const homeInst = v.homeBuildingId ? buildings.get(v.homeBuildingId) : undefined;
+        const homeSpot = homeInst ? this.getBuildingApproachPoint(homeInst, buildings) : null;
+        if (raidAlert?.phase === 'active') {
+          v.taskLabel = 'Sheltering at Home';
+          if (homeSpot) {
+            moveOnRoad(v, homeSpot.tx, homeSpot.ty, 2.1);
+          }
+          continue;
+        }
         v.taskLabel = v.lifeStage === 'baby' ? 'Infant at Home' : 'Playing near Home';
         const distHome = Math.hypot(v.targetTx - v.tx, v.targetTy - v.ty);
         if (distHome > 0.35) {
@@ -1643,12 +2480,23 @@ export class VillagerManager {
         }
         v.idleTimer -= dt;
         if (v.idleTimer <= 0) {
-          const spot = CAMP_IDLE_SPOTS[Math.floor(Math.random() * CAMP_IDLE_SPOTS.length)];
-          v.targetTx = spot.tx + (Math.random() - 0.5) * 1.8;
-          v.targetTy = spot.ty + (Math.random() - 0.5) * 1.8;
+          const anchor = homeSpot ?? CAMP_IDLE_SPOTS[Math.floor(Math.random() * CAMP_IDLE_SPOTS.length)];
+          const spread = homeSpot ? (v.lifeStage === 'baby' ? 0.9 : 2.1) : 1.8;
+          v.targetTx = anchor.tx + (Math.random() - 0.5) * spread;
+          v.targetTy = anchor.ty + (Math.random() - 0.5) * spread;
           v.idleTimer = 3.5 + Math.random() * 2.5;
         }
         continue;
+      }
+
+      // Teenager mentorship XP accumulation for player's children
+      if (this.isPlayerChild(v) && v.lifeStage === 'teenager' && v.mentorshipFocus) {
+        v.mentorshipTimerSec += dt;
+        if (v.mentorshipTimerSec >= CHILD_MENTORSHIP_XP_INTERVAL_SEC) {
+          v.mentorshipTimerSec = 0;
+          v.roleSkills[v.mentorshipFocus] += CHILD_MENTORSHIP_XP_AMOUNT;
+          if (v.mentorshipFocus === 'guard') this.syncVillagerMaxHpOnProgress(v);
+        }
       }
 
       // Passive camp HP recovery while healthy/resting (boosted near a standing Garrison Banner Post!)
@@ -1660,10 +2508,36 @@ export class VillagerManager {
           buildings.getBuildingHp(b) > 0 &&
           Math.hypot(b.tx + 0.5 - v.tx, b.ty + 0.5 - v.ty) <= 5.5,
       );
-      if (v.hp < v.maxHp && v.activity === 'idle') {
-        const baseHeal = v.trait === 'gentle_hands' ? 3.5 : 1.8;
-        const healRate = nearGuardPost ? baseHeal + 2.7 : baseHeal;
-        v.hp = Math.min(v.maxHp, v.hp + healRate * dt);
+      if (v.hp < v.maxHp && !v.ailment) {
+        if (nearestInfirmary && nearestInfirmary.tier >= 2) {
+          v.hp = Math.min(v.maxHp, v.hp + 3.5 * dt);
+        } else if (v.activity === 'idle' || v.activity === 'seek_infirmary') {
+          const baseHeal = v.trait === 'gentle_hands' ? 3.5 : 1.8;
+          const infBonus = nearestInfirmary ? 2.0 : 0;
+          const healRate = nearGuardPost ? baseHeal + 2.7 + infBonus : baseHeal + infBonus;
+          v.hp = Math.min(v.maxHp, v.hp + healRate * dt);
+        }
+      }
+
+      // Send moderately sick/injured residents to isolate & rest at an active Infirmary
+      if (
+        v.status === 'resident' &&
+        v.temporaryAllyTimer === undefined &&
+        v.ailment &&
+        infirmaries.length > 0 &&
+        v.activity !== 'seek_infirmary' &&
+        v.activity !== 'guard_fight' &&
+        v.activity !== 'trade_caravan' &&
+        v.activity !== 'trade_escort' &&
+        v.activity !== 'heal_treat_patient' &&
+        (v.ailment.progress >= 22 || v.hp < v.maxHp * 0.55)
+      ) {
+        const inf = infirmaries[0];
+        v.activity = 'seek_infirmary';
+        v.targetBuildingId = inf.id;
+        v.targetTx = inf.tx + 2.0;
+        v.targetTy = inf.ty + 4.5;
+        v.taskLabel = `Resting at Infirmary (${AILMENT_DEFS[v.ailment.kind].name})`;
       }
 
       // Re-link any villager whose active caravan (driver or escort) was restored from Save/Load so they never duplicate at camp!
@@ -1720,10 +2594,51 @@ export class VillagerManager {
         continue;
       }
 
+      // Player Spouse Companion Follow mode (adventures alongside hero!)
+      const isFollowingSpouse =
+        this.isPlayerSpouse(v) &&
+        this.playerFamily.spouseFollowing &&
+        (!v.ailment || v.ailment.progress < 65);
+      if (isFollowingSpouse && settlementPerks?.playerOnOverworld && settlementPerks.playerTx !== undefined && settlementPerks.playerTy !== undefined) {
+        const pTx = settlementPerks.playerTx;
+        const pTy = settlementPerks.playerTy;
+        if (v.activity !== 'guard_fight') {
+          let nearEnemy: EnemyInstance | null = null;
+          let nearDist = 7.5;
+          for (const e of enemies.enemies) {
+            if (e.state === 'dead') continue;
+            const dP = Math.hypot(e.tx - pTx, e.ty - pTy);
+            const dS = Math.hypot(e.tx - v.tx, e.ty - v.ty);
+            const d = Math.min(dP, dS);
+            if (d < nearDist) {
+              nearDist = d;
+              nearEnemy = e;
+            }
+          }
+          if (nearEnemy) {
+            v.activity = 'guard_fight';
+            v.targetEnemyId = nearEnemy.id;
+            v.taskLabel = 'Defending You!';
+          } else {
+            v.activity = 'spouse_follow';
+            v.taskLabel = 'Adventuring Together';
+          }
+        }
+      } else if (v.activity === 'spouse_follow' && !this.playerFamily.spouseFollowing) {
+        v.activity = 'idle';
+        v.taskLabel = 'Resting at Home';
+        v.idleTimer = 0.5;
+      }
+
       // Dedicated Guards & Soldiers ALWAYS engage nearby threats regardless of Town Task Board priority (adults only!)
       const isDedicatedDefender = v.lifeStage === 'adult' && (v.duty === 'guard' || v.duty === 'soldier');
       const raidActive = raidAlert?.phase === 'active';
-      if (v.lifeStage === 'adult' && (isDedicatedDefender || this.taskPriorities.guard !== 'off') && v.activity !== 'guard_fight') {
+      if (
+        v.lifeStage === 'adult' &&
+        v.activity !== 'spouse_follow' &&
+        (isDedicatedDefender || this.taskPriorities.guard !== 'off') &&
+        v.activity !== 'guard_fight'
+      ) {
         const threat = this.findTownThreat(v, enemies, raidActive, isDedicatedDefender);
         if (threat) {
           v.activity = 'guard_fight';
@@ -1746,13 +2661,44 @@ export class VillagerManager {
       }
 
       switch (v.activity) {
+        case 'spouse_follow': {
+          const pTx = settlementPerks?.playerTx ?? TOWN_CENTER_TX;
+          const pTy = settlementPerks?.playerTy ?? TOWN_CENTER_TY;
+          const distP = Math.hypot(pTx - v.tx, pTy - v.ty);
+          if (distP > 16) {
+            const safe = findSafeSpawn ? findSafeSpawn(pTx - 1.1, pTy + 0.9) : { tx: pTx - 1.1, ty: pTy + 0.9 };
+            v.tx = safe.tx;
+            v.ty = safe.ty;
+            v.targetTx = safe.tx;
+            v.targetTy = safe.ty;
+          } else if (distP > 2.0) {
+            moveOnRoad(v, pTx - 0.9, pTy + 0.7, 3.6);
+          } else {
+            v.targetTx = v.tx;
+            v.targetTy = v.ty;
+          }
+          break;
+        }
+
         case 'guard_fight': {
           const enemy = enemies.enemies.find((e) => e.id === v.targetEnemyId && e.state !== 'dead');
           const maxPursuit = raidActive ? 28 : isDedicatedDefender ? 22 : 16;
-          if (!enemy || Math.hypot(enemy.tx - TOWN_CENTER_TX, enemy.ty - TOWN_CENTER_TY) > maxPursuit) {
-            v.activity = 'idle';
+          const nearPlayer =
+            isFollowingSpouse &&
+            settlementPerks?.playerTx !== undefined &&
+            settlementPerks?.playerTy !== undefined &&
+            enemy &&
+            Math.hypot(enemy.tx - settlementPerks.playerTx, enemy.ty - settlementPerks.playerTy) <= 11;
+          if (!enemy || (!nearPlayer && Math.hypot(enemy.tx - TOWN_CENTER_TX, enemy.ty - TOWN_CENTER_TY) > maxPursuit)) {
+            v.activity = isFollowingSpouse ? 'spouse_follow' : 'idle';
             v.targetEnemyId = null;
-            v.taskLabel = v.duty === 'soldier' ? 'Garrison Ready' : v.duty === 'guard' ? 'Camp Clear' : 'Resting at Camp';
+            v.taskLabel = isFollowingSpouse
+              ? 'Adventuring Together'
+              : v.duty === 'soldier'
+                ? 'Garrison Ready'
+                : v.duty === 'guard'
+                  ? 'Camp Clear'
+                  : 'Resting at Camp';
             v.idleTimer = 0.8;
             break;
           }
@@ -2574,6 +3520,206 @@ export class VillagerManager {
           break;
         }
 
+        case 'seek_infirmary': {
+          if (!v.ailment) {
+            v.activity = 'idle';
+            v.targetBuildingId = null;
+            v.taskLabel = 'Recovered!';
+            v.idleTimer = 1.0;
+            break;
+          }
+          const inf = v.targetBuildingId ? buildings.get(v.targetBuildingId) : infirmaries[0];
+          if (!inf || inf.tier < 1 || inf.state === 'building' || buildings.getBuildingHp(inf) <= 0) {
+            v.activity = 'idle';
+            v.targetBuildingId = null;
+            v.idleTimer = 1.0;
+            break;
+          }
+          const aDef = AILMENT_DEFS[v.ailment.kind];
+          v.taskLabel = `Resting at Infirmary (${aDef.name} ${Math.round(v.ailment.progress)}%)`;
+          moveOnRoad(v, inf.tx + 2.0, inf.ty + 4.5, 1.6);
+          break;
+        }
+
+        case 'heal_fetch_meds': {
+          const chest = v.targetChestId ? storage.getChest(v.targetChestId) : undefined;
+          const patient = v.targetPatientId ? this.getById(v.targetPatientId) : undefined;
+          if (!chest || !patient || (!patient.ailment && patient.hp >= patient.maxHp) || !v.carryItem) {
+            v.carryItem = null;
+            v.targetChestId = null;
+            v.targetPatientId = null;
+            v.activity = 'idle';
+            v.idleTimer = 0.6;
+            break;
+          }
+          const chestTx = chest.scene === 'overworld' ? chest.tx : TOWN_CENTER_TX - 1.2;
+          const chestTy = chest.scene === 'overworld' ? chest.ty + 0.5 : TOWN_CENTER_TY - 0.5;
+          const arrived = moveOnRoad(v, chestTx, chestTy, 2.35);
+          if (arrived) {
+            const medId = v.carryItem.itemId;
+            const taken = storage.removeItemFromChest(chest.id, medId, 1);
+            if (taken > 0) {
+              v.carryItem = { itemId: medId, count: 1 };
+              v.taskLabel = `Bringing ${getItemDef(medId).name} to ${patient.name}`;
+            } else {
+              v.carryItem = null;
+              v.taskLabel = `Tending ${patient.name}`;
+            }
+            const perks = getHealerPerks(v.roleSkills.healer);
+            v.activity = 'heal_treat_patient';
+            v.targetChestId = null;
+            v.workTimer = 1.8 / (perks.triageSpeedMult * this.getWorkSpeed(v, 'healer', perkWorkMult));
+            this.emit();
+          }
+          break;
+        }
+
+        case 'heal_treat_patient': {
+          const patient = v.targetPatientId ? this.getById(v.targetPatientId) : undefined;
+          if (!patient || (!patient.ailment && patient.hp >= patient.maxHp)) {
+            if (v.carryItem && v.carryItem.count > 0) {
+              const left = storage.addItemToTownChests(v.carryItem.itemId, v.carryItem.count);
+              if (left > 0 && infirmaries[0]) {
+                storage.addItemToChest(getInfirmaryChestId(infirmaries[0].id), v.carryItem.itemId, left);
+              }
+            }
+            v.carryItem = null;
+            v.targetPatientId = null;
+            v.activity = 'idle';
+            v.idleTimer = 0.6;
+            break;
+          }
+          const dist = Math.hypot(patient.tx - v.tx, patient.ty - v.ty);
+          if (dist > 1.45) {
+            moveOnRoad(v, patient.tx, patient.ty, 2.45);
+          } else {
+            const nearInf = infirmaries.some((b) => Math.hypot(b.tx + 2.0 - patient.tx, b.ty + 2.0 - patient.ty) <= 5.5);
+            const infBoost = nearInf ? 1.5 : 1.0;
+            v.workTimer -= dt * infBoost;
+            v.facing = facingFromDelta(patient.tx - v.tx, patient.ty - v.ty);
+            v.taskLabel = v.carryItem ? `Administering ${getItemDef(v.carryItem.itemId).name}` : `Tending ${patient.name}`;
+            if (v.workTimer <= 0) {
+              const perks = getHealerPerks(v.roleSkills.healer);
+              const carried = v.carryItem && v.carryItem.count > 0 ? v.carryItem : null;
+              v.carryItem = null;
+              v.targetPatientId = null;
+              if (carried) {
+                const res = this.treatVillagerWithItem(patient.id, carried.itemId, perks.extraImmunitySec);
+                if (Math.random() < perks.saveDoseChance) {
+                  const destInf = infirmaries[0];
+                  if (destInf) {
+                    storage.ensureBuiltInChest(getInfirmaryChestId(destInf.id), 'Medicine Cabinet', destInf.tx + 2, destInf.ty + 2);
+                    storage.addItemToChest(getInfirmaryChestId(destInf.id), carried.itemId, 1);
+                  } else {
+                    storage.addItemToTownChests(carried.itemId, 1);
+                  }
+                }
+                v.roleSkills.healer += res.cured ? 18 : 12;
+                events.push({
+                  type: 'villager_cured',
+                  villagerId: patient.id,
+                  villagerName: patient.name,
+                  tx: patient.tx,
+                  ty: patient.ty,
+                  message: `${v.name}: ${res.message}`,
+                });
+              } else {
+                // Bare-handed triage/stabilization (buys critical time even without potions!)
+                const oldHp = patient.hp;
+                patient.hp = Math.min(patient.maxHp, patient.hp + perks.hpRestore);
+                v.roleSkills.healer += 10;
+                if (patient.ailment) {
+                  const aDef = AILMENT_DEFS[patient.ailment.kind];
+                  const red = perks.progressReduction * (nearInf ? 1.35 : 1.0);
+                  patient.ailment.progress = Math.max(0, patient.ailment.progress - red);
+                  patient.ailment.stabilizedTimerSec = 24;
+                  if (patient.ailment.progress <= 0) {
+                    patient.ailment = null;
+                    patient.immunityTimerSec = 150 + perks.extraImmunitySec;
+                    if (patient.activity === 'seek_infirmary') {
+                      patient.activity = 'idle';
+                      patient.taskLabel = 'Fully Recovered!';
+                    }
+                    events.push({
+                      type: 'villager_cured',
+                      villagerId: patient.id,
+                      villagerName: patient.name,
+                      ailmentName: aDef.name,
+                      tx: patient.tx,
+                      ty: patient.ty,
+                      message: `${v.name} nursed ${patient.name} back to health from ${aDef.name}!`,
+                    });
+                  } else {
+                    events.push({
+                      type: 'villager_cured',
+                      villagerId: patient.id,
+                      villagerName: patient.name,
+                      ailmentName: aDef.name,
+                      tx: patient.tx,
+                      ty: patient.ty,
+                      message: `${v.name} stabilized ${patient.name}'s ${aDef.name} (+${Math.round(patient.hp - oldHp)} HP).`,
+                    });
+                  }
+                }
+              }
+              v.activity = 'idle';
+              v.taskLabel = 'Finished Treatment';
+              v.idleTimer = 1.0;
+              this.emit();
+            }
+          }
+          break;
+        }
+
+        case 'heal_brew_meds': {
+          const inf = v.targetBuildingId ? buildings.get(v.targetBuildingId) : infirmaries[0];
+          if (!inf || inf.tier < 1 || inf.state === 'building') {
+            v.activity = 'idle';
+            v.targetBuildingId = null;
+            v.idleTimer = 1.0;
+            break;
+          }
+          const arrived = moveOnRoad(v, inf.tx + 2.0, inf.ty + 4.5, 2.0);
+          if (arrived) {
+            v.workTimer -= dt;
+            v.taskLabel = 'Brewing Herbal Poultices…';
+            if (v.workTimer <= 0) {
+              const berryChest = storage.findChestWithItem('wild_berries');
+              const mushChest = storage.findChestWithItem('red_mushroom');
+              if (
+                berryChest &&
+                mushChest &&
+                storage.getTownChestItemCount('wild_berries') >= 2 &&
+                storage.getTownChestItemCount('red_mushroom') >= 1
+              ) {
+                storage.removeItemFromChest(berryChest.id, 'wild_berries', 2);
+                storage.removeItemFromChest(mushChest.id, 'red_mushroom', 1);
+                const cabId = getInfirmaryChestId(inf.id);
+                storage.ensureBuiltInChest(cabId, 'Medicine Cabinet', inf.tx + 2, inf.ty + 2);
+                const left = storage.addItemToChest(cabId, 'herbal_poultice', 2);
+                if (left > 0) storage.addItemToTownChests('herbal_poultice', left);
+                v.roleSkills.healer += 8;
+                events.push({
+                  type: 'healer_brewed',
+                  villagerId: v.id,
+                  villagerName: v.name,
+                  itemId: 'herbal_poultice',
+                  count: 2,
+                  tx: inf.tx + 2,
+                  ty: inf.ty + 4,
+                  message: `${v.name} brewed 2× Herbal Poultices at the ${buildings.getCurrentTierDef(inf).name}!`,
+                });
+              }
+              v.activity = 'idle';
+              v.targetBuildingId = null;
+              v.taskLabel = 'On Duty at Infirmary';
+              v.idleTimer = 2.0;
+              this.emit();
+            }
+          }
+          break;
+        }
+
         case 'idle':
         default: {
           // Gently walk toward idle spot first
@@ -2615,6 +3761,9 @@ export class VillagerManager {
               }
               break;
             }
+            if (v.duty === 'healer' && this.assignHealTask(v, buildings, storage, perkWorkMult, true)) {
+              break;
+            }
             if (v.duty === 'rancher' && livestock && this.assignLivestockTask(v, livestock, storage, perkWorkMult)) {
               break;
             }
@@ -2651,6 +3800,103 @@ export class VillagerManager {
     }
 
     return events;
+  }
+
+  private assignHealTask(
+    v: VillagerRecord,
+    buildings: BuildingManager,
+    storage: StorageManager,
+    perkWorkMult: number,
+    isDedicatedHealer: boolean,
+  ): boolean {
+    const infirmaries = getActiveInfirmaryBuildings(buildings);
+    // 1. Find most urgent patient (afflicted sorted by highest progress, else wounded < 75% HP)
+    const patients = this.getResidents()
+      .filter((p) => p.id !== v.id && !p.inCaveId && p.activity !== 'trade_caravan' && p.activity !== 'trade_escort')
+      .filter((p) => p.ailment !== null || p.hp < p.maxHp * 0.75)
+      .sort((a, b) => {
+        if (a.ailment && b.ailment) return b.ailment.progress - a.ailment.progress;
+        if (a.ailment) return -1;
+        if (b.ailment) return 1;
+        return a.hp / a.maxHp - b.hp / b.maxHp;
+      });
+
+    if (patients.length > 0) {
+      const patient = patients[0];
+      const available: Partial<Record<ItemId, number>> = {};
+      const medChestMap = new Map<ItemId, string>();
+      const candidateChests = [
+        ...infirmaries.map((inf) => storage.getChest(getInfirmaryChestId(inf.id))).filter((c): c is NonNullable<typeof c> => Boolean(c)),
+        ...storage.getTownChests(),
+      ];
+      for (const id of MEDICINE_ITEM_IDS) {
+        let total = 0;
+        for (const ch of candidateChests) {
+          for (const s of ch.slots) {
+            if (s && s.itemId === id && s.count > 0) {
+              total += s.count;
+              if (!medChestMap.has(id)) medChestMap.set(id, ch.id);
+            }
+          }
+        }
+        if (total > 0) available[id] = total;
+      }
+
+      const bestMed = pickBestMedicineForAilment(patient.ailment?.severity ?? 1, available);
+      const medChestId = bestMed ? medChestMap.get(bestMed) : undefined;
+      if (bestMed && medChestId) {
+        v.activity = 'heal_fetch_meds';
+        v.targetChestId = medChestId;
+        v.targetPatientId = patient.id;
+        v.carryItem = { itemId: bestMed, count: 0 };
+        v.taskLabel = `Fetching ${getItemDef(bestMed).name}`;
+        return true;
+      }
+
+      // Bare-handed triage / stabilization when no medicine is stocked
+      const perks = getHealerPerks(v.roleSkills.healer);
+      v.activity = 'heal_treat_patient';
+      v.targetPatientId = patient.id;
+      v.targetChestId = null;
+      v.carryItem = null;
+      v.workTimer = 2.0 / (perks.triageSpeedMult * this.getWorkSpeed(v, 'healer', perkWorkMult));
+      v.taskLabel = `Tending ${patient.name}`;
+      return true;
+    }
+
+    // 2. Idle dedicated Healers auto-brew Herbal Poultices at T2 Apothecary (or T1 if Master rank)
+    if (isDedicatedHealer && infirmaries.length > 0) {
+      const inf = infirmaries[0];
+      const perks = getHealerPerks(v.roleSkills.healer);
+      if (inf.tier >= 2 || perks.canAutoBrewAtT1) {
+        const cab = storage.getChest(getInfirmaryChestId(inf.id));
+        const stockedPoultices =
+          storage.getTownChestItemCount('herbal_poultice') +
+          (cab ? cab.slots.reduce((sum, s) => sum + (s?.itemId === 'herbal_poultice' ? s.count : 0), 0) : 0);
+        if (
+          stockedPoultices < 6 &&
+          storage.getTownChestItemCount('wild_berries') >= 2 &&
+          storage.getTownChestItemCount('red_mushroom') >= 1
+        ) {
+          v.activity = 'heal_brew_meds';
+          v.targetBuildingId = inf.id;
+          v.workTimer = 4.5 / this.getWorkSpeed(v, 'healer', perkWorkMult);
+          v.taskLabel = 'Brewing Herbal Poultices';
+          return true;
+        }
+      }
+      // Station dedicated Healer calmly beside the active Infirmary
+      const dx = inf.tx + 2.0 - v.tx;
+      const dy = inf.ty + 4.6 - v.ty;
+      if (Math.hypot(dx, dy) > 1.2) {
+        v.targetTx = inf.tx + 2.0;
+        v.targetTy = inf.ty + 4.6;
+        v.taskLabel = 'On Duty at Infirmary';
+        v.idleTimer = 3.5;
+        return true;
+      }
+    }
+    return false;
   }
 
   private assignLivestockTask(
@@ -2784,9 +4030,13 @@ export class VillagerManager {
   ): boolean {
     const tiers: TaskPriority[] = ['high', 'normal'];
     for (const tier of tiers) {
-      for (const cat of ['guard', 'build', 'trade', 'mine', 'livestock', 'fish', 'farm', 'gather'] as TownTaskCategory[]) {
+      for (const cat of ['guard', 'heal', 'build', 'trade', 'mine', 'livestock', 'fish', 'farm', 'gather'] as TownTaskCategory[]) {
         if (this.taskPriorities[cat] !== tier) continue;
-        if (cat === 'fish') {
+        if (cat === 'heal') {
+          if (this.assignHealTask(v, buildings, storage, perkWorkMult, false)) {
+            return true;
+          }
+        } else if (cat === 'fish') {
           if (this.assignFishTask(v, findFishingSpot)) {
             return true;
           }
@@ -2991,13 +4241,18 @@ export class VillagerManager {
         equipment: { weapon: v.equipment.weapon, armor: v.equipment.armor },
         spouseId: v.spouseId,
         parentIds: v.parentIds ? [v.parentIds[0], v.parentIds[1]] : undefined,
+        mentorshipFocus: v.mentorshipFocus ?? undefined,
         ageSec: Math.round(v.ageSec),
+        ailment: v.ailment ? { ...v.ailment } : null,
+        immunityTimerSec: Math.round(v.immunityTimerSec),
         roleSkills: { ...v.roleSkills },
       })),
       taskPriorities: { ...this.taskPriorities },
       nextRecruitIndex: this.nextRecruitIndex,
       visitorArrivalTimer: this.visitorArrivalTimer,
+      sicknessTimerSec: Math.round(this.sicknessTimerSec),
       claimedCaveSeams: this.claimedCaveSeams.map((s) => ({ ...s })),
+      playerFamily: { ...this.playerFamily },
     };
   }
 
@@ -3007,11 +4262,27 @@ export class VillagerManager {
       return;
     }
     this.villagers.length = 0;
+    let maxChildNum = 0;
     for (const rec of saved.villagers) {
       this.villagers.push(this.createRecord(rec));
+      const m = /^child-(\d+)$/.exec(rec.id);
+      if (m) maxChildNum = Math.max(maxChildNum, parseInt(m[1], 10));
     }
+    this.nextChildCounter = maxChildNum + 1;
+    this.playerFamily = saved.playerFamily
+      ? {
+          homeBuildingId: typeof saved.playerFamily.homeBuildingId === 'string' ? saved.playerFamily.homeBuildingId : null,
+          marriedAtPlayTimeSec:
+            typeof saved.playerFamily.marriedAtPlayTimeSec === 'number' ? saved.playerFamily.marriedAtPlayTimeSec : undefined,
+          spouseGiftCooldownSec: Math.max(0, Number(saved.playerFamily.spouseGiftCooldownSec ?? 0)),
+          hearthBlessingTimerSec: Math.max(0, Number(saved.playerFamily.hearthBlessingTimerSec ?? 0)),
+          childCooldownSec: Math.max(0, Number(saved.playerFamily.childCooldownSec ?? 0)),
+          spouseFollowing: Boolean(saved.playerFamily.spouseFollowing),
+        }
+      : createDefaultPlayerFamilyState();
     this.taskPriorities = {
       build: saved.taskPriorities?.build ?? 'high',
+      heal: saved.taskPriorities?.heal ?? 'high',
       farm: saved.taskPriorities?.farm ?? 'normal',
       livestock: saved.taskPriorities?.livestock ?? 'normal',
       trade: saved.taskPriorities?.trade ?? 'normal',
@@ -3024,6 +4295,7 @@ export class VillagerManager {
     this.caveSeamCursor = 0;
     this.nextRecruitIndex = Math.max(0, Math.floor(saved.nextRecruitIndex ?? 0));
     this.visitorArrivalTimer = typeof saved.visitorArrivalTimer === 'number' ? saved.visitorArrivalTimer : 10;
+    this.sicknessTimerSec = typeof saved.sicknessTimerSec === 'number' ? saved.sicknessTimerSec : 140;
     this.emit();
   }
 }

@@ -10,8 +10,11 @@ import {
   BUILDING_DEFS,
   BuildingManager,
   getActiveGranaryCount,
+  getActiveInfirmaryBuildings,
+  getBuildingBedInfo,
   getDockChestId,
   getGranaryChestId,
+  getInfirmaryChestId,
   getMarketChestId,
   getOrientedFootprint,
   isDefenseBuilding,
@@ -25,9 +28,10 @@ import { DefenseCombatSystem } from './sim/defenseCombat';
 import { DiplomacyManager } from './sim/diplomacy';
 import { EnemyManager, type RaidCombatContext } from './sim/enemies';
 import { FarmManager, isCropSeedItem, WATERING_CAN_MAX_CHARGES } from './sim/farming';
+import { HEARTH_BLESSING_HP_REGEN_PER_SEC } from './sim/family';
 import { FISH_SPECIES, FishingManager } from './sim/fishing';
 import { PlayerInventory, QUICKBAR_SIZE } from './sim/inventory';
-import { getItemDef, ITEM_DEFS, type ItemId } from './sim/items';
+import { getItemDef, ITEM_DEFS, MEDICINE_ITEM_IDS, type ItemId } from './sim/items';
 import { isFeedItemForSpecies, LIVESTOCK_DEFS, LivestockManager } from './sim/livestock';
 import { PlayerStats, type DroppedPackRecord } from './sim/playerStats';
 import { RaidManager } from './sim/raids';
@@ -166,6 +170,8 @@ async function bootstrap(): Promise<void> {
     for (const b of buildings.getAll()) {
       if (b.defId === 'granary' && b.tier >= 1 && b.state === 'active') {
         storage.ensureBuiltInChest(getGranaryChestId(b.id), 'Village Granary Vault', b.tx + 1.5, b.ty + 1.5);
+      } else if (b.defId === 'infirmary' && b.tier >= 1 && b.state === 'active') {
+        storage.ensureBuiltInChest(getInfirmaryChestId(b.id), 'Medicine Cabinet', b.tx + 2.0, b.ty + 2.0);
       } else if (b.defId === 'market_chest' && b.tier >= 1 && b.state === 'active') {
         storage.ensureBuiltInChest(getMarketChestId(b.id), 'Market Depot Chest', b.tx + 1.0, b.ty + 1.0);
       }
@@ -418,6 +424,89 @@ async function bootstrap(): Promise<void> {
       saveWorldToSlot('autosave');
       inventoryUi.showToast('Arrived at the Ocean Cove beach! Build a Lake Dock & Merchant Ship to sail sea routes.');
     },
+    onDebugTriggerSickness: () => {
+      let res = villagers.getResidents();
+      if (res.length === 0) {
+        const elara = villagers.getById('villager-elara');
+        if (elara) {
+          villagers.rescueCaptive(elara.id);
+          const safe = world.findSafeSpawnPosition(TOWN_CENTER_TX + 1.6, TOWN_CENTER_TY + 1.8, 4);
+          elara.tx = safe.tx;
+          elara.ty = safe.ty;
+        }
+        res = villagers.getResidents();
+      }
+      const victim = res[0];
+      if (!victim) {
+        inventoryUi.showToast('No resident villager available to test sickness.');
+        return;
+      }
+      villagers.inflictAilment(victim.id, 'highland_fever', 35, true);
+      inventory.addItem('herbal_poultice', 2);
+      inventory.addItem('healing_salve', 1);
+      saveWorldToSlot('autosave');
+      inventoryUi.showToast(
+        `${victim.name} caught Highland Fever (35%)! Granted 2× Herbal Poultice & 1× Healing Salve to test treatment.`,
+      );
+    },
+    onDebugSpawnFamily: () => {
+      // 1. Ensure a resident adult (Elara) is at camp with 100 friendship (5 Hearts)
+      let candidate = villagers.getResidents().find((r) => r.lifeStage === 'adult' && !r.spouseId && !villagers.isPlayerChild(r));
+      if (!candidate) {
+        const elara = villagers.getById('villager-elara');
+        if (elara && elara.status === 'captive') {
+          villagers.rescueCaptive(elara.id);
+          const safe = world.findSafeSpawnPosition(TOWN_CENTER_TX + 1.6, TOWN_CENTER_TY + 1.6, 5);
+          elara.tx = safe.tx;
+          elara.ty = safe.ty;
+          candidate = elara;
+        }
+      }
+      if (candidate) {
+        candidate.friendship = 100;
+        const safeNear = world.findSafeSpawnPosition(player.tx + 1.2, player.ty + 0.6, 4);
+        candidate.tx = safeNear.tx;
+        candidate.ty = safeNear.ty;
+      }
+      // 2. Grant Highland Promise Ring & Hearty Root Stew if missing
+      if (inventory.getTotalCount('wedding_ring') === 0) inventory.addItem('wedding_ring', 1);
+      if (inventory.getTotalCount('root_stew') === 0) inventory.addItem('root_stew', 1);
+      // 3. Ensure at least one completed Small House exists nearby
+      let house = buildings.getAll().find((b) => b.defId === 'small_house' && b.tier >= 1 && b.state !== 'building' && b.state !== 'supplying');
+      if (!house) {
+        const spots = [
+          { tx: Math.round(TOWN_CENTER_TX + 4), ty: Math.round(TOWN_CENTER_TY - 4) },
+          { tx: Math.round(TOWN_CENTER_TX - 6), ty: Math.round(TOWN_CENTER_TY + 3) },
+          { tx: Math.round(TOWN_CENTER_TX + 5), ty: Math.round(TOWN_CENTER_TY + 2) },
+        ];
+        let placed = null;
+        for (const sp of spots) {
+          if (world.validatePlanPlacement('small_house', sp.tx, sp.ty, player.tx, player.ty, buildings, farm, 'SE').valid) {
+            placed = buildings.placePlan('small_house', sp.tx, sp.ty, 'SE');
+            break;
+          }
+        }
+        if (!placed) {
+          placed = buildings.placePlan('small_house', Math.round(TOWN_CENTER_TX + 4), Math.round(TOWN_CENTER_TY - 3), 'SE');
+        }
+        placed.tier = 1;
+        placed.state = 'active';
+        placed.hp = 260;
+        placed.maxHp = 260;
+        placed.workDone = placed.workRequired;
+        house = placed;
+        const rebake = world.syncBuildingVisual(placed, buildings);
+        if (rebake && activeScene === 'overworld') setSeason(currentSeason);
+        syncSettlementTier(true);
+      }
+      villagers.sanitizePositions((tx, ty) => world.findSafeSpawnPosition(tx, ty));
+      saveWorldToSlot('autosave');
+      inventoryUi.showToast(
+        candidate
+          ? `Family test ready! Small House built, ${candidate.name} at 5♥ & granted Promise Ring — press E to Talk & Propose!`
+          : `Family test ready! Small House built & granted Promise Ring!`,
+      );
+    },
   });
 
   // Initialize active HUD pills
@@ -650,7 +739,9 @@ async function bootstrap(): Promise<void> {
           ? diplomacy.getCartDemolishBlockReason(buildingId)
           : inst?.defId === 'trade_ship' && diplomacy.isShipInUse(buildingId)
             ? 'Cannot demolish a Merchant Ship while it is queued or sailing on a Sea Route!'
-            : null;
+            : inst?.defId === 'small_house'
+              ? villagers.getHouseDemolishBlockReason(buildingId)
+              : null;
       },
       onDemolishBuilding: (buildingId) => {
         const inst = buildings.get(buildingId);
@@ -660,7 +751,9 @@ async function bootstrap(): Promise<void> {
             ? diplomacy.getCartDemolishBlockReason(b.id)
             : b.defId === 'trade_ship' && diplomacy.isShipInUse(b.id)
               ? 'Cannot demolish a Merchant Ship while it is queued or sailing on a Sea Route!'
-              : null,
+              : b.defId === 'small_house'
+                ? villagers.getHouseDemolishBlockReason(b.id)
+                : null,
         );
         if (!res.ok) {
           inventoryUi.showToast(res.reason ?? 'Cannot demolish this structure right now.');
@@ -680,6 +773,36 @@ async function bootstrap(): Promise<void> {
           syncSettlementTier(false);
           saveWorldToSlot('autosave');
           inventoryUi.showToast('Demolished fortification (50% materials refunded to Pack).');
+        }
+      },
+      getHouseholdInfo: (buildingId) => {
+        const inst = buildings.get(buildingId);
+        if (!inst) return null;
+        const info = getBuildingBedInfo(inst, buildings);
+        if (info.housingKind !== 'family_home' || info.beds <= 0) return null;
+        const isPlayerHome = villagers.getPlayerHomeId(buildings) === inst.id;
+        const residentsHere = villagers.getResidents().filter((r) => r.homeBuildingId === inst.id);
+        const names = [
+          ...(isPlayerHome ? ['You'] : []),
+          ...residentsHere.map((r) => r.name),
+        ];
+        const occ = villagers.getHomeOccupantCount(inst.id);
+        const hasOtherCouple = residentsHere.some((r) => r.spouseId !== null && !villagers.isPlayerSpouse(r));
+        return {
+          isFamilyHome: true,
+          isPlayerHome,
+          canClaimAsPlayerHome: !hasOtherCouple,
+          bedsLabel: `${occ} / ${info.beds} Beds`,
+          occupantsLabel: names.length > 0 ? `Residents: ${names.join(', ')}` : 'Vacant — ready for a family or to claim as your home.',
+        };
+      },
+      onClaimPlayerHome: (buildingId) => {
+        const res = villagers.claimPlayerHome(buildingId, buildings);
+        if (res.ok) {
+          saveWorldToSlot('autosave');
+          inventoryUi.showToast(res.message ?? 'Claimed as your Family Home!');
+        } else if (res.reason) {
+          inventoryUi.showToast(res.reason);
         }
       },
       onToast: (msg) => inventoryUi.showToast(msg),
@@ -729,6 +852,17 @@ async function bootstrap(): Promise<void> {
     },
     isInTown: isPlayerInTown,
     onCrafted: (msg) => inventoryUi.showToast(msg),
+    onOpenInfirmaryCabinet: (buildingId) => {
+      const b = buildings.get(buildingId);
+      const chest = storage.ensureBuiltInChest(
+        getInfirmaryChestId(buildingId),
+        'Medicine Cabinet',
+        b ? b.tx + 2.0 : TOWN_CENTER_TX,
+        b ? b.ty + 2.0 : TOWN_CENTER_TY,
+      );
+      storageUi.openFor(chest.id);
+    },
+    onOpenInfirmaryUpgrade: (buildingId) => buildingUi.openFor(buildingId),
   });
 
   mapUi = new MapUi(hudEl, mapState, {
@@ -820,6 +954,34 @@ async function bootstrap(): Promise<void> {
     onGiftSelectedItem: (villagerId) => {
       const sel = inventory.getSelectedEntry();
       if (!sel) return { ok: false, reaction: '' };
+      if (sel.stack.itemId === 'wedding_ring') {
+        const check = villagers.canProposeTo(villagerId, buildings);
+        if (!check.ok) {
+          if (check.reason) inventoryUi.showToast(check.reason);
+          return { ok: false, reaction: '' };
+        }
+        const mRes = villagers.marryPlayerToVillager(villagerId, buildings, totalPlayTimeSec);
+        if (!mRes.ok) {
+          if (mRes.reason) inventoryUi.showToast(mRes.reason);
+          return { ok: false, reaction: '' };
+        }
+        storage.consumeAvailable('wedding_ring', 1, inventory, isPlayerInTown());
+        playerStats.setHearthBlessingActive(true);
+        const lvl = playerStats.addXp(50);
+        if (activeScene === 'overworld') {
+          const pPos = player.screenPos;
+          player.spawnBuildBurst(pPos.x, pPos.y - 16, true);
+          player.spawnWorldNumber(pPos.x, pPos.y - 44, 'MARRIED! +50 XP', 0xf6d878);
+        }
+        if (lvl.leveledUp) player.triggerLevelUpFeedback(lvl.newLevel);
+        syncSettlementTier(true);
+        saveWorldToSlot('autosave');
+        inventoryUi.showToast(mRes.message ?? 'Wedding celebrated!');
+        return {
+          ok: true,
+          reaction: `"Yes! A thousand times yes! I can't wait to build our life and family together in the Highlands!"`,
+        };
+      }
       const res = villagers.giftItem(villagerId, sel.stack.itemId);
       if (!res.ok) {
         if (res.reason) inventoryUi.showToast(res.reason);
@@ -838,11 +1000,15 @@ async function bootstrap(): Promise<void> {
             ? 'Soldier'
             : duty === 'guard'
               ? 'Guard'
-              : duty === 'rancher'
-                ? 'Rancher'
-                : duty === 'trader'
-                  ? 'Trader'
-                  : 'Civilian';
+              : duty === 'healer'
+                ? 'Healer'
+                : duty === 'rancher'
+                  ? 'Rancher'
+                  : duty === 'trader'
+                    ? 'Trader'
+                    : duty === 'fisher'
+                      ? 'Fisher'
+                      : 'Civilian';
         inventoryUi.showToast(`${v?.name ?? 'Villager'} assigned to ${label} duty!`);
       }
     },
@@ -888,6 +1054,38 @@ async function bootstrap(): Promise<void> {
         inventoryUi.showToast(`Unequipped ${getItemDef(res.previousItemId).name} from ${v.name}.`);
       }
     },
+    getAvailableMedicines: () => {
+      const inTown = isInsideTownBoundary(player.tx, player.ty, activeScene);
+      const list: Array<{ itemId: ItemId; count: number }> = [];
+      for (const id of MEDICINE_ITEM_IDS) {
+        const count = storage.getAvailableCount(id, inventory, inTown);
+        if (count > 0) list.push({ itemId: id, count });
+      }
+      return list;
+    },
+    onTreatVillager: (villagerId, itemId) => {
+      const v = villagers.getById(villagerId);
+      if (!v) return;
+      const inTown = isInsideTownBoundary(player.tx, player.ty, activeScene);
+      if (storage.getAvailableCount(itemId, inventory, inTown) <= 0) {
+        inventoryUi.showToast(`No ${getItemDef(itemId).name} available in Pack or Town Chests.`);
+        return;
+      }
+      storage.consumeAvailable(itemId, 1, inventory, inTown);
+      const res = villagers.treatVillagerWithItem(villagerId, itemId);
+      if (!res.ok) {
+        const left = inventory.addItem(itemId, 1);
+        if (left > 0) storage.addItemToTownChests(itemId, left);
+      } else {
+        const vPos = tileToScreen(v.tx, v.ty, 0);
+        if (activeScene === 'overworld') {
+          player.spawnFarmBurst(vPos.x, vPos.y - 10, 'harvest');
+          player.spawnWorldNumber(vPos.x, vPos.y - 44, res.cured ? 'CURED!' : `+${res.healedHp} HP`, 0x72a44c);
+        }
+        saveWorldToSlot('autosave');
+      }
+      inventoryUi.showToast(res.message);
+    },
     onMarryVillager: (villagerId, partnerId) => {
       const res = villagers.tryMarryVillagers(villagerId, partnerId, buildings);
       if (res.ok) {
@@ -905,6 +1103,88 @@ async function bootstrap(): Promise<void> {
         inventoryUi.showToast(res.message ?? 'A new child joined the village!');
       } else if (res.reason) {
         inventoryUi.showToast(res.reason);
+      }
+    },
+    getPromiseRingCount: () => storage.getAvailableCount('wedding_ring', inventory, isPlayerInTown()),
+    onProposeMarriage: (villagerId) => {
+      const inTown = isPlayerInTown();
+      if (storage.getAvailableCount('wedding_ring', inventory, inTown) <= 0) {
+        inventoryUi.showToast('Craft a Highland Promise Ring (1 Gold + 1 Silver Ingot) at the Workbench or Forge first!');
+        return;
+      }
+      const res = villagers.marryPlayerToVillager(villagerId, buildings, totalPlayTimeSec);
+      if (!res.ok) {
+        if (res.reason) inventoryUi.showToast(res.reason);
+        return;
+      }
+      storage.consumeAvailable('wedding_ring', 1, inventory, inTown);
+      playerStats.setHearthBlessingActive(true);
+      const lvl = playerStats.addXp(50);
+      const pPos = player.screenPos;
+      if (activeScene === 'overworld') {
+        player.spawnBuildBurst(pPos.x, pPos.y - 16, true);
+        player.spawnWorldNumber(pPos.x, pPos.y - 44, 'MARRIED! +50 XP', 0xf6d878);
+      }
+      if (lvl.leveledUp) player.triggerLevelUpFeedback(lvl.newLevel);
+      syncSettlementTier(true);
+      saveWorldToSlot('autosave');
+      inventoryUi.showToast(res.message ?? 'Wedding celebrated!');
+    },
+    onHavePlayerChild: (customName, gender) => {
+      const res = villagers.tryHavePlayerChild(buildings, customName, gender);
+      if (res.ok) {
+        const pPos = player.screenPos;
+        if (activeScene === 'overworld') {
+          player.spawnBuildBurst(pPos.x, pPos.y - 14, true);
+          player.spawnWorldNumber(pPos.x, pPos.y - 44, 'NEW CHILD!', 0xf6d878);
+        }
+        syncSettlementTier(true);
+        saveWorldToSlot('autosave');
+        inventoryUi.showToast(res.message ?? 'A new child joined your family!');
+      } else if (res.reason) {
+        inventoryUi.showToast(res.reason);
+      }
+    },
+    onToggleSpouseFollow: () => {
+      const next = !villagers.playerFamily.spouseFollowing;
+      const res = villagers.setSpouseFollowing(next);
+      if (!res.ok) {
+        if (res.reason) inventoryUi.showToast(res.reason);
+        return;
+      }
+      const spouse = villagers.getPlayerSpouse();
+      saveWorldToSlot('autosave');
+      inventoryUi.showToast(
+        next
+          ? `${spouse?.name ?? 'Your spouse'} is now adventuring alongside you!`
+          : `${spouse?.name ?? 'Your spouse'} returned to village duties & home.`,
+      );
+    },
+    onClaimSpouseCarePackage: () => {
+      const res = villagers.claimSpouseCarePackage(playerStats.hp / Math.max(1, playerStats.maxHp));
+      if (!res.ok || !res.itemId || !res.count) {
+        if (res.reason) inventoryUi.showToast(res.reason);
+        return;
+      }
+      const leftover = inventory.addItem(res.itemId, res.count);
+      if (leftover > 0) {
+        const chestLeft = storage.addItemToTownChests(res.itemId, leftover);
+        if (chestLeft > 0) pickups.spawnDrop(res.itemId, chestLeft, player.tx, player.ty);
+      }
+      saveWorldToSlot('autosave');
+      inventoryUi.showToast(`Received ${res.count}× ${getItemDef(res.itemId).name}! ${res.quote ?? ''}`);
+    },
+    onSetChildMentorship: (childId, focus) => {
+      if (villagers.setChildMentorship(childId, focus)) {
+        saveWorldToSlot('autosave');
+        inventoryUi.showToast(`Updated mentorship focus to ${focus.toUpperCase()}!`);
+      }
+    },
+    onRenameChild: (childId, newName) => {
+      const res = villagers.renamePlayerChild(childId, newName);
+      if (res.ok && res.newName) {
+        saveWorldToSlot('autosave');
+        inventoryUi.showToast(`Renamed child to ${res.newName}!`);
       }
     },
     getSettlementSnapshot: () => evaluateSettlementProgress(buildings, villagers, diplomacy),
@@ -1401,6 +1681,8 @@ async function bootstrap(): Promise<void> {
     inventory,
     playerStats,
     enemies,
+    villagers,
+    buildings,
     pickups,
     scenes,
     hud: () => hud,
@@ -2039,6 +2321,8 @@ async function bootstrap(): Promise<void> {
                   (v) =>
                     v.status === 'resident' &&
                     !v.inCaveId &&
+                    v.lifeStage !== 'baby' &&
+                    v.lifeStage !== 'child' &&
                     v.activity !== 'trade_caravan' &&
                     v.activity !== 'trade_escort',
                 )
@@ -2167,7 +2451,13 @@ async function bootstrap(): Promise<void> {
           bonusBeds: settlementSnap.bonusBeds,
           workSpeedMult: settlementSnap.workSpeedMult * skillBonuses.villagerWorkSpeedMult,
           granaryBonusProduce: granaryCount > 0 ? 1 : 0,
+          season: currentSeason,
+          weather: env.weather,
+          raidsDefended: raids.raidsDefended,
           isOnRoad: (tx, ty) => isPointOnPavedRoad(tx, ty, buildings),
+          playerTx: player.tx,
+          playerTy: player.ty,
+          playerOnOverworld: activeScene === 'overworld',
           findNearestFishingSpot: (fromTx, fromTy) => {
             let bestDock: { tx: number; ty: number; waterKind: 'pond' | 'lake' | 'ocean'; onDock: boolean; dockTier: number; dockBuildingId?: string } | null = null;
             let bestDockDist = Infinity;
@@ -2212,13 +2502,66 @@ async function bootstrap(): Promise<void> {
         livestock,
         diplomacy,
       );
+      const sickList = villagers.getSickOrWoundedResidents();
+      const criticalSickCount = sickList.filter((r) => r.ailment && r.ailment.progress >= 65).length;
+      hud?.updateVillageHealthAlert(sickList.length, criticalSickCount);
+      const blessingActive = villagers.isHearthBlessingActive();
+      playerStats.setHearthBlessingActive(blessingActive);
+      const curSpouse = villagers.getPlayerSpouse();
+      hud?.updateFamilyStatus(
+        curSpouse?.name ?? null,
+        villagers.playerFamily.spouseFollowing,
+        villagers.playerFamily.hearthBlessingTimerSec,
+      );
+      if (blessingActive && !playerStats.isDead && playerStats.hp < playerStats.maxHp) {
+        playerStats.heal(HEARTH_BLESSING_HP_REGEN_PER_SEC * dt);
+      }
+      if (activeScene === 'overworld' && playerStats.hp < playerStats.maxHp && !playerStats.isDead) {
+        const nearT2Inf = getActiveInfirmaryBuildings(buildings).some(
+          (b) => b.tier >= 2 && Math.hypot(b.tx + 2.0 - player.tx, b.ty + 2.0 - player.ty) <= 5.0,
+        );
+        if (nearT2Inf) {
+          playerStats.heal(2.5 * dt);
+        }
+      }
       hud?.updateRaidBanner(raids.getHudSnapshot(enemies));
       for (const ev of villagerEvents) {
         const evPos = tileToScreen(ev.tx, ev.ty, 0);
         if (ev.type === 'visitor_arrived' && ev.message) {
           inventoryUi.showToast(ev.message);
+        } else if (ev.type === 'villager_sick' && ev.message) {
+          if (activeScene === 'overworld') player.spawnWorldNumber(evPos.x, evPos.y - 44, 'SICK!', 0xeab444);
+          saveWorldToSlot('autosave');
+          inventoryUi.showToast(ev.message);
+        } else if (ev.type === 'villager_cured' && ev.message) {
+          if (activeScene === 'overworld') {
+            player.spawnFarmBurst(evPos.x, evPos.y - 10, 'harvest');
+            player.spawnWorldNumber(evPos.x, evPos.y - 44, 'CURED!', 0x72a44c);
+          }
+          saveWorldToSlot('autosave');
+          inventoryUi.showToast(ev.message);
+        } else if (ev.type === 'healer_brewed' && ev.message) {
+          inventoryUi.showToast(ev.message);
+        } else if (ev.type === 'villager_died_sickness' && ev.message) {
+          if (ev.drops) {
+            for (const d of ev.drops) pickups.spawnDrop(d.itemId, d.count, ev.tx, ev.ty);
+          }
+          raids.recordFallenVillager({
+            id: ev.villagerId,
+            name: ev.villagerName,
+            trait: 'Resident',
+            waveNumber: raids.waveNumber,
+            factionLabel: ev.ailmentName ?? 'Sickness',
+          });
+          syncSettlementTier(true);
+          saveWorldToSlot('autosave');
+          inventoryUi.showToast(ev.message);
         } else if (
-          (ev.type === 'villagers_married' || ev.type === 'child_born' || ev.type === 'villager_aged_up') &&
+          (ev.type === 'villagers_married' ||
+            ev.type === 'player_married' ||
+            ev.type === 'child_born' ||
+            ev.type === 'player_child_born' ||
+            ev.type === 'villager_aged_up') &&
           ev.message
         ) {
           syncSettlementTier(true);
@@ -2665,6 +3008,10 @@ async function bootstrap(): Promise<void> {
             inventoryUi.setInteractPrompt("Use Craftsman's Workbench", () => craftingUi.openStation('workbench'));
           } else if (nearInst.defId === 'blacksmith_forge' && nearInst.state === 'active' && nearInst.tier >= 1) {
             inventoryUi.setInteractPrompt('Use Blacksmith Forge', () => craftingUi.openStation('forge'));
+          } else if (nearInst.defId === 'infirmary' && nearInst.state === 'active' && nearInst.tier >= 1) {
+            inventoryUi.setInteractPrompt('Use Village Infirmary / Apothecary', () =>
+              craftingUi.openStation('infirmary', nearInst.id),
+            );
           } else if (nearInst.defId === 'granary' && nearInst.state === 'active' && nearInst.tier >= 1) {
             inventoryUi.setInteractPrompt('Open Granary Storage Vault', () => {
               const chest = storage.ensureBuiltInChest(
@@ -2770,13 +3117,43 @@ async function bootstrap(): Promise<void> {
       }
     } else {
       activeInterior.update(env.emissiveStrength, elapsedSec, pPos.x, pPos.y);
+      const homeBuildingId = activeDoorway?.buildingId;
+      const indoorResidents = homeBuildingId
+        ? villagers
+            .getResidents()
+            .filter(
+              (r) =>
+                r.homeBuildingId === homeBuildingId &&
+                !r.inCaveId &&
+                r.activity !== 'trade_caravan' &&
+                r.activity !== 'trade_escort' &&
+                !(villagers.isPlayerSpouse(r) && villagers.playerFamily.spouseFollowing),
+            )
+            .map((r) => ({
+              id: r.id,
+              name: r.name,
+              gender: r.gender,
+              lifeStage: r.lifeStage,
+              tintHex: r.tintHex,
+              isPlayerSpouse: villagers.isPlayerSpouse(r),
+              isPlayerChild: villagers.isPlayerChild(r),
+            }))
+        : [];
+      activeInterior.syncResidents(indoorResidents, player.tx, player.ty, elapsedSec);
 
       // Explicit Interact (E) required to exit as well as enter (no accidental walk-out!)
-      const nearProp =
-        !isTransitioning && !inventoryUi.isOpen && !storageUi.isOpen && !saveMenuUi.isOpen
-          ? activeInterior.findNearbyInteractable(player.tx, player.ty)
-          : null;
-      inventoryUi.setInteractPrompt(nearProp ? nearProp.label : null, nearProp ? handleContextInteract : undefined);
+      const blockedInt =
+        isTransitioning || inventoryUi.isOpen || storageUi.isOpen || saveMenuUi.isOpen || villageUi.isOpen;
+      const nearRes = !blockedInt ? activeInterior.findNearbyResident(player.tx, player.ty) : null;
+      const nearProp = !blockedInt && !nearRes ? activeInterior.findNearbyInteractable(player.tx, player.ty) : null;
+      if (nearRes) {
+        inventoryUi.setInteractPrompt(
+          nearRes.isPlayerSpouse ? `Talk to ${nearRes.name} (♥ Spouse)` : `Talk to ${nearRes.name}`,
+          () => villageUi.openTalk(nearRes.id),
+        );
+      } else {
+        inventoryUi.setInteractPrompt(nearProp ? nearProp.label : null, nearProp ? handleContextInteract : undefined);
+      }
     }
 
     hud?.updateStatus(

@@ -1,10 +1,20 @@
 import type { Season } from '../engine/palette';
 import { getBuildingBedInfo, isDefenseBuilding, type BuildingManager } from '../sim/buildings';
+import {
+  CHILD_MENTORSHIP_OPTIONS,
+  isPlayerSpouseId,
+  PLAYER_MARRIAGE_MIN_FRIENDSHIP,
+  type ChildMentorshipFocus,
+} from '../sim/family';
+import { AILMENT_DEFS, getHealerPerks } from '../sim/health';
 import type { PlayerInventory } from '../sim/inventory';
 import { getItemDef, type ItemId } from '../sim/items';
 import type { RaidManager } from '../sim/raids';
 import type { SettlementSnapshot } from '../sim/settlement';
 import {
+  AGE_ADULT_SEC,
+  AGE_CHILD_SEC,
+  AGE_TEEN_SEC,
   getFriendshipHearts,
   getRoleLevel,
   getTraderPerks,
@@ -28,8 +38,17 @@ export interface VillageUiCallbacks {
   onSetVillagerDuty?: (villagerId: string, duty: VillagerDuty) => void;
   getAvailableEquipment?: (slot: 'weapon' | 'armor') => Array<{ itemId: ItemId; count: number }>;
   onEquipVillagerItem?: (villagerId: string, slot: 'weapon' | 'armor', itemId: ItemId | null) => void;
+  getAvailableMedicines?: () => Array<{ itemId: ItemId; count: number }>;
+  onTreatVillager?: (villagerId: string, itemId: ItemId) => void;
   onMarryVillager?: (villagerId: string, partnerId: string) => void;
   onHaveChild?: (villagerId: string) => void;
+  getPromiseRingCount?: () => number;
+  onProposeMarriage?: (villagerId: string) => void;
+  onHavePlayerChild?: (customName?: string, gender?: 'male' | 'female' | 'random') => void;
+  onToggleSpouseFollow?: () => void;
+  onClaimSpouseCarePackage?: () => void;
+  onSetChildMentorship?: (childId: string, focus: ChildMentorshipFocus) => void;
+  onRenameChild?: (childId: string, newName: string) => void;
   getSettlementSnapshot?: () => SettlementSnapshot;
   getLivestockSummary?: () => { owned: number; sheltered: number; capacity: number; haulBonus: number };
   onOpenLivestock?: () => void;
@@ -197,6 +216,137 @@ export class VillageUi {
     return v.gender === 'female' ? '/assets/sprites/villager_female_se.png' : '/assets/sprites/villager_male_se.png';
   }
 
+  private getGrowthMeta(v: VillagerRecord): { pct: number; label: string } {
+    if (v.lifeStage === 'baby') {
+      const pct = Math.min(100, Math.round((v.ageSec / AGE_CHILD_SEC) * 100));
+      return { pct, label: `Baby → Child (${pct}%)` };
+    }
+    if (v.lifeStage === 'child') {
+      const pct = Math.min(100, Math.round(((v.ageSec - AGE_CHILD_SEC) / (AGE_TEEN_SEC - AGE_CHILD_SEC)) * 100));
+      return { pct, label: `Child → Teen (${pct}%)` };
+    }
+    if (v.lifeStage === 'teenager') {
+      const pct = Math.min(100, Math.round(((v.ageSec - AGE_TEEN_SEC) / (AGE_ADULT_SEC - AGE_TEEN_SEC)) * 100));
+      return { pct, label: `Teen → Adult (${pct}%)` };
+    }
+    return { pct: 100, label: 'Adult' };
+  }
+
+  private escapeAttr(str: string): string {
+    return str.replace(/[<>&"']/g, '');
+  }
+
+  private renderPlayerFamilyCard(): HTMLElement {
+    const card = document.createElement('div');
+    card.className = 'village-family-card';
+    const spouse = this.villagers.getPlayerSpouse();
+    const homeId = this.villagers.getPlayerHomeId(this.buildings);
+    const homeInst = homeId ? this.buildings.get(homeId) : undefined;
+    const homeInfo = homeInst ? getBuildingBedInfo(homeInst, this.buildings) : null;
+    const homeName = homeInst ? this.buildings.getCurrentTierDef(homeInst).name : 'Unclaimed';
+    const homeOcc = homeInst ? this.villagers.getHomeOccupantCount(homeInst.id) : 0;
+    const kids = this.villagers.getPlayerChildren();
+    const grandkids = this.villagers.getPlayerGrandchildren();
+    const blessingSec = Math.ceil(this.villagers.playerFamily.hearthBlessingTimerSec);
+    const giftCd = Math.ceil(this.villagers.playerFamily.spouseGiftCooldownSec);
+    const childCd = Math.ceil(this.villagers.playerFamily.childCooldownSec);
+    const canHaveKid = Boolean(spouse && homeInst && homeInfo && homeOcc < homeInfo.beds && childCd <= 0);
+    const rings = this.callbacks.getPromiseRingCount?.() ?? 0;
+
+    if (!spouse) {
+      card.innerHTML = `
+        <div class="village-family-card-head">
+          <span>♥ YOUR FAMILY &amp; HOME</span>
+          <span class="village-trait-pill">${homeInst ? homeName : 'No Home Claimed'}</span>
+        </div>
+        <div class="village-task-desc">
+          Raise an unmarried adult resident to <strong>4+ Hearts</strong>, craft a <strong>Highland Promise Ring</strong> (Workbench / Forge: 1 Gold + 1 Silver Ingot · Owned: ${rings}), and claim or build a private <strong>Small House</strong> to propose via Talk (<code>E</code>).
+        </div>
+      `;
+      return card;
+    }
+
+    const blessLabel =
+      blessingSec > 0
+        ? `🔥 Hearth Blessing (${Math.floor(blessingSec / 60)}:${String(blessingSec % 60).padStart(2, '0')})`
+        : 'Warm by your home Hearth/Bed for Blessing (+2 ATK, +15% XP)';
+
+    const kidsHtml = kids
+      .map((k) => {
+        const g = this.getGrowthMeta(k);
+        const mentorBtns =
+          k.lifeStage !== 'adult'
+            ? `<div class="family-mentor-bar">
+                ${CHILD_MENTORSHIP_OPTIONS.map(
+                  (opt) =>
+                    `<button type="button" class="family-mentor-btn${k.mentorshipFocus === opt.id ? ' active' : ''}" data-kid-id="${k.id}" data-focus="${opt.id}">${opt.shortLabel}</button>`,
+                ).join('')}
+              </div>`
+            : '';
+        return `
+          <div class="family-child-row">
+            <div class="family-child-top">
+              <span><strong>${this.escapeAttr(k.name)}</strong> <span class="family-child-pill">${k.lifeStage.toUpperCase()} · ${k.gender === 'female' ? 'F' : 'M'}</span></span>
+              <span class="village-task-desc">${g.label} · ${k.taskLabel}</span>
+            </div>
+            ${k.lifeStage !== 'adult' ? `<div class="family-growth-track"><div class="family-growth-fill" style="width:${g.pct}%"></div></div>` : ''}
+            ${mentorBtns}
+          </div>
+        `;
+      })
+      .join('');
+
+    card.innerHTML = `
+      <div class="village-family-card-head">
+        <span>♥ YOUR FAMILY · Married to ${this.escapeAttr(spouse.name)}</span>
+        <span class="village-trait-pill">${homeName} (${homeOcc}/${homeInfo?.beds ?? 0} Beds)</span>
+      </div>
+      <div class="village-task-desc">${blessLabel}</div>
+      <div class="family-actions-row">
+        <button type="button" class="pixel-btn village-primary-btn" id="fam-toggle-follow">${this.villagers.playerFamily.spouseFollowing ? 'Return to Village Duty' : 'Follow Me (Companion)'}</button>
+        <button type="button" class="pixel-btn" id="fam-care-pkg" ${giftCd > 0 ? 'disabled' : ''}>${giftCd > 0 ? `Care Pkg (${giftCd}s)` : 'Claim Care Package'}</button>
+      </div>
+      ${
+        homeInst && homeInfo && homeOcc < homeInfo.beds
+          ? `<div class="family-child-form">
+              <input type="text" class="family-name-input" id="fam-child-name" maxlength="18" placeholder="Child name (optional)" />
+              <select class="family-gender-select" id="fam-child-gender">
+                <option value="random">Random</option>
+                <option value="female">Girl</option>
+                <option value="male">Boy</option>
+              </select>
+              <button type="button" class="pixel-btn village-primary-btn" id="fam-have-child" ${canHaveKid ? '' : 'disabled'}>${childCd > 0 ? `Wait ${childCd}s` : 'Welcome Child'}</button>
+            </div>`
+          : `<div class="villager-equip-none">${homeInfo ? `Home full (${homeOcc}/${homeInfo.beds} Beds) — upgrade to Family Homestead (5 Beds) for more children.` : 'Claim a private Family Home to welcome children.'}</div>`
+      }
+      ${kids.length > 0 ? kidsHtml : `<div class="village-task-desc">No children yet. Open beds in your Family Home let you welcome children!</div>`}
+      ${grandkids.length > 0 ? `<div class="village-task-desc"><strong>Grandchildren:</strong> ${grandkids.map((g) => this.escapeAttr(g.name)).join(', ')}</div>` : ''}
+    `;
+
+    (card.querySelector('#fam-toggle-follow') as HTMLButtonElement | null)?.addEventListener('click', () => {
+      this.callbacks.onToggleSpouseFollow?.();
+    });
+    (card.querySelector('#fam-care-pkg') as HTMLButtonElement | null)?.addEventListener('click', () => {
+      this.callbacks.onClaimSpouseCarePackage?.();
+    });
+    (card.querySelector('#fam-have-child') as HTMLButtonElement | null)?.addEventListener('click', () => {
+      const nameInput = card.querySelector('#fam-child-name') as HTMLInputElement | null;
+      const genderSel = card.querySelector('#fam-child-gender') as HTMLSelectElement | null;
+      const rawName = nameInput?.value ?? '';
+      const gender = (genderSel?.value as 'male' | 'female' | 'random' | undefined) ?? 'random';
+      this.callbacks.onHavePlayerChild?.(rawName, gender);
+    });
+    card.querySelectorAll<HTMLButtonElement>('.family-mentor-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const kidId = btn.dataset.kidId ?? '';
+        const focus = btn.dataset.focus as ChildMentorshipFocus;
+        if (kidId && focus) this.callbacks.onSetChildMentorship?.(kidId, focus);
+      });
+    });
+
+    return card;
+  }
+
   private renderBoard(): void {
     const residents = this.villagers.getResidents();
     const visitors = this.villagers.getVisitors();
@@ -206,12 +356,14 @@ export class VillageUi {
 
     const wallCount = this.buildings.getAll().filter((b) => isDefenseBuilding(b.defId) && b.tier >= 1).length;
     const duties = this.villagers.getDutyCounts();
+    const sickCount = this.villagers.getSickOrWoundedResidents().length;
     const herd = this.callbacks.getLivestockSummary?.();
     const raidsNote = this.raids ? ` · Defenses: ${wallCount} · Raids Repelled: ${this.raids.raidsDefended}` : '';
-    const dutyNote = ` · Ranchers: ${duties.ranchers} · Traders: ${duties.traders} · Fishers: ${duties.fishers} · Guards: ${duties.guards} · Soldiers: ${duties.soldiers}`;
+    const sickNote = sickCount > 0 ? ` · ⚠ ${sickCount} Sick!` : '';
+    const dutyNote = ` · Healers: ${duties.healers} · Ranchers: ${duties.ranchers} · Traders: ${duties.traders} · Fishers: ${duties.fishers} · Guards: ${duties.guards} · Soldiers: ${duties.soldiers}`;
     const herdNote = herd ? ` · Herd: ${herd.owned} (${herd.sheltered}/${herd.capacity} sheltered${herd.haulBonus > 0 ? `, +${herd.haulBonus} haul` : ''})` : '';
     const bedsDetail = `Beds: ${housing.totalBeds} (Homes ${housing.familyHomeBeds} · Dwellings ${housing.groupDwellingBeds} · Shops ${housing.shopQuartersBeds}${housing.bonusBeds > 0 ? ` · +${housing.bonusBeds}` : ''}) · Free Homes: ${housing.availableFamilyHomes}`;
-    this.boardMetaEl.textContent = `Residents: ${residents.length} · ${bedsDetail}${dutyNote}${herdNote}${raidsNote}${visitors.length > 0 ? ` · ${visitors.length} Visitor Waiting!` : ''}`;
+    this.boardMetaEl.textContent = `Residents: ${residents.length} · ${bedsDetail}${dutyNote}${sickNote}${herdNote}${raidsNote}${visitors.length > 0 ? ` · ${visitors.length} Visitor Waiting!` : ''}`;
 
     if (settlement) {
       const next = settlement.nextTier;
@@ -275,8 +427,9 @@ export class VillageUi {
       this.taskListEl.appendChild(row);
     }
 
-    // Render Roster Cards
+    // Render Player Family Card + Roster Cards
     this.rosterListEl.innerHTML = '';
+    this.rosterListEl.appendChild(this.renderPlayerFamilyCard());
     const visible = [...visitors, ...residents];
     if (visible.length === 0) {
       const empty = document.createElement('div');
@@ -300,20 +453,24 @@ export class VillageUi {
         const combat = getVillagerCombatStats(v);
         const weaponName = v.equipment.weapon ? getItemDef(v.equipment.weapon).name : 'Unarmed';
         const armorName = v.equipment.armor ? getItemDef(v.equipment.armor).name : 'Cloth Tunic';
-        const spouse = v.spouseId ? this.villagers.getById(v.spouseId) : undefined;
+        const isPlayerSpouse = this.villagers.isPlayerSpouse(v);
+        const isPlayersChild = this.villagers.isPlayerChild(v);
+        const spouse = v.spouseId && !isPlayerSpouse ? this.villagers.getById(v.spouseId) : undefined;
         const homeInst = v.homeBuildingId ? this.buildings.get(v.homeBuildingId) : undefined;
         const homeName = homeInst ? this.buildings.getCurrentTierDef(homeInst).name : 'No Bed Assigned';
         const card = document.createElement('div');
         card.className = `village-roster-card${v.status === 'visiting' ? ' is-visitor' : ''}`;
         card.innerHTML = `
           <div class="village-roster-top">
-            <img class="village-portrait-sm" src="${this.portraitUrl(v)}" alt="${v.name}" />
+            <img class="village-portrait-sm" src="${this.portraitUrl(v)}" alt="${this.escapeAttr(v.name)}" />
             <div class="village-roster-main">
               <div class="village-roster-name-row">
-                <strong>${v.name}</strong>
+                <strong>${this.escapeAttr(v.name)}</strong>
                 <span class="inv-cat-tag">${v.lifeStage.toUpperCase()} · ${v.gender === 'female' ? 'F' : 'M'}</span>
                 <span class="village-trait-pill">${trait.name}</span>
-                ${spouse ? `<span class="village-family-pill">♥ ${spouse.name}</span>` : ''}
+                ${v.ailment ? `<span class="villager-ailment-pill${v.ailment.progress >= 65 ? ' critical' : ''}">⚠ ${AILMENT_DEFS[v.ailment.kind].name} ${Math.round(v.ailment.progress)}%</span>` : ''}
+                ${isPlayerSpouse ? `<span class="family-spouse-pill">♥ YOUR SPOUSE</span>` : spouse ? `<span class="village-family-pill">♥ ${this.escapeAttr(spouse.name)}</span>` : ''}
+                ${isPlayersChild ? `<span class="family-child-pill">★ YOUR CHILD</span>` : ''}
               </div>
               <div class="village-roster-sub">
                 ${this.renderHearts(v.friendship)}
@@ -332,12 +489,13 @@ export class VillageUi {
                 <span>Mine: ${mLvl.rankName}</span>
                 ${v.duty === 'trader' || v.roleSkills.trade > 0 ? `<span>Trader: ${tLvl.rankName}</span>` : ''}
                 ${v.duty === 'fisher' || v.roleSkills.fish > 0 ? `<span>Fisher: ${getRoleLevel(v.roleSkills.fish).rankName}</span>` : ''}
+                ${v.duty === 'healer' || v.roleSkills.healer > 0 ? `<span>Healer: ${getRoleLevel(v.roleSkills.healer).rankName}</span>` : ''}
                 <span>Guard: ${grdLvl.rankName}</span>
               </div>
               ${
                 v.status === 'resident' && v.temporaryAllyTimer === undefined && v.lifeStage === 'adult'
                   ? `<div class="village-duty-bar" data-vid="${v.id}">
-                      ${(['civilian', 'rancher', 'trader', 'fisher', 'guard', 'soldier'] as VillagerDuty[])
+                      ${(['civilian', 'healer', 'rancher', 'trader', 'fisher', 'guard', 'soldier'] as VillagerDuty[])
                         .map(
                           (d) =>
                             `<button type="button" class="village-duty-btn duty-${d}${v.duty === d ? ' active' : ''}" data-duty="${d}" title="${VILLAGER_DUTY_META[d].description}">${VILLAGER_DUTY_META[d].label}</button>`,
@@ -405,18 +563,27 @@ export class VillageUi {
     const settlement = this.callbacks.getSettlementSnapshot?.();
     const housing = this.villagers.getHousingSummary(this.buildings, settlement?.bonusBeds ?? 0);
     const hasOpenBed = housing.totalBeds > this.villagers.getResidents().length;
-    const spouse = v.spouseId ? this.villagers.getById(v.spouseId) : undefined;
+    const isPlayerSpouse = this.villagers.isPlayerSpouse(v);
+    const isPlayersChild = this.villagers.isPlayerChild(v);
+    const spouse = v.spouseId && !isPlayerSpouse ? this.villagers.getById(v.spouseId) : undefined;
     const homeInst = v.homeBuildingId ? this.buildings.get(v.homeBuildingId) : undefined;
     const homeInfo = homeInst ? getBuildingBedInfo(homeInst, this.buildings) : null;
     const homeName = homeInst ? this.buildings.getCurrentTierDef(homeInst).name : 'Unassigned';
-    const homeOccupants = homeInst
-      ? this.villagers.getResidents().filter((r) => r.homeBuildingId === homeInst.id).length
-      : 0;
+    const homeOccupants = homeInst ? this.villagers.getHomeOccupantCount(homeInst.id) : 0;
+    const playerAlreadyMarried = this.villagers.getPlayerSpouse() !== null;
+    const promiseRingCount = this.callbacks.getPromiseRingCount?.() ?? 0;
+    const proposeCheck = this.villagers.canProposeTo(v.id, this.buildings);
     const eligiblePartner =
       v.status === 'resident' && v.lifeStage === 'adult' && !v.spouseId
         ? this.villagers
             .getResidents()
-            .find((r) => r.id !== v.id && r.lifeStage === 'adult' && !r.spouseId)
+            .find(
+              (r) =>
+                r.id !== v.id &&
+                r.lifeStage === 'adult' &&
+                !r.spouseId &&
+                !this.villagers.areCloseRelatives(v, r),
+            )
         : undefined;
     const canMarry = Boolean(eligiblePartner && housing.availableFamilyHomes > 0);
     const canHaveChild = Boolean(
@@ -426,6 +593,14 @@ export class VillageUi {
         homeInfo.housingKind === 'family_home' &&
         homeOccupants < homeInfo.beds,
     );
+    const giftCd = Math.ceil(this.villagers.playerFamily.spouseGiftCooldownSec);
+    const childCd = Math.ceil(this.villagers.playerFamily.childCooldownSec);
+    const canHavePlayerKid = Boolean(
+      isPlayerSpouse && homeInst && homeInfo && homeOccupants < homeInfo.beds && childCd <= 0,
+    );
+    const growth = this.getGrowthMeta(v);
+    const otherParentId = isPlayersChild ? v.parentIds?.find((pid) => !isPlayerSpouseId(pid)) : undefined;
+    const otherParent = otherParentId ? this.villagers.getById(otherParentId) : undefined;
 
     const renderEquipSlotHtml = (slot: 'weapon' | 'armor'): string => {
       const equippedId = v.equipment[slot];
@@ -479,6 +654,25 @@ export class VillageUi {
       ['Healer', v.roleSkills.healer],
     ];
     const tPerks = getTraderPerks(v.roleSkills.trade);
+    const hPerks = getHealerPerks(v.roleSkills.healer);
+    const availMeds = v.status === 'resident' && (v.ailment || v.hp < combat.maxHp) ? this.callbacks.getAvailableMedicines?.() ?? [] : [];
+    const ailmentBannerHtml =
+      v.status === 'resident' && v.ailment
+        ? (() => {
+            const aDef = AILMENT_DEFS[v.ailment.kind];
+            const medBtns = availMeds
+              .map((m) => {
+                const mDef = getItemDef(m.itemId);
+                return `<button type="button" class="pixel-btn villager-treat-btn" data-treat-id="${m.itemId}">Treat: ${mDef.name} (×${m.count})</button>`;
+              })
+              .join('');
+            return `<div class="villager-ailment-banner${v.ailment.progress >= 65 ? ' critical' : ''}">
+              <div><strong>⚠ ${aDef.name} (Tier ${aDef.minMedicineTier})</strong> · Progress ${Math.round(v.ailment.progress)}%${v.ailment.stabilizedTimerSec > 0 ? ` · Stabilized (${Math.ceil(v.ailment.stabilizedTimerSec)}s)` : ''}</div>
+              <div class="village-task-desc">${aDef.summary}</div>
+              ${medBtns ? `<div class="villager-treat-row">${medBtns}</div>` : `<div class="villager-equip-none">No medicine in Pack/Town Chests — brew at Infirmary [E] or Campfire!</div>`}
+            </div>`;
+          })()
+        : '';
 
     this.talkBodyEl.innerHTML = `
       <div class="village-modal-header">
@@ -495,16 +689,19 @@ export class VillageUi {
         <div class="villager-talk-stats">
           <div class="village-roster-name-row">
             <span class="village-trait-pill">${trait.name}</span>
+            ${isPlayerSpouse ? `<span class="family-spouse-pill">♥ YOUR SPOUSE</span>` : ''}
+            ${isPlayersChild ? `<span class="family-child-pill">★ YOUR CHILD</span>` : ''}
             ${this.renderHearts(v.friendship)}
             <span class="villager-hp-pill">HP ${Math.round(v.hp)}/${combat.maxHp} · DEF ${combat.defense}% · ATK ${combat.attackDamage}</span>
           </div>
           <div class="village-task-desc">${trait.description}</div>
+          ${ailmentBannerHtml}
           <div class="villager-current-job">Current Activity: <strong>${v.taskLabel}</strong> · Home: <strong>${homeName}${homeInfo && homeInfo.beds > 0 ? ` (${homeOccupants}/${homeInfo.beds} Beds)` : ''}</strong></div>
           ${
             v.status === 'resident' && v.temporaryAllyTimer === undefined
               ? v.lifeStage === 'adult'
                 ? `<div class="village-duty-bar talk-duty-bar">
-                    ${(['civilian', 'rancher', 'trader', 'fisher', 'guard', 'soldier'] as VillagerDuty[])
+                    ${(['civilian', 'healer', 'rancher', 'trader', 'fisher', 'guard', 'soldier'] as VillagerDuty[])
                       .map(
                         (d) =>
                           `<button type="button" class="village-duty-btn duty-${d}${v.duty === d ? ' active' : ''}" data-duty="${d}" title="${VILLAGER_DUTY_META[d].description}">${VILLAGER_DUTY_META[d].label}</button>`,
@@ -512,36 +709,103 @@ export class VillageUi {
                       .join('')}
                   </div>
                   <div class="villager-equip-box">
-                    <div class="villager-equip-head">FAMILY &amp; HOME</div>
+                    <div class="villager-equip-head">${isPlayerSpouse ? '♥ YOUR SPOUSE &amp; FAMILY' : 'FAMILY &amp; HOME'}</div>
                     ${
-                      spouse
+                      isPlayerSpouse
                         ? `<div class="villager-family-row">
-                            <span>♥ Married to <strong>${spouse.name}</strong> · ${homeName} (${homeOccupants}/${homeInfo?.beds ?? 0} Beds)</span>
-                            ${
-                              canHaveChild
-                                ? `<button type="button" class="pixel-btn village-primary-btn villager-child-btn" id="villager-child-btn">Welcome Child</button>`
-                                : `<span class="villager-equip-none">${homeInfo?.housingKind === 'family_home' ? 'Home full — upgrade to Family Homestead (5 Beds)' : 'Needs a private Family Home'}</span>`
+                            <span>♥ Married to <strong>You</strong> · ${homeName} (${homeOccupants}/${homeInfo?.beds ?? 0} Beds)</span>
+                          </div>
+                          <div class="family-actions-row">
+                            <button type="button" class="pixel-btn village-primary-btn" id="talk-spouse-follow">${this.villagers.playerFamily.spouseFollowing ? 'Return to Village Duty' : 'Adventure Together (Follow)'}</button>
+                            <button type="button" class="pixel-btn" id="talk-spouse-care" ${giftCd > 0 ? 'disabled' : ''}>${giftCd > 0 ? `Care Package (${giftCd}s)` : 'Claim Care Package'}</button>
+                          </div>
+                          ${
+                            homeInst && homeInfo && homeOccupants < homeInfo.beds
+                              ? `<div class="family-child-form">
+                                  <input type="text" class="family-name-input" id="talk-child-name" maxlength="18" placeholder="Child name (optional)" />
+                                  <select class="family-gender-select" id="talk-child-gender">
+                                    <option value="random">Random</option>
+                                    <option value="female">Girl</option>
+                                    <option value="male">Boy</option>
+                                  </select>
+                                  <button type="button" class="pixel-btn village-primary-btn" id="talk-player-child-btn" ${canHavePlayerKid ? '' : 'disabled'}>${childCd > 0 ? `Wait ${childCd}s` : 'Welcome Child'}</button>
+                                </div>`
+                              : `<span class="villager-equip-none">${homeInfo?.housingKind === 'family_home' ? `Home full (${homeOccupants}/${homeInfo.beds} Beds) — upgrade to Family Homestead (5 Beds)` : 'Claim a private Family Home to welcome children'}</span>`
+                          }`
+                        : spouse
+                          ? `<div class="villager-family-row">
+                              <span>♥ Married to <strong>${this.escapeAttr(spouse.name)}</strong> · ${homeName} (${homeOccupants}/${homeInfo?.beds ?? 0} Beds)</span>
+                              ${
+                                canHaveChild
+                                  ? `<button type="button" class="pixel-btn village-primary-btn villager-child-btn" id="villager-child-btn">Welcome Child</button>`
+                                  : `<span class="villager-equip-none">${homeInfo?.housingKind === 'family_home' ? 'Home full — upgrade to Family Homestead (5 Beds)' : 'Needs a private Family Home'}</span>`
+                              }
+                            </div>`
+                          : `${
+                              !playerAlreadyMarried && !isPlayersChild
+                                ? `<div class="family-reqs-row">
+                                    <span class="family-req-chip${proposeCheck.hasHearts ? ' met' : ''}">${proposeCheck.hasHearts ? '✓ ' : ''}4+ Hearts (${v.friendship}/${PLAYER_MARRIAGE_MIN_FRIENDSHIP})</span>
+                                    <span class="family-req-chip${promiseRingCount > 0 ? ' met' : ''}">${promiseRingCount > 0 ? '✓ ' : ''}Promise Ring (×${promiseRingCount})</span>
+                                    <span class="family-req-chip${proposeCheck.hasHome ? ' met' : ''}">${proposeCheck.hasHome ? '✓ ' : ''}Family Home</span>
+                                  </div>
+                                  <div class="villager-family-row">
+                                    <button type="button" class="pixel-btn village-primary-btn villager-marry-btn" id="villager-propose-btn" ${proposeCheck.ok && promiseRingCount > 0 ? '' : 'disabled'}>
+                                      ♥ Propose Marriage to ${this.escapeAttr(v.name)}
+                                    </button>
+                                  </div>`
+                                : ''
                             }
-                          </div>`
-                        : `<div class="villager-family-row">
-                            ${
-                              canMarry && eligiblePartner
-                                ? `<button type="button" class="pixel-btn village-primary-btn villager-marry-btn" id="villager-marry-btn" data-partner="${eligiblePartner.id}">Marry ${eligiblePartner.name} (Claims Open Family Home)</button>`
-                                : `<span class="villager-equip-none">${
-                                    housing.availableFamilyHomes <= 0
-                                      ? 'Needs an available private Family Home (Small House / Family Homestead) to marry'
-                                      : 'Needs another unmarried adult resident to marry'
-                                  }</span>`
-                            }
-                          </div>`
+                            <div class="villager-family-row">
+                              ${
+                                canMarry && eligiblePartner
+                                  ? `<button type="button" class="pixel-btn villager-marry-btn" id="villager-marry-btn" data-partner="${eligiblePartner.id}">Matchmake: ${this.escapeAttr(v.name)} &amp; ${this.escapeAttr(eligiblePartner.name)}</button>`
+                                  : `<span class="villager-equip-none">${
+                                      housing.availableFamilyHomes <= 0
+                                        ? 'Needs an available private Family Home (Small House / Family Homestead) for NPC marriage'
+                                        : 'Needs another unmarried adult resident to matchmake'
+                                    }</span>`
+                              }
+                            </div>`
                     }
                   </div>
+                  ${
+                    isPlayersChild
+                      ? `<div class="villager-equip-box">
+                          <div class="villager-equip-head">★ YOUR CHILD (Parents: You &amp; ${this.escapeAttr(otherParent?.name ?? 'Family')})</div>
+                          <div class="family-child-form">
+                            <input type="text" class="family-name-input" id="talk-rename-input" maxlength="18" value="${this.escapeAttr(v.name)}" />
+                            <button type="button" class="pixel-btn" id="talk-rename-btn">Rename</button>
+                          </div>
+                        </div>`
+                      : ''
+                  }
                   <div class="villager-equip-box">
                     <div class="villager-equip-head">EQUIPMENT · ${combat.baseMaxHp} Base + ${combat.traitBonusMaxHp} Trait + ${combat.xpBonusMaxHp} XP + ${combat.equipmentBonusMaxHp} Gear HP</div>
                     ${renderEquipSlotHtml('weapon')}
                     ${renderEquipSlotHtml('armor')}
                   </div>`
-                : `<div class="villager-family-row"><span class="village-trait-pill">Growing up at camp (${v.lifeStage.toUpperCase()})</span></div>`
+                : `<div class="villager-equip-box">
+                    <div class="villager-equip-head">${isPlayersChild ? `★ YOUR CHILD · Parents: You &amp; ${this.escapeAttr(otherParent?.name ?? 'Family')}` : `GROWING UP (${v.lifeStage.toUpperCase()})`}</div>
+                    <div class="family-child-top">
+                      <span>${growth.label}</span>
+                    </div>
+                    <div class="family-growth-track"><div class="family-growth-fill" style="width:${growth.pct}%"></div></div>
+                    ${
+                      isPlayersChild
+                        ? `<div class="village-task-desc">Mentorship Focus (earns +6 XP every 20s):</div>
+                           <div class="family-mentor-bar">
+                             ${CHILD_MENTORSHIP_OPTIONS.map(
+                               (opt) =>
+                                 `<button type="button" class="family-mentor-btn${v.mentorshipFocus === opt.id ? ' active' : ''}" data-kid-id="${v.id}" data-focus="${opt.id}">${opt.shortLabel}</button>`,
+                             ).join('')}
+                           </div>
+                           <div class="family-child-form">
+                             <input type="text" class="family-name-input" id="talk-rename-input" maxlength="18" value="${this.escapeAttr(v.name)}" />
+                             <button type="button" class="pixel-btn" id="talk-rename-btn">Rename</button>
+                           </div>`
+                        : ''
+                    }
+                  </div>`
               : ''
           }
           <div class="villager-skill-grid">
@@ -555,6 +819,11 @@ export class VillageUi {
           ${
             v.duty === 'trader' || tPerks.level >= 2
               ? `<div class="bld-prog-hint">Trader Perks (${tPerks.rankName}): ${tPerks.handPushCapacity} Hand-Push Cap · ${Math.round(tPerks.loadSpeedMult * 100)}% Load Speed · +${Math.round(tPerks.negotiationBonus * 100)}% Payout · +${tPerks.bonusStanding} Standing</div>`
+              : ''
+          }
+          ${
+            v.duty === 'healer' || hPerks.level >= 2
+              ? `<div class="bld-prog-hint">Healer Perks (${hPerks.rankName}): ${Math.round(hPerks.triageSpeedMult * 100)}% Triage Speed · +${hPerks.hpRestore} HP · ${Math.round(hPerks.saveDoseChance * 100)}% Save Dose · +${hPerks.extraImmunitySec}s Immunity${hPerks.canAutoBrewAtT1 ? ' · Auto-Brews at T1!' : ''}</div>`
               : ''
           }
         </div>
@@ -578,6 +847,13 @@ export class VillageUi {
       </div>
     `;
 
+    this.talkBodyEl.querySelectorAll<HTMLButtonElement>('[data-treat-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const medId = btn.dataset.treatId as ItemId;
+        if (medId) this.callbacks.onTreatVillager?.(v.id, medId);
+      });
+    });
+
     this.talkBodyEl.querySelectorAll<HTMLButtonElement>('.village-duty-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const duty = btn.dataset.duty as VillagerDuty;
@@ -599,6 +875,39 @@ export class VillageUi {
         } else {
           this.villagers.equipVillagerItem(v.id, slot, itemId);
         }
+      });
+    });
+
+    const proposeBtn = this.talkBodyEl.querySelector('#villager-propose-btn') as HTMLButtonElement | null;
+    if (proposeBtn) {
+      proposeBtn.addEventListener('click', () => {
+        this.callbacks.onProposeMarriage?.(v.id);
+      });
+    }
+
+    (this.talkBodyEl.querySelector('#talk-spouse-follow') as HTMLButtonElement | null)?.addEventListener('click', () => {
+      this.callbacks.onToggleSpouseFollow?.();
+    });
+    (this.talkBodyEl.querySelector('#talk-spouse-care') as HTMLButtonElement | null)?.addEventListener('click', () => {
+      this.callbacks.onClaimSpouseCarePackage?.();
+    });
+    (this.talkBodyEl.querySelector('#talk-player-child-btn') as HTMLButtonElement | null)?.addEventListener('click', () => {
+      const nameInput = this.talkBodyEl.querySelector('#talk-child-name') as HTMLInputElement | null;
+      const genderSel = this.talkBodyEl.querySelector('#talk-child-gender') as HTMLSelectElement | null;
+      this.callbacks.onHavePlayerChild?.(
+        nameInput?.value ?? '',
+        (genderSel?.value as 'male' | 'female' | 'random' | undefined) ?? 'random',
+      );
+    });
+    (this.talkBodyEl.querySelector('#talk-rename-btn') as HTMLButtonElement | null)?.addEventListener('click', () => {
+      const input = this.talkBodyEl.querySelector('#talk-rename-input') as HTMLInputElement | null;
+      if (input?.value) this.callbacks.onRenameChild?.(v.id, input.value);
+    });
+    this.talkBodyEl.querySelectorAll<HTMLButtonElement>('.family-mentor-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const kidId = btn.dataset.kidId ?? '';
+        const focus = btn.dataset.focus as ChildMentorshipFocus;
+        if (kidId && focus) this.callbacks.onSetChildMentorship?.(kidId, focus);
       });
     });
 

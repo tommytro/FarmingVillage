@@ -2443,6 +2443,76 @@ body {
   color: #f5f2e0;
 }
 
+.village-duty-btn.duty-healer.active {
+  background: #2e5e46;
+  border-color: #98c462;
+  color: #f5f2e0;
+}
+
+.villager-ailment-pill {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  background: #5c441c;
+  border: 1px solid #eab444;
+  color: #f6d878;
+}
+
+.villager-ailment-pill.critical {
+  background: #6c2424;
+  border-color: #f08878;
+  color: #ffe2dc;
+}
+
+.villager-ailment-banner {
+  margin-top: 5px;
+  padding: 6px 8px;
+  background: rgba(92, 68, 28, 0.35);
+  border: 1px solid #eab444;
+  color: #f6d878;
+  font-size: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.villager-ailment-banner.critical {
+  background: rgba(132, 44, 44, 0.38);
+  border-color: #f08878;
+  color: #ffe2dc;
+}
+
+.villager-treat-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.villager-treat-btn {
+  background: #2e5e46;
+  border-color: #98c462;
+  color: #f5f2e0;
+  font-size: 9.5px;
+  padding: 2px 7px;
+}
+
+.hud-health-alert-pill {
+  align-self: flex-start;
+  padding: 3px 9px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: #5c441c;
+  border-color: #eab444;
+  color: #f6d878;
+}
+
+.hud-health-alert-pill.critical {
+  background: #842c2c;
+  border-color: #f08878;
+  color: #f5f2e0;
+}
+
 /* Villager Equipment Panel (Unified 100 Base HP + Gear-Augmented Stats) */
 .village-gear-mini {
   display: flex;
@@ -2632,6 +2702,176 @@ body {
 .villager-child-btn {
   font-size: 9.5px;
   padding: 2px 8px;
+}
+
+/* Player Marriage, Family & Children UI */
+.hud-family-pill {
+  align-self: flex-start;
+  padding: 3px 8px;
+  font-size: 9.5px;
+  background: #542826;
+  border-color: #d6886e;
+  color: #f5f2e0;
+}
+
+.hud-family-pill.blessed {
+  border-color: var(--amber);
+  box-shadow: inset 0 0 0 1px rgba(234, 180, 68, 0.55);
+}
+
+.bld-household-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px;
+  background: rgba(58, 34, 30, 0.65);
+  border: 2px solid var(--ink);
+  box-shadow: inset 0 0 0 1px #d6886e;
+}
+
+.village-family-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  background: rgba(58, 32, 30, 0.72);
+  border: 2px solid var(--ink);
+  box-shadow: inset 0 0 0 1px #d6886e;
+}
+
+.village-family-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #f6d878;
+}
+
+.family-spouse-pill {
+  font-size: 9px;
+  padding: 1px 5px;
+  background: #842c2c;
+  border: 1px solid #f28c8c;
+  color: #f5f2e0;
+  font-weight: 700;
+}
+
+.family-child-pill {
+  font-size: 9px;
+  padding: 1px 5px;
+  background: #5a4420;
+  border: 1px solid var(--amber);
+  color: #f6d878;
+  font-weight: 700;
+}
+
+.family-reqs-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 9.5px;
+}
+
+.family-req-chip {
+  padding: 1px 5px;
+  background: #23262c;
+  border: 1px solid var(--slate-mid);
+  color: var(--parchment-dim);
+}
+
+.family-req-chip.met {
+  background: #2e4e38;
+  border-color: #72a44c;
+  color: #d6f0b0;
+}
+
+.family-child-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 3px;
+}
+
+.family-name-input {
+  width: 118px;
+  padding: 2px 6px;
+  font-family: inherit;
+  font-size: 10px;
+  background: #1e2024;
+  border: 1px solid var(--slate-mid);
+  color: var(--parchment);
+}
+
+.family-gender-select {
+  padding: 2px 4px;
+  font-family: inherit;
+  font-size: 9.5px;
+  background: #1e2024;
+  border: 1px solid var(--slate-mid);
+  color: var(--parchment);
+}
+
+.family-child-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 6px;
+  background: rgba(24, 26, 32, 0.72);
+  border: 1px solid rgba(234, 180, 68, 0.35);
+}
+
+.family-child-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 10px;
+}
+
+.family-growth-track {
+  width: 100%;
+  height: 5px;
+  background: #1e2024;
+  border: 1px solid var(--slate-mid);
+}
+
+.family-growth-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #98c462, #eab444);
+}
+
+.family-mentor-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.family-mentor-btn {
+  padding: 1px 5px;
+  font-size: 8.5px;
+  background: #23262c;
+  border: 1px solid var(--slate-mid);
+  color: var(--parchment-dim);
+  cursor: pointer;
+}
+
+.family-mentor-btn.active {
+  background: #5a4420;
+  border-color: var(--amber);
+  color: #f6d878;
+  font-weight: 700;
+}
+
+.family-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
 }
 
 /* Player Skill Tree Modal [T] */

@@ -33,6 +33,7 @@ export type EnvPropKind =
   | 'spikeTrap'
   | 'guardPost'
   | 'blacksmithForge'
+  | 'infirmary'
   | 'granary'
   | 'pavedRoad'
   | 'chickenCoop'
@@ -93,6 +94,7 @@ export interface EnvTextureSet {
   spikeTrap: Texture;
   guardPost: Texture;
   blacksmithForge: Texture;
+  infirmary: Texture;
   granary: Texture;
   pavedRoad: Texture;
   chickenCoop: Texture;
@@ -364,6 +366,12 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
   });
 
   const blacksmithForge = buildSpriteTextureFromImage(atlas.blacksmithForge, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
+  // TEMP: dedicated infirmary sprite pending 429 quota reset
+  const infirmary = buildSpriteTextureFromImage(atlas.infirmary, {
     winterRoofSnow: isWinter,
     groundContactAO: true,
   });
@@ -962,6 +970,13 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
       maxCastHeight: 132,
       southShadowDepth: 11,
     }),
+    infirmary: buildGroundShadowAsset(atlas.infirmary, 0.5, 0.86, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.2,
+      maxCastHeight: 168,
+      southShadowDepth: 12,
+    }),
     granary: buildGroundShadowAsset(atlas.smallHouse, 0.5, 0.86, {
       mode: 'grounded',
       sunDx: 0.36,
@@ -1112,6 +1127,7 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     spikeTrap,
     guardPost,
     blacksmithForge,
+    infirmary,
     granary,
     pavedRoad,
     chickenCoop,

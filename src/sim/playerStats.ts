@@ -1,3 +1,4 @@
+import { HEARTH_BLESSING_BONUS_ATK, HEARTH_BLESSING_XP_MULT } from './family';
 import type { ItemStack, PlayerInventory } from './inventory';
 import { getItemDef, isArmorItem, type ItemId } from './items';
 import {
@@ -36,6 +37,7 @@ export class PlayerStats {
   skillRanks: Partial<Record<SkillId, number>> = {};
   equippedArmor: ItemId | null = null;
   coins = 50;
+  hearthBlessingActive = false;
   invulnTimer = 0;
 
   private readonly listeners = new Set<PlayerStatsListener>();
@@ -167,15 +169,27 @@ export class PlayerStats {
     return refunded;
   }
 
-  /** Effective melee damage combining equipped weapon power + level progression + Blade Mastery skill */
-  getMeleeDamage(weaponAttackPower: number): number {
-    return Math.max(1, weaponAttackPower + this.bonusAttackPower + this.getSkillBonuses().bonusMeleeAttack);
+  setHearthBlessingActive(active: boolean): void {
+    if (this.hearthBlessingActive === active) return;
+    this.hearthBlessingActive = active;
+    this.emit();
   }
 
-  /** Awards combat/adventuring XP (scaled by Camp Vitality), leveling up Max HP, Attack Power & Skill Points! */
+  /** Effective melee damage combining equipped weapon power + level progression + Blade Mastery skill + Hearthside Blessing */
+  getMeleeDamage(weaponAttackPower: number): number {
+    return Math.max(
+      1,
+      weaponAttackPower +
+        this.bonusAttackPower +
+        this.getSkillBonuses().bonusMeleeAttack +
+        (this.hearthBlessingActive ? HEARTH_BLESSING_BONUS_ATK : 0),
+    );
+  }
+
+  /** Awards combat/adventuring XP (scaled by Camp Vitality & Hearthside Blessing), leveling up Max HP, Attack Power & Skill Points! */
   addXp(amount: number): { leveledUp: boolean; newLevel: number; levelsGained: number } {
     if (amount <= 0) return { leveledUp: false, newLevel: this.level, levelsGained: 0 };
-    const mult = this.getSkillBonuses().xpGainMult;
+    const mult = this.getSkillBonuses().xpGainMult * (this.hearthBlessingActive ? HEARTH_BLESSING_XP_MULT : 1);
     this.xp += Math.round(amount * mult);
     let levelsGained = 0;
     while (this.xp >= this.xpToNextLevel) {
@@ -243,6 +257,7 @@ export class PlayerStats {
     this.bonusAttackPower = 0;
     this.skillRanks = {};
     this.equippedArmor = null;
+    this.hearthBlessingActive = false;
     this.invulnTimer = 0;
     this.emit();
   }

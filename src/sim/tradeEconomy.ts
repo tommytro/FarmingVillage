@@ -53,6 +53,9 @@ export const TRADABLE_MARKET_ITEMS: readonly ItemId[] = [
   'highland_cod',
   'sea_bass',
   'salted_cod',
+  'herbal_poultice',
+  'healing_salve',
+  'crystal_elixir',
 ];
 
 /** Identical neutral base fee for EVERY item — zero rarity weighting! */
@@ -247,6 +250,7 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       animal_feed: 18,
       brook_trout: 10,
       highland_salmon: 6,
+      herbal_poultice: 10,
       rough_stone: 5,
       iron_ore: 3,
       iron_ingot: 2,
@@ -267,6 +271,7 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       animal_feed: 6,
       brook_trout: 6,
       highland_salmon: 4,
+      herbal_poultice: 4,
       rough_stone: 14,
       iron_ore: 12,
       iron_ingot: 8,
@@ -281,6 +286,7 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       { itemId: 'turnip_seed', amount: 2 },
       { itemId: 'wheat_seed', amount: 2 },
       { itemId: 'carrot_seed', amount: 1, everyCycles: 2 },
+      { itemId: 'herbal_poultice', amount: 1, everyCycles: 2 },
     ],
     refinements: [
       {
@@ -337,6 +343,7 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       highland_salmon: 16,
       iron_ingot: 2,
       silver_ingot: 1,
+      healing_salve: 2,
       wheat: 4,
       highland_cheese: 1,
       wild_hide: 3,
@@ -351,6 +358,7 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       highland_salmon: 6,
       iron_ingot: 10,
       silver_ingot: 6,
+      healing_salve: 6,
       wheat: 14,
       highland_cheese: 6,
       wild_hide: 10,
@@ -376,6 +384,7 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       { itemId: 'iron_ingot', amount: 1 },
       { itemId: 'wild_hide', amount: 1 },
       { itemId: 'salted_cod', amount: 1 },
+      { itemId: 'healing_salve', amount: 1 },
     ],
   },
   ironhold: {
@@ -399,6 +408,8 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       highland_cheese: 1,
       grilled_fish: 2,
       smoked_salmon: 1,
+      herbal_poultice: 2,
+      crystal_elixir: 0,
     },
     reserveTargets: {
       rough_stone: 16,
@@ -416,6 +427,8 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       highland_cheese: 6,
       grilled_fish: 10,
       smoked_salmon: 8,
+      herbal_poultice: 8,
+      crystal_elixir: 4,
     },
     production: [
       { itemId: 'rough_stone', amount: 6 },
@@ -453,6 +466,7 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       { itemId: 'timber_log', amount: 2 },
       { itemId: 'wild_hide', amount: 1 },
       { itemId: 'rough_stone', amount: 2 },
+      { itemId: 'herbal_poultice', amount: 1 },
     ],
   },
   thornwatch: {
@@ -476,6 +490,7 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       pond_perch: 8,
       fish_chowder: 1,
       smoked_salmon: 1,
+      healing_salve: 2,
     },
     reserveTargets: {
       wild_hide: 14,
@@ -493,6 +508,7 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       pond_perch: 6,
       fish_chowder: 8,
       smoked_salmon: 6,
+      healing_salve: 8,
     },
     production: [
       { itemId: 'wild_hide', amount: 5 },
@@ -515,6 +531,7 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       { itemId: 'iron_ingot', amount: 1 },
       { itemId: 'iron_ore', amount: 1 },
       { itemId: 'roasted_meat', amount: 1 },
+      { itemId: 'healing_salve', amount: 1 },
     ],
   },
 };

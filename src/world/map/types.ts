@@ -60,6 +60,7 @@ export interface PropDef {
     | 'spikeTrap'
     | 'guardPost'
     | 'blacksmithForge'
+    | 'infirmary'
     | 'granary'
     | 'marketChest'
     | 'tradeCart'
@@ -117,6 +118,7 @@ export const SPRITE_COLLIDERS: Partial<Record<PropDef['kind'], RawColliderSpec>>
   ballistaTower: { cx: 46, cy: 76, rx: 32, ry: 15 },
   guardPost: { cx: 13, cy: 80, rx: 10, ry: 5 },
   blacksmithForge: { cx: 100, cy: 138, rx: 68, ry: 32 },
+  infirmary: { cx: 142, cy: 222, rx: 94, ry: 44 },
   granary: { cx: 142, cy: 222, rx: 94, ry: 44 },
   marketChest: { cx: 17, cy: 25, rx: 16, ry: 8 },
   tradeCart: { cx: 28, cy: 32, rx: 21, ry: 11 },

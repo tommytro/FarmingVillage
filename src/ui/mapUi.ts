@@ -17,6 +17,7 @@ import {
   TOWN_CENTER_TY,
   type StorageManager,
 } from '../sim/storage';
+import { isPlayerSpouseId } from '../sim/family';
 import { VILLAGER_TRAITS, type VillagerManager } from '../sim/villagers';
 import {
   sampleProceduralWaterAt,
@@ -460,6 +461,7 @@ export class MapUi {
       const isDef = isDefenseBuilding(inst.defId);
       const isActiveFort =
         inst.defId === 'watchtower' || inst.defId === 'ballista_tower' || inst.defId === 'guard_post';
+      const isInfirmary = inst.defId === 'infirmary';
       const isCivic = inst.defId === 'blacksmith_forge' || inst.defId === 'granary';
       const isDock = inst.defId === 'lake_dock';
       const isRoad = inst.defId === 'paved_road';
@@ -473,27 +475,37 @@ export class MapUi {
       ctx.fillRect(x - 5, y - 5, 10, 10);
       ctx.fillStyle = isDamaged
         ? '#C24A44'
-        : isDock
-          ? '#528C94'
-          : isCivic
-            ? '#EAB444'
-            : isActiveFort
-              ? '#4678A8'
-              : isDef
-                ? '#9E9C8E'
-                : inst.state === 'active'
-                  ? '#D6886E'
-                  : '#EAB444';
+        : isInfirmary
+          ? '#72A44C'
+          : isDock
+            ? '#528C94'
+            : isCivic
+              ? '#EAB444'
+              : isActiveFort
+                ? '#4678A8'
+                : isDef
+                  ? '#9E9C8E'
+                  : inst.state === 'active'
+                    ? '#D6886E'
+                    : '#EAB444';
       ctx.fillRect(x - 4, y - 4, 8, 8);
-      ctx.fillStyle = isDock ? '#92C8C8' : isCivic ? '#3A2522' : isActiveFort ? '#F5F2E0' : isDef ? '#5C3C32' : '#F5F2E0';
-      ctx.fillRect(x - 2, y - 2, 4, 3);
+      if (isInfirmary && !isDamaged) {
+        ctx.fillStyle = '#F5F2E0';
+        ctx.fillRect(x - 1, y - 3, 2, 6);
+        ctx.fillRect(x - 3, y - 1, 6, 2);
+      } else {
+        ctx.fillStyle = isDock ? '#92C8C8' : isCivic ? '#3A2522' : isActiveFort ? '#F5F2E0' : isDef ? '#5C3C32' : '#F5F2E0';
+        ctx.fillRect(x - 2, y - 2, 4, 3);
+      }
 
+      const triageInfo = isInfirmary && inst.tier >= 1 ? ` · T${inst.tier} (${inst.tier >= 2 ? 4 : 2} Triage Beds)` : '';
+      const isPlayerHome = snap.villagers.getPlayerHomeId(snap.buildings) === inst.id;
       this.hitTargets.push({
         x,
         y,
         radius: 9,
-        title: tier.name,
-        detail: `${inst.state === 'damaged' ? (hp <= 0 ? 'BREACHED' : `Damaged (${hp}/${maxHp} HP)`) : inst.state === 'active' ? `Active (${hp}/${maxHp} HP)` : inst.state === 'building' ? 'Under Construction' : 'Staked Plan'} (Tile ${Math.floor(centerTx)}, ${Math.floor(centerTy)})`,
+        title: isPlayerHome ? `★ ${tier.name} (Your Family Home)` : tier.name,
+        detail: `${inst.state === 'damaged' ? (hp <= 0 ? 'BREACHED' : `Damaged (${hp}/${maxHp} HP)`) : inst.state === 'active' ? `Active (${hp}/${maxHp} HP)${triageInfo}` : inst.state === 'building' ? 'Under Construction' : 'Staked Plan'} (Tile ${Math.floor(centerTx)}, ${Math.floor(centerTy)})`,
       });
     }
 
@@ -777,7 +789,29 @@ export class MapUi {
       const y = Math.round(pt.y);
       const isCaptive = v.status === 'captive';
       const isVisitor = v.status === 'visiting';
-      const fillCol = isCaptive ? '#EAB444' : isVisitor ? '#B0D676' : '#62C8FF';
+      const isSpouse = v.status === 'resident' && isPlayerSpouseId(v.spouseId);
+      const isPlayersKid =
+        v.status === 'resident' && Boolean(v.parentIds?.some((pid) => isPlayerSpouseId(pid)));
+      const isSick = Boolean(v.ailment);
+      const fillCol = isCaptive
+        ? '#EAB444'
+        : isVisitor
+          ? '#B0D676'
+          : isSpouse
+            ? '#F28C8C'
+            : isPlayersKid
+              ? '#F6D878'
+              : '#62C8FF';
+
+      if (isSick && v.ailment) {
+        const pulse = 0.5 + 0.5 * Math.sin(Date.now() * 0.009);
+        const haloColor = v.ailment.progress >= 65 ? 'rgba(194, 74, 68,' : 'rgba(234, 180, 68,';
+        ctx.strokeStyle = `${haloColor} ${0.55 + pulse * 0.4})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(x, y, 7.5 + pulse * 1.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
 
       ctx.fillStyle = '#1E2024';
       ctx.beginPath();
@@ -789,6 +823,12 @@ export class MapUi {
       ctx.fill();
 
       const trait = VILLAGER_TRAITS[v.trait];
+      const sickTag = v.ailment ? ` · SICK (${Math.round(v.ailment.progress)}%)` : '';
+      const familyTag = isSpouse
+        ? ' (Your Spouse)'
+        : isPlayersKid
+          ? ` (Your Child · ${v.lifeStage.charAt(0).toUpperCase() + v.lifeStage.slice(1)})`
+          : '';
       this.hitTargets.push({
         x,
         y,
@@ -796,8 +836,8 @@ export class MapUi {
         title: isCaptive
           ? `${v.name} (Captive — Rescue!)`
           : v.inCaveId
-            ? `${v.name} (Mining Underground)`
-            : `${v.name} (${trait.name})`,
+            ? `${v.name} (Mining Underground)${familyTag}`
+            : `${v.name}${familyTag} (${trait.name})${sickTag}`,
         detail: `${v.taskLabel} · Tile ${Math.floor(v.tx)}, ${Math.floor(v.ty)}`,
       });
     }

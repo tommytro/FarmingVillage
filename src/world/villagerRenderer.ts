@@ -2,6 +2,7 @@ import { Container, Graphics, Sprite, type Texture } from 'pixi.js';
 import { buildSpriteTextureFromImage, type RawImageAtlas } from '../art/spriteLoader';
 import { isoDepth, tileToScreen } from '../engine/iso';
 import { PALETTE } from '../engine/palette';
+import { isPlayerSpouseId } from '../sim/family';
 import type { VillagerGender, VillagerRecord } from '../sim/villagers';
 
 interface VillagerVisual {
@@ -130,6 +131,11 @@ export class VillagerRenderer {
           v.activity === 'market_stock_deliver' ||
           v.activity === 'fish_travel' ||
           v.activity === 'fish_return' ||
+          v.activity === 'heal_fetch_meds' ||
+          v.activity === 'heal_treat_patient' ||
+          v.activity === 'heal_brew_meds' ||
+          v.activity === 'seek_infirmary' ||
+          v.activity === 'spouse_follow' ||
           v.activity === 'guard_fight' ||
           (caveIdFilter === null && Math.hypot(v.targetTx - v.tx, v.targetTy - v.ty) > 0.35));
       const bob = isMoving ? Math.abs(Math.sin(v.walkPhase)) * 1.9 : v.activity === 'cave_mine_inside' ? Math.abs(Math.sin(timeSec * 6.5)) * 1.4 : 0;
@@ -166,21 +172,29 @@ export class VillagerRenderer {
       vis.sprite.tint =
         v.hitFlashTimer > 0
           ? 0xff8a80
-          : v.tintHex !== 0xffffff
-            ? v.tintHex
-            : v.duty === 'soldier'
-              ? 0xf4e4dc
-              : v.duty === 'guard'
-                ? 0xe0ecf8
-                : 0xffffff;
+          : v.ailment
+            ? 0xd4dca8
+            : v.tintHex !== 0xffffff
+              ? v.tintHex
+              : v.duty === 'soldier'
+                ? 0xf4e4dc
+                : v.duty === 'guard'
+                  ? 0xe0ecf8
+                  : 0xffffff;
 
       const headY = Math.round(pos.y - 48);
 
-      // 0. Duty Crest for Assigned Ranchers, Traders, Fishers, Guards & Soldiers
+      // 0. Duty Crest for Assigned Healers, Ranchers, Traders, Fishers, Guards & Soldiers
       if (
         v.status === 'resident' &&
-        (v.duty === 'guard' || v.duty === 'soldier' || v.duty === 'rancher' || v.duty === 'trader' || v.duty === 'fisher') &&
-        !v.carryItem
+        (v.duty === 'guard' ||
+          v.duty === 'soldier' ||
+          v.duty === 'healer' ||
+          v.duty === 'rancher' ||
+          v.duty === 'trader' ||
+          v.duty === 'fisher') &&
+        !v.carryItem &&
+        !v.ailment
       ) {
         const cx = Math.round(pos.x);
         const cy = headY - 6;
@@ -188,6 +202,11 @@ export class VillagerRenderer {
           this.overlayGfx.poly([cx, cy - 5, cx + 5, cy, cx, cy + 5, cx - 5, cy]).fill({ color: PALETTE.ink });
           this.overlayGfx.poly([cx, cy - 3, cx + 3, cy, cx, cy + 3, cx - 3, cy]).fill({ color: 0xc24a44 });
           this.overlayGfx.rect(cx - 1, cy - 1, 2, 2).fill({ color: PALETTE.amberBase });
+        } else if (v.duty === 'healer') {
+          this.overlayGfx.rect(cx - 5, cy - 5, 10, 10).fill({ color: PALETTE.ink });
+          this.overlayGfx.rect(cx - 4, cy - 4, 8, 8).fill({ color: 0x2e5e46 });
+          this.overlayGfx.rect(cx - 1, cy - 3, 2, 6).fill({ color: PALETTE.ivory });
+          this.overlayGfx.rect(cx - 3, cy - 1, 6, 2).fill({ color: PALETTE.ivory });
         } else if (v.duty === 'rancher') {
           this.overlayGfx.poly([cx, cy - 5, cx + 5, cy, cx, cy + 5, cx - 5, cy]).fill({ color: PALETTE.ink });
           this.overlayGfx.poly([cx, cy - 3, cx + 3, cy, cx, cy + 3, cx - 3, cy]).fill({ color: 0x72a44c });
@@ -205,6 +224,34 @@ export class VillagerRenderer {
           this.overlayGfx.rect(cx - 3, cy - 3, 6, 6).fill({ color: 0x4678a8 });
           this.overlayGfx.rect(cx - 1, cy - 2, 2, 2).fill({ color: PALETTE.ivory });
         }
+      }
+
+      // 0a. Heart crest for Player Spouse & tiny gold family pip for Player Children
+      const isSpouse = v.status === 'resident' && isPlayerSpouseId(v.spouseId);
+      const isPlayersKid =
+        v.status === 'resident' && Boolean(v.parentIds?.some((pid) => isPlayerSpouseId(pid)));
+      if (isSpouse && !v.carryItem && !v.ailment) {
+        const hasDutyCrest =
+          v.duty === 'guard' ||
+          v.duty === 'soldier' ||
+          v.duty === 'healer' ||
+          v.duty === 'rancher' ||
+          v.duty === 'trader' ||
+          v.duty === 'fisher';
+        const hx = Math.round(pos.x + (hasDutyCrest ? -9 : 0));
+        const hy = headY - (hasDutyCrest ? 10 : 7);
+        this.overlayGfx.rect(hx - 4, hy - 3, 8, 6).fill({ color: PALETTE.ink });
+        this.overlayGfx.rect(hx - 3, hy - 2, 2, 2).fill({ color: 0xc24a44 });
+        this.overlayGfx.rect(hx + 1, hy - 2, 2, 2).fill({ color: 0xc24a44 });
+        this.overlayGfx.rect(hx - 2, hy, 4, 2).fill({ color: 0xc24a44 });
+        this.overlayGfx.rect(hx - 1, hy + 2, 2, 1).fill({ color: 0xc24a44 });
+        this.overlayGfx.rect(hx - 2, hy - 2, 1, 1).fill({ color: PALETTE.amberBase });
+      } else if (isPlayersKid && !v.carryItem && !v.ailment) {
+        const stageScaleY = v.lifeStage === 'baby' ? 0.58 : v.lifeStage === 'child' ? 0.72 : v.lifeStage === 'teenager' ? 0.86 : 1.0;
+        const kx = Math.round(pos.x);
+        const ky = Math.round(pos.y - 46 * stageScaleY - 5);
+        this.overlayGfx.poly([kx, ky - 4, kx + 4, ky, kx, ky + 4, kx - 4, ky]).fill({ color: PALETTE.ink });
+        this.overlayGfx.poly([kx, ky - 2, kx + 2, ky, kx, ky + 2, kx - 2, ky]).fill({ color: PALETTE.amberBase });
       }
 
       // 0b. Subtle 1x fishing rod & line when NPC Fisher is actively casting
@@ -263,8 +310,8 @@ export class VillagerRenderer {
         this.overlayGfx.rect(cx - 3, cy - 2, 6, 1).fill({ color: PALETTE.ivory });
       }
 
-      // 4. Compact HP bar only when wounded
-      if (v.hp < v.maxHp) {
+      // 4. Compact HP bar only when wounded (or afflicted)
+      if (v.hp < v.maxHp || v.ailment) {
         const barW = 24;
         const barH = 4;
         const bx = Math.round(pos.x - barW / 2);
@@ -273,8 +320,37 @@ export class VillagerRenderer {
         this.overlayGfx.rect(bx, by, barW, barH).fill({ color: PALETTE.ink });
         this.overlayGfx.rect(bx + 1, by + 1, barW - 2, barH - 2).fill({ color: 0x34363c });
         if (fillW > 0) {
-          this.overlayGfx.rect(bx + 1, by + 1, fillW, barH - 2).fill({ color: 0x72a44c });
+          this.overlayGfx.rect(bx + 1, by + 1, fillW, barH - 2).fill({ color: v.ailment ? 0xeab444 : 0x72a44c });
         }
+      }
+
+      // 4b. Sickness / Injury Progress Bar & Pulsing Overhead Cross Beacon
+      if (v.ailment) {
+        const crit = v.ailment.progress >= 65;
+        const pulse = Math.round(Math.sin(timeSec * (crit ? 8 : 5)) * 1.6);
+        const cx = Math.round(pos.x);
+        const cy = headY - 11 + pulse;
+        const col = crit ? 0xc24a44 : 0xeab444;
+        this.overlayGfx.rect(cx - 4, cy - 4, 8, 8).fill({ color: PALETTE.ink });
+        this.overlayGfx.rect(cx - 3, cy - 3, 6, 6).fill({ color: col });
+        this.overlayGfx.rect(cx - 1, cy - 2, 2, 4).fill({ color: PALETTE.ivory });
+        this.overlayGfx.rect(cx - 2, cy - 1, 4, 2).fill({ color: PALETTE.ivory });
+
+        const barW = 24;
+        const bx = Math.round(pos.x - barW / 2);
+        const by = headY + 4;
+        const fillW = Math.max(1, Math.round((v.ailment.progress / 100) * (barW - 2)));
+        this.overlayGfx.rect(bx, by, barW, 3).fill({ color: PALETTE.ink });
+        this.overlayGfx.rect(bx + 1, by + 1, barW - 2, 1).fill({ color: 0x34363c });
+        this.overlayGfx.rect(bx + 1, by + 1, fillW, 1).fill({ color: col });
+      }
+
+      // 4c. Gentle pulsing healing sparkle beside Healer actively treating a patient
+      if (caveIdFilter === null && v.activity === 'heal_treat_patient') {
+        const sx = Math.round(pos.x + Math.sin(timeSec * 4) * 7);
+        const sy = Math.round(pos.y - 28 - ((timeSec * 14) % 12));
+        this.overlayGfx.rect(sx - 1, sy - 3, 2, 6).fill({ color: 0x72a44c });
+        this.overlayGfx.rect(sx - 3, sy - 1, 6, 2).fill({ color: PALETTE.ivory });
       }
 
       // 5. F3 Debug Hitbox Wireframe (cyan dashed-look ellipse at exact foot anchor)

@@ -22,6 +22,10 @@ export interface ItemDef {
   readonly bonusMaxHp?: number;
   readonly defense?: number;
   readonly healAmount?: number;
+  /** Medicine tier (1 = Poultice, 2 = Salve, 3 = Crystal Panacea) for curing villager ailments */
+  readonly medicineTier?: 1 | 2 | 3;
+  /** Direct HP restored when administering this medicine to a villager */
+  readonly villagerHealAmount?: number;
 }
 
 export type ItemId =
@@ -85,7 +89,11 @@ export type ItemId =
   | 'fish_chowder'
   | 'highland_cod'
   | 'sea_bass'
-  | 'salted_cod';
+  | 'salted_cod'
+  | 'herbal_poultice'
+  | 'healing_salve'
+  | 'crystal_elixir'
+  | 'wedding_ring';
 
 export const ITEM_DEFS: Record<ItemId, ItemDef> = {
   hand_axe: {
@@ -623,6 +631,48 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     description: 'Cured and grilled ocean cod fillet built for long voyages (+50 HP).',
     healAmount: 50,
   },
+  herbal_poultice: {
+    id: 'herbal_poultice',
+    name: 'Highland Herbal Poultice',
+    category: 'consumable',
+    maxStack: 25,
+    iconPath: '/assets/icons/icon_berries.png', // TEMP: pending 429 quota reset
+    description: 'Warm crushed berry and mushroom wrap. Restores +35 HP and cures Battle Wounds or Highland Fever (Tier 1).',
+    healAmount: 35,
+    villagerHealAmount: 45,
+    medicineTier: 1,
+  },
+  healing_salve: {
+    id: 'healing_salve',
+    name: 'Apothecary Healing Salve',
+    category: 'consumable',
+    maxStack: 25,
+    iconPath: '/assets/icons/icon_slime_gel.png', // TEMP: pending 429 quota reset
+    description: 'Soothing medicinal balm brewed at the Infirmary. Restores +55 HP and cures up to Highland Chills (Tier 2).',
+    healAmount: 55,
+    villagerHealAmount: 75,
+    medicineTier: 2,
+  },
+  crystal_elixir: {
+    id: 'crystal_elixir',
+    name: 'Highland Crystal Panacea',
+    category: 'consumable',
+    maxStack: 15,
+    iconPath: '/assets/icons/icon_highland_crystal.png', // TEMP: pending 429 quota reset
+    description: 'Radiant cavern crystal tonic crafted at the Infirmary. Restores +90 HP and cures even Highland Blight (Tier 3).',
+    healAmount: 90,
+    villagerHealAmount: 150,
+    medicineTier: 3,
+  },
+  wedding_ring: {
+    id: 'wedding_ring',
+    name: 'Highland Promise Ring',
+    category: 'upgrade',
+    maxStack: 5,
+    iconPath: '/assets/icons/icon_gold_ingot.png', // TEMP: pending image-generator quota reset
+    description:
+      'A gleaming braided gold-and-silver band. Propose marriage to an unmarried adult resident with 4+ Hearts and a private Family Home!',
+  },
 };
 
 export function getItemDef(id: ItemId): ItemDef {
@@ -639,4 +689,10 @@ export function isVillagerArmor(id: ItemId): boolean {
 
 export function isArmorItem(id: ItemId): boolean {
   return isVillagerArmor(id);
+}
+
+export const MEDICINE_ITEM_IDS: readonly ItemId[] = ['crystal_elixir', 'healing_salve', 'herbal_poultice'];
+
+export function isMedicineItem(id: ItemId): boolean {
+  return Boolean(ITEM_DEFS[id]?.medicineTier);
 }

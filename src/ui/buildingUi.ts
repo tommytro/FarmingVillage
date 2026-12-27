@@ -12,6 +12,14 @@ export interface BuildingUiCallbacks {
   onDemolishDefense?: (buildingId: string) => void;
   onDemolishBuilding?: (buildingId: string) => boolean | void;
   getDemolishLockReason?: (buildingId: string) => string | null;
+  getHouseholdInfo?: (buildingId: string) => {
+    isFamilyHome: boolean;
+    isPlayerHome: boolean;
+    canClaimAsPlayerHome: boolean;
+    occupantsLabel: string;
+    bedsLabel: string;
+  } | null;
+  onClaimPlayerHome?: (buildingId: string) => void;
   onToast: (message: string) => void;
   isInTown?: () => boolean;
 }
@@ -200,6 +208,32 @@ export class BuildingUi {
       </ul>
     `;
     this.leftBodyEl.appendChild(infoBox);
+
+    // 1.25 Household & Family Home Ownership Card (for active Small House / Family Homestead)
+    const hh = this.callbacks.getHouseholdInfo?.(inst.id);
+    if (hh && hh.isFamilyHome && inst.tier >= 1 && inst.state !== 'building' && inst.state !== 'supplying') {
+      const hhBox = document.createElement('div');
+      hhBox.className = 'bld-household-box';
+      hhBox.innerHTML = `
+        <div class="bld-prog-head">
+          <span>${hh.isPlayerHome ? '★ YOUR FAMILY HOME' : 'HOUSEHOLD'}</span>
+          <strong>${hh.bedsLabel}</strong>
+        </div>
+        <div class="bld-prog-hint">${hh.occupantsLabel}</div>
+      `;
+      if (hh.canClaimAsPlayerHome && !hh.isPlayerHome) {
+        const claimBtn = document.createElement('button');
+        claimBtn.type = 'button';
+        claimBtn.className = 'pixel-btn bld-btn-primary ready';
+        claimBtn.textContent = 'Claim as Your Family Home';
+        claimBtn.addEventListener('click', () => {
+          this.callbacks.onClaimPlayerHome?.(inst.id);
+          this.render();
+        });
+        hhBox.appendChild(claimBtn);
+      }
+      this.leftBodyEl.appendChild(hhBox);
+    }
 
     // 1.5 Structural Damage & Repair Card (shown when damaged or breached!)
     const curHp = this.buildings.getBuildingHp(inst);

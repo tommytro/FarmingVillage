@@ -29,6 +29,7 @@ export type BuildingDefId =
   | 'spike_trap'
   | 'guard_post'
   | 'blacksmith_forge'
+  | 'infirmary'
   | 'granary'
   | 'market_chest'
   | 'trade_cart'
@@ -70,6 +71,7 @@ export interface BuildingTierDef {
     | 'spikeTrap'
     | 'guardPost'
     | 'blacksmithForge'
+    | 'infirmary'
     | 'granary'
     | 'marketChest'
     | 'tradeCart'
@@ -606,6 +608,69 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
       },
     ],
   },
+  infirmary: {
+    id: 'infirmary',
+    category: 'workstation',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: 'Village Infirmary Plan',
+        description: 'Staked foundation for a Highland apothecary & healing hall treating sick or wounded villagers.',
+        footprintTiles: { w: 4, h: 4 },
+        exteriorPropKind: 'infirmary',
+        perks: ['Enables medicine brewing, triage beds & Healer stationing'],
+      },
+      {
+        tier: 1,
+        name: 'Village Infirmary',
+        description:
+          'Cozy Highland herbarium & sickroom with an apothecary bench, 18-slot Medicine Cabinet, and 2 triage beds. Healers stationed here tend sick neighbors +50% faster.',
+        footprintTiles: { w: 4, h: 4 },
+        exteriorPropKind: 'infirmary',
+        maxHp: 260,
+        bedCapacity: 1,
+        housingKind: 'shop_quarters',
+        upgradeCost: [
+          { itemId: 'timber_log', count: 16 },
+          { itemId: 'rough_stone', count: 12 },
+          { itemId: 'red_mushroom', count: 4 },
+          { itemId: 'wild_berries', count: 4 },
+        ],
+        buildWorkRequired: 12,
+        perks: [
+          'Includes 1 Shop Worker Bed (Healer loft)',
+          'Apothecary Bench [E]: brew Poultices, Salves & Crystal Panaceas',
+          'Built-in 18-slot Medicine Cabinet (Town Storage linked)',
+          '2 Patient Triage Beds · +50% faster Healer treatment & -15% sickness risk',
+        ],
+      },
+      {
+        tier: 2,
+        name: 'Highland Apothecary Hall',
+        description:
+          'Reinforced apothecary manor with 4 triage beds, a soothing aura, and idle Healers who automatically brew Herbal Poultices from Town Storage.',
+        footprintTiles: { w: 4, h: 4 },
+        exteriorPropKind: 'infirmary',
+        maxHp: 360,
+        bedCapacity: 2,
+        housingKind: 'shop_quarters',
+        upgradeCost: [
+          { itemId: 'timber_log', count: 20 },
+          { itemId: 'rough_stone', count: 16 },
+          { itemId: 'iron_ingot', count: 4 },
+          { itemId: 'highland_crystal', count: 2 },
+        ],
+        buildWorkRequired: 16,
+        perks: [
+          'Includes 2 Shop Worker Beds (Apothecary loft)',
+          '4 Patient Triage Beds · -35% town sickness risk',
+          '+3.5 HP/s recovery aura nearby (Hero +2.5 HP/s)',
+          'Idle Healers auto-brew Herbal Poultices from Town Storage',
+        ],
+      },
+    ],
+  },
   granary: {
     id: 'granary',
     category: 'economy',
@@ -1065,6 +1130,36 @@ export function getBuildingBedInfo(
 
 export function getGranaryChestId(buildingId: string): string {
   return `granary-chest-${buildingId}`;
+}
+
+export function getInfirmaryChestId(buildingId: string): string {
+  return `infirmary-chest-${buildingId}`;
+}
+
+export function getActiveInfirmaryBuildings(buildings: BuildingManager): BuildingInstance[] {
+  const list: BuildingInstance[] = [];
+  for (const b of buildings.getAll()) {
+    if (b.defId !== 'infirmary' || b.tier < 1 || b.state === 'building' || b.state === 'supplying') continue;
+    if (buildings.getBuildingHp(b) > 0) list.push(b);
+  }
+  return list;
+}
+
+export function getInfirmaryStats(buildings: BuildingManager): {
+  count: number;
+  maxTier: number;
+  triageBeds: number;
+  sicknessResistance: number;
+} {
+  const list = getActiveInfirmaryBuildings(buildings);
+  let maxTier = 0;
+  let triageBeds = 0;
+  for (const b of list) {
+    if (b.tier > maxTier) maxTier = b.tier;
+    triageBeds += b.tier >= 2 ? 4 : 2;
+  }
+  const sicknessResistance = maxTier >= 2 ? 0.35 : maxTier === 1 ? 0.15 : 0;
+  return { count: list.length, maxTier, triageBeds, sicknessResistance };
 }
 
 export function getMarketChestId(buildingId: string): string {

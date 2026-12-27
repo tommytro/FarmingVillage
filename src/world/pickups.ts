@@ -75,6 +75,10 @@ export class PickupSystem {
     this.textures.highland_cod = buildSpriteTextureFromImage(atlas.pickupSilverPike, { shadow });
     this.textures.sea_bass = buildSpriteTextureFromImage(atlas.pickupHighlandSalmon, { shadow });
     this.textures.salted_cod = buildSpriteTextureFromImage(atlas.pickupGrilledFish, { shadow });
+    // TEMP: medicine pickups reuse existing palette-locked icons pending 429 quota reset
+    this.textures.herbal_poultice = buildSpriteTextureFromImage(atlas.pickupBerries, { shadow });
+    this.textures.healing_salve = buildSpriteTextureFromImage(atlas.pickupSlimeGel, { shadow });
+    this.textures.crystal_elixir = buildSpriteTextureFromImage(atlas.pickupHighlandCrystal, { shadow });
   }
 
   spawnDrop(itemId: ItemId, count: number, originTx: number, originTy: number): void {

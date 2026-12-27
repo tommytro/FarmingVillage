@@ -2153,6 +2153,7 @@ export class WorldMap implements WalkableWorld {
       desiredKind !== 'guardPost' &&
       (desiredKind === 'smallHouse' ||
         desiredKind === 'timberLonghouse' ||
+        desiredKind === 'infirmary' ||
         desiredKind === 'workbench' ||
         desiredKind === 'lakeDock' ||
         isWallOrGateBuilding(inst.defId)) &&
@@ -2162,6 +2163,7 @@ export class WorldMap implements WalkableWorld {
       desiredKind === 'smallHouse' ||
       desiredKind === 'timberLonghouse' ||
       desiredKind === 'blacksmithForge' ||
+      desiredKind === 'infirmary' ||
       desiredKind === 'granary' ||
       desiredKind === 'chickenCoop' ||
       desiredKind === 'livestockBarn' ||
@@ -2192,6 +2194,7 @@ export class WorldMap implements WalkableWorld {
       desiredKind === 'smallHouse'
         ? 140
         : desiredKind === 'blacksmithForge' ||
+            desiredKind === 'infirmary' ||
             desiredKind === 'granary' ||
             desiredKind === 'timberLonghouse' ||
             desiredKind === 'chickenCoop' ||
@@ -2231,7 +2234,7 @@ export class WorldMap implements WalkableWorld {
         depthBias: wantDepthBias,
         occluder: desiredKind !== 'constructionScaffolding' && desiredKind !== 'spikeTrap' && desiredKind !== 'lakeDock',
         occludeBox:
-          desiredKind === 'smallHouse' || desiredKind === 'granary' || desiredKind === 'timberLonghouse'
+          desiredKind === 'smallHouse' || desiredKind === 'granary' || desiredKind === 'timberLonghouse' || desiredKind === 'infirmary'
             ? { dx: -136, dy: -224, w: 272, h: 175 }
             : desiredKind === 'blacksmithForge'
               ? { dx: -96, dy: -146, w: 192, h: 112 }
@@ -2254,6 +2257,7 @@ export class WorldMap implements WalkableWorld {
       (desiredKind === 'smallHouse' ||
         desiredKind === 'timberLonghouse' ||
         desiredKind === 'blacksmithForge' ||
+        desiredKind === 'infirmary' ||
         desiredKind === 'granary' ||
         desiredKind === 'chickenCoop' ||
         desiredKind === 'livestockBarn' ||
@@ -2274,7 +2278,7 @@ export class WorldMap implements WalkableWorld {
       sp.def.depthBias = wantDepthBias;
       sp.def.occluder = desiredKind !== 'constructionScaffolding' && desiredKind !== 'spikeTrap' && desiredKind !== 'lakeDock';
       sp.def.occludeBox =
-        desiredKind === 'smallHouse' || desiredKind === 'granary' || desiredKind === 'timberLonghouse'
+        desiredKind === 'smallHouse' || desiredKind === 'granary' || desiredKind === 'timberLonghouse' || desiredKind === 'infirmary'
           ? { dx: -136, dy: -224, w: 272, h: 175 }
           : desiredKind === 'blacksmithForge'
             ? { dx: -96, dy: -146, w: 192, h: 112 }
@@ -2302,10 +2306,11 @@ export class WorldMap implements WalkableWorld {
         desiredKind === 'campTent' ||
         desiredKind === 'largeTent' ||
         desiredKind === 'smallHouse' ||
+        desiredKind === 'infirmary' ||
         desiredKind === 'watchtower'
       ) {
         const gTex =
-          desiredKind === 'smallHouse'
+          desiredKind === 'smallHouse' || desiredKind === 'infirmary'
             ? this.envTextures.smallHouseGlow
             : desiredKind === 'watchtower'
               ? this.envTextures.watchtowerGlow
@@ -2358,9 +2363,11 @@ export class WorldMap implements WalkableWorld {
       sp.sprite.tint = 0xebd6c8;
       sp.sprite.alpha = 1;
     } else {
-      // TEMP: harvest-gold tint for Granary, slate-timber for Longhouse, warm tints for Coop/Barn/Stable pending dedicated sprites
+      // TEMP: harvest-gold tint for Granary, mint-sage for Infirmary, slate-timber for Longhouse, warm tints for Coop/Barn/Stable pending dedicated sprites
       sp.sprite.tint =
-        desiredKind === 'granary'
+        desiredKind === 'infirmary'
+          ? 0xe0f2e8
+          : desiredKind === 'granary'
           ? 0xf6ecd0
           : desiredKind === 'timberLonghouse'
             ? 0xd8e0ea
@@ -3058,6 +3065,7 @@ export class WorldMap implements WalkableWorld {
           ((tier.exteriorPropKind === 'smallHouse' ||
             tier.exteriorPropKind === 'timberLonghouse' ||
             tier.exteriorPropKind === 'blacksmithForge' ||
+            tier.exteriorPropKind === 'infirmary' ||
             tier.exteriorPropKind === 'granary') &&
             inst.tier >= 1 &&
             inst.state === 'active') ||

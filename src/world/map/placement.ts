@@ -264,6 +264,7 @@ export function updatePlacementPreviewOnMap(
     tTarget.exteriorPropKind === 'smallHouse' ||
     tTarget.exteriorPropKind === 'timberLonghouse' ||
     tTarget.exteriorPropKind === 'blacksmithForge' ||
+    tTarget.exteriorPropKind === 'infirmary' ||
     tTarget.exteriorPropKind === 'granary' ||
     tTarget.exteriorPropKind === 'chickenCoop' ||
     tTarget.exteriorPropKind === 'livestockBarn' ||

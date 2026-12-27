@@ -8,7 +8,7 @@ import type { StorageManager } from './storage';
  * and strictly from Pack when crafting outside town boundaries!
  */
 
-export type CraftingStationKind = 'campfire' | 'workbench' | 'forge';
+export type CraftingStationKind = 'campfire' | 'workbench' | 'forge' | 'infirmary';
 
 export interface RecipeIngredient {
   readonly itemId: ItemId;
@@ -162,6 +162,17 @@ export const CRAFTING_RECIPES: readonly CraftingRecipe[] = [
       { itemId: 'turnip', count: 1 },
     ],
     summary: 'Mix wheat and turnips into 3× Animal Feed for taming & feeding livestock.',
+  },
+  {
+    id: 'cook_herbal_poultice_campfire',
+    station: 'campfire',
+    outputItemId: 'herbal_poultice',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'wild_berries', count: 2 },
+      { itemId: 'red_mushroom', count: 1 },
+    ],
+    summary: 'Steep crushed berries & mushrooms into a starter Herbal Poultice (+35 HP · cures Tier 1 Fever/Wounds).',
   },
   {
     id: 'smelt_iron_campfire',
@@ -416,6 +427,17 @@ export const CRAFTING_RECIPES: readonly CraftingRecipe[] = [
     ],
     summary: 'Placeable Highland Rowboat for exploring deep lakes & fishing open water spots.',
   },
+  {
+    id: 'craft_wedding_ring',
+    station: 'workbench',
+    outputItemId: 'wedding_ring',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'gold_ingot', count: 1 },
+      { itemId: 'silver_ingot', count: 1 },
+    ],
+    summary: 'Braided Highland Promise Ring to propose marriage to a 4+ Heart adult resident (requires a private Family Home).',
+  },
 
   // Blacksmith Forge Recipes (Bulk Smelting + Masterwork Arms & Armor)
   {
@@ -542,6 +564,67 @@ export const CRAFTING_RECIPES: readonly CraftingRecipe[] = [
       { itemId: 'iron_ingot', count: 2 },
     ],
     summary: 'Upgraded Pickaxe with 2× mining power.',
+  },
+  {
+    id: 'forge_wedding_ring',
+    station: 'forge',
+    outputItemId: 'wedding_ring',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'gold_ingot', count: 1 },
+      { itemId: 'silver_ingot', count: 1 },
+    ],
+    summary: 'Masterwork braided Highland Promise Ring to propose marriage to a 4+ Heart adult resident.',
+  },
+
+  // Village Infirmary / Apothecary Recipes (Medicines & Tonics)
+  {
+    id: 'brew_herbal_poultice',
+    station: 'infirmary',
+    outputItemId: 'herbal_poultice',
+    outputCount: 2,
+    ingredients: [
+      { itemId: 'wild_berries', count: 2 },
+      { itemId: 'red_mushroom', count: 1 },
+    ],
+    summary: 'Apothecary batch: brews 2× Herbal Poultices (+35 HP · cures Battle Wounds & Highland Fever).',
+  },
+  {
+    id: 'brew_healing_salve_cave',
+    station: 'infirmary',
+    outputItemId: 'healing_salve',
+    outputCount: 2,
+    ingredients: [
+      { itemId: 'slime_gel', count: 1 },
+      { itemId: 'red_mushroom', count: 2 },
+      { itemId: 'wild_berries', count: 1 },
+    ],
+    summary: 'Soothing slime-gel balm (+55 HP · cures up to Tier 2 Highland Chills).',
+  },
+  {
+    id: 'brew_healing_salve_farm',
+    station: 'infirmary',
+    outputItemId: 'healing_salve',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'fresh_milk', count: 1 },
+      { itemId: 'wild_berries', count: 2 },
+      { itemId: 'carrot', count: 1 },
+    ],
+    summary: 'Farmstead cream salve (+55 HP · cures up to Tier 2 Highland Chills).',
+  },
+  {
+    id: 'brew_crystal_elixir',
+    station: 'infirmary',
+    outputItemId: 'crystal_elixir',
+    outputCount: 2,
+    ingredients: [
+      { itemId: 'highland_crystal', count: 1 },
+      { itemId: 'spider_silk', count: 1 },
+      { itemId: 'red_mushroom', count: 2 },
+      { itemId: 'fresh_milk', count: 1 },
+    ],
+    summary: 'Masterwork tonic brewed from deep-cave spoils (+90 HP · cures Tier 3 Highland Blight).',
   },
 ];
 

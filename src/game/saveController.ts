@@ -194,6 +194,7 @@ export function createSaveController(deps: SaveControllerDeps) {
           skillRanks: deps.playerStats.serializeSkillRanks(),
           equippedArmor: deps.playerStats.equippedArmor,
           coins: deps.playerStats.coins,
+          ownedHouseId: deps.villagers.getPlayerHomeId(deps.buildings) ?? undefined,
           inventory: deps.inventory.serialize(),
         },
       },
@@ -302,6 +303,17 @@ export function createSaveController(deps: SaveControllerDeps) {
       deps.enemies.deserialize(data.world.enemies);
     }
     deps.villagers.deserialize(data.world.villagers);
+    const pStatePre = data.players['local-player'] ?? Object.values(data.players)[0];
+    if (!deps.villagers.playerFamily.homeBuildingId && pStatePre?.ownedHouseId) {
+      deps.villagers.playerFamily.homeBuildingId = pStatePre.ownedHouseId;
+    }
+    deps.playerStats.setHearthBlessingActive(deps.villagers.isHearthBlessingActive());
+    const loadedSpouse = deps.villagers.getPlayerSpouse();
+    deps.hud()?.updateFamilyStatus(
+      loadedSpouse?.name ?? null,
+      deps.villagers.playerFamily.spouseFollowing,
+      deps.villagers.playerFamily.hearthBlessingTimerSec,
+    );
     deps.diplomacy.setCities(bp.neighborCities);
     if (isLegacySmallMap || isPreProceduralSave) {
       deps.diplomacy.reset(bp.neighborCities, bp.ocean);
@@ -482,6 +494,7 @@ export function createSaveController(deps: SaveControllerDeps) {
 
     deps.inventory.resetToStarterLoadout();
     deps.playerStats.reset();
+    deps.hud()?.updateFamilyStatus(null, false, 0);
     deps.enemies.resetToInitialSpawns(bp.enemySpawns);
     deps.villagers.reset(bp.captiveSpawn);
     deps.diplomacy.reset(bp.neighborCities);

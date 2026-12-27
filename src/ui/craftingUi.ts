@@ -12,6 +12,8 @@ export interface CraftingUiCallbacks {
   onToggleOpen: (open: boolean) => void;
   isInTown: () => boolean;
   onCrafted: (message: string) => void;
+  onOpenInfirmaryCabinet?: (buildingId: string) => void;
+  onOpenInfirmaryUpgrade?: (buildingId: string) => void;
 }
 
 /**
@@ -22,6 +24,7 @@ export interface CraftingUiCallbacks {
 export class CraftingUi {
   isOpen = false;
   activeStation: CraftingStationKind | null = null;
+  activeBuildingId: string | null = null;
 
   private readonly inventory: PlayerInventory;
   private readonly storage: StorageManager;
@@ -30,6 +33,8 @@ export class CraftingUi {
   private readonly backdropEl: HTMLElement;
   private readonly titleEl: HTMLElement;
   private readonly subEl: HTMLElement;
+  private readonly infCabinetBtn: HTMLButtonElement;
+  private readonly infUpgradeBtn: HTMLButtonElement;
   private readonly listEl: HTMLElement;
 
   constructor(
@@ -60,12 +65,36 @@ export class CraftingUi {
     this.subEl.className = 'inv-capacity-badge';
     titleWrap.append(this.titleEl, this.subEl);
 
+    this.infCabinetBtn = document.createElement('button');
+    this.infCabinetBtn.type = 'button';
+    this.infCabinetBtn.className = 'pixel-btn hidden';
+    this.infCabinetBtn.textContent = 'Medicine Cabinet';
+    this.infCabinetBtn.addEventListener('click', () => {
+      const bId = this.activeBuildingId;
+      this.close();
+      if (bId) this.callbacks.onOpenInfirmaryCabinet?.(bId);
+    });
+
+    this.infUpgradeBtn = document.createElement('button');
+    this.infUpgradeBtn.type = 'button';
+    this.infUpgradeBtn.className = 'pixel-btn hidden';
+    this.infUpgradeBtn.textContent = 'Upgrade / Info';
+    this.infUpgradeBtn.addEventListener('click', () => {
+      const bId = this.activeBuildingId;
+      this.close();
+      if (bId) this.callbacks.onOpenInfirmaryUpgrade?.(bId);
+    });
+
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'pixel-btn';
     closeBtn.textContent = 'Close [Esc]';
     closeBtn.addEventListener('click', () => this.close());
-    header.append(titleWrap, closeBtn);
+    const btnGroup = document.createElement('div');
+    btnGroup.style.display = 'flex';
+    btnGroup.style.gap = '6px';
+    btnGroup.append(this.infCabinetBtn, this.infUpgradeBtn, closeBtn);
+    header.append(titleWrap, btnGroup);
 
     this.listEl = document.createElement('div');
     this.listEl.className = 'craft-recipe-list';
@@ -82,8 +111,9 @@ export class CraftingUi {
     });
   }
 
-  openStation(station: CraftingStationKind): void {
+  openStation(station: CraftingStationKind, buildingId?: string): void {
     this.activeStation = station;
+    this.activeBuildingId = buildingId ?? null;
     this.isOpen = true;
     this.backdropEl.classList.remove('hidden');
     this.callbacks.onToggleOpen(true);
@@ -94,6 +124,7 @@ export class CraftingUi {
     if (!this.isOpen) return;
     this.isOpen = false;
     this.activeStation = null;
+    this.activeBuildingId = null;
     this.backdropEl.classList.add('hidden');
     this.callbacks.onToggleOpen(false);
   }
@@ -101,12 +132,17 @@ export class CraftingUi {
   private render(): void {
     if (!this.activeStation) return;
     const inTown = this.callbacks.isInTown();
+    const isInf = this.activeStation === 'infirmary' && Boolean(this.activeBuildingId);
+    this.infCabinetBtn.classList.toggle('hidden', !isInf);
+    this.infUpgradeBtn.classList.toggle('hidden', !isInf);
     this.titleEl.textContent =
       this.activeStation === 'campfire'
         ? 'Campfire Cooking & Coal Smelting'
         : this.activeStation === 'forge'
           ? 'Blacksmith Forge — Bulk Smelting & Masterwork Gear'
-          : "Craftsman's Workbench";
+          : this.activeStation === 'infirmary'
+            ? 'Village Infirmary — Apothecary & Medicine Brewing'
+            : "Craftsman's Workbench";
     this.subEl.textContent = inTown
       ? 'Inside Town Boundary · Pulls materials from Pack + Town Storage Chests'
       : 'Outside Town Boundary · Using items carried in your Pack only';
@@ -169,7 +205,9 @@ export class CraftingUi {
               ? 'Cook / Smelt'
               : this.activeStation === 'forge'
                 ? 'Forge'
-                : 'Craft'
+                : this.activeStation === 'infirmary'
+                  ? 'Brew'
+                  : 'Craft'
             : 'Need Mats';
       craftBtn.addEventListener('click', () => {
         const res = executeCraftRecipe(recipe, this.inventory, this.storage, inTown);

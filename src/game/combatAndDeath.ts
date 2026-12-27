@@ -1,5 +1,6 @@
 import type { PixelCamera } from '../engine/camera';
 import { tileToScreen } from '../engine/iso';
+import type { BuildingManager } from '../sim/buildings';
 import { ENEMY_DEFS, type EnemyManager } from '../sim/enemies';
 import type { PlayerInventory } from '../sim/inventory';
 import { getItemDef } from '../sim/items';
@@ -8,6 +9,7 @@ import {
   type DroppedPackRecord,
   type PlayerStats,
 } from '../sim/playerStats';
+import type { VillagerManager } from '../sim/villagers';
 import type { BuildingUi } from '../ui/buildingUi';
 import type { BuildMenuUi } from '../ui/buildMenuUi';
 import type { CraftingUi } from '../ui/craftingUi';
@@ -31,6 +33,8 @@ export interface CombatControllerDeps {
   inventory: PlayerInventory;
   playerStats: PlayerStats;
   enemies: EnemyManager;
+  villagers?: VillagerManager;
+  buildings?: BuildingManager;
   pickups: PickupSystem;
   scenes: SceneController;
   hud: () => PrototypeHud | null;
@@ -123,7 +127,9 @@ export function createCombatController(deps: CombatControllerDeps) {
         deps.world.syncDroppedPackVisuals(next);
       }
 
+      const playerHomeId = deps.villagers?.getPlayerHomeId(deps.buildings);
       const homeDoor =
+        (playerHomeId ? deps.world.doorways.find((d) => d.buildingId === playerHomeId) : undefined) ??
         deps.world.doorways.find((d) => d.interiorId === 'small-house') ??
         deps.world.doorways.find((d) => d.interiorId === 'large-tent') ??
         deps.world.doorways.find((d) => d.interiorId === 'camp-tent');

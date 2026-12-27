@@ -396,6 +396,10 @@ export function createInteractionController(deps: InteractionControllerDeps) {
           deps.craftingUi.openStation('forge');
           return;
         }
+        if (inst?.defId === 'infirmary' && inst.state === 'active' && inst.tier >= 1) {
+          deps.craftingUi.openStation('infirmary', inst.id);
+          return;
+        }
         if (inst?.defId === 'granary' && inst.state === 'active' && inst.tier >= 1) {
           const chest = deps.storage.ensureBuiltInChest(
             getGranaryChestId(inst.id),
@@ -520,26 +524,57 @@ export function createInteractionController(deps: InteractionControllerDeps) {
     }
 
     const activeInterior = deps.getActiveInterior();
+    const nearResident = activeInterior.findNearbyResident(deps.player.tx, deps.player.ty);
+    if (nearResident) {
+      deps.villageUi.openTalk(nearResident.id);
+      return;
+    }
     const nearby = activeInterior.findNearbyInteractable(deps.player.tx, deps.player.ty);
     if (!nearby) return;
+    const activeDoorway = deps.getActiveDoorway();
+    const isInPlayerFamilyHome = Boolean(
+      activeDoorway && activeDoorway.buildingId === deps.villagers.getPlayerHomeId(deps.buildings),
+    );
+    const hasSpouse = deps.villagers.getPlayerSpouse() !== null;
     if (nearby.action === 'exit') {
       deps.scenes.exitBuilding();
     } else if (nearby.action === 'open_pack') {
       deps.inventoryUi.setOpen(true);
     } else if (nearby.action === 'open_chest') {
-      const activeDoorway = deps.getActiveDoorway();
       const chestId = `interior-${activeDoorway?.buildingId ?? activeInterior.def.id}-chest`;
       const chest = deps.storage.ensureBuiltInChest(chestId, `${activeInterior.def.name} Chest`);
       deps.storageUi.openFor(chest.id);
     } else if (nearby.action === 'inspect_hearth') {
-      deps.inventoryUi.showToast('A warm stone hearth crackling softly inside your Highland home.');
+      if (isInPlayerFamilyHome && hasSpouse && deps.villagers.grantHearthsideBlessing()) {
+        deps.playerStats.setHearthBlessingActive(true);
+        const restored = deps.playerStats.heal(25);
+        deps.player.triggerHealFeedback(restored > 0 ? restored : 1);
+        deps.inventoryUi.showToast(
+          'Hearthside Blessing! (+2 ATK, +15% XP & gentle HP regen for 5 min beside your family hearth!)',
+        );
+      } else {
+        deps.inventoryUi.showToast('A warm stone hearth crackling softly inside your Highland home.');
+      }
     } else if (nearby.action === 'inspect_bed') {
+      let blessed = false;
+      if (isInPlayerFamilyHome && hasSpouse && deps.villagers.grantHearthsideBlessing()) {
+        deps.playerStats.setHearthBlessingActive(true);
+        blessed = true;
+      }
       if (deps.playerStats.isFullHp) {
-        deps.inventoryUi.showToast('Already feeling rested at full health!');
+        deps.inventoryUi.showToast(
+          blessed
+            ? 'Feeling refreshed & blessed by your family hearth! (+2 ATK, +15% XP, HP regen)'
+            : 'Already feeling rested at full health!',
+        );
       } else {
         const restored = deps.playerStats.fullHeal();
         deps.player.triggerHealFeedback(restored);
-        deps.inventoryUi.showToast(`Rested soundly — restored +${restored} HP!`);
+        deps.inventoryUi.showToast(
+          blessed
+            ? `Rested soundly — restored +${restored} HP & granted Hearthside Blessing!`
+            : `Rested soundly — restored +${restored} HP!`,
+        );
       }
     }
   };

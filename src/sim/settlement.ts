@@ -19,6 +19,7 @@ export interface SettlementMetrics {
   readonly residents: number;
   readonly workstations: number;
   readonly hasForge: boolean;
+  readonly hasInfirmary: boolean;
   readonly hasGranary: boolean;
   readonly defenses: number;
   readonly heavyDefenses: number; // watchtower + ballista_tower
@@ -185,6 +186,7 @@ export function evaluateSettlementProgress(
   let houses = 0;
   let workstations = 0;
   let hasForge = false;
+  let hasInfirmary = false;
   let hasGranary = false;
   let defenses = 0;
   let heavyDefenses = 0;
@@ -198,8 +200,9 @@ export function evaluateSettlementProgress(
     }
     completedBuildings++;
     if (BUILDING_DEFS[b.defId].category === 'housing') houses++;
-    if (b.defId === 'workbench' || b.defId === 'blacksmith_forge') workstations++;
+    if (b.defId === 'workbench' || b.defId === 'blacksmith_forge' || b.defId === 'infirmary') workstations++;
     if (b.defId === 'blacksmith_forge') hasForge = true;
+    if (b.defId === 'infirmary') hasInfirmary = true;
     if (b.defId === 'granary') hasGranary = true;
     if (isDefenseBuilding(b.defId)) {
       defenses++;
@@ -226,6 +229,7 @@ export function evaluateSettlementProgress(
     residents,
     workstations,
     hasForge,
+    hasInfirmary,
     hasGranary,
     defenses,
     heavyDefenses,

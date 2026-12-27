@@ -51,7 +51,7 @@
   - **Weapon Slot**: accepts any sword (`Frontier Short Sword` craftable at Workbench, `Tempered Iron Sword`, `Silver-Edged Highland Sword`, `Highland Steel Sword`). Formula: `4 + weaponATK + guardRank*2 + (stalwart_heart ? 3 : 0)`.
 - **Traits & Learn-by-Doing Role XP**: Unique trait affinities (*Sturdy Mason*, *Green Thumb*, *Keen Forester*, *Gentle Hands*, *Stalwart Heart*) + ranks (`Novice → Apprentice → Journeyman → Master`) earned through work.
 - **Social Foundations**: Male & Female Adult villagers with **`E` Talk**, **Item Gifting**, **Friendship Hearts (`0–5 ♥`)**, Roster cards (gender, stage, trait, HP, role ranks, task), live World Map icons (`Mining Underground` when inside caves), and full Save/Load persistence.
-- **Planned Expansion**: Essential specialist roles (e.g., **Village Healer** — without one, sickness can kill), NPC & player **marriage/children**, aging across M/F **`Baby → Child → Teenager → Adult`** (immortal adults for now), and **physical escortable/ambushable trade caravans** between towns.
+- **Planned Expansion**: NPC & player **marriage/children**, aging across M/F **`Baby → Child → Teenager → Adult`** (immortal adults for now), and **Guard Barracks / Guild Hall** specialist buildings. *(Village Infirmary & Healer role implemented — see §10.)*
 
 ## 4. Village Defense & Raids v1 (`src/sim/raids.ts`, `src/sim/buildings.ts`, `src/sim/enemies.ts`)
 - **Player-Built Fortifications** *(in `B` Build Menu, `category: 'defense'`, oriented `SE`/`SW` via `R` & flush tile-to-tile snapping)*:
@@ -150,3 +150,35 @@
 - **4th Coastal Port City — Saltmere** (*Harbor Master Callum*): rich in **Highland Ocean Cod**, **Silver Sea Bass**, **Salted Ocean Cod** (`+50 HP`), timber & wool; **Oakhaven** & **Saltmere** start with **`2` real Merchant Ships** (max `3`, built from surplus timber/iron/wool/coins) and built-in walkable **Harbor Piers**.
 - **Water Trade Routes (`transportMode: 'sea'`)**: `Oakhaven ↔ Saltmere` sail inter-city Merchant Ships along curved deep-water `buildOceanSeaRoute` sea lanes; players dispatch `50`-cap ships via **`Sail Ship`** buttons in **`Market [K]`** (NPC Traders load at Market Chest and launch straight down the sea lane, with optional `0–2` Marine escorts). Ships render with mast/stance pennant, whitecap wakes, Marine shield pips, dashed aqua Sea Lanes on **`M` World Map**, and **`Go Coast`** `F3` debug warp.
 - **Saltwater Ocean Fishing**: `6` deterministic coastal & deep-sea ripple spots per world yielding **Highland Ocean Cod**, **Silver Sea Bass**, **Highland Salmon**, and deep-sea **Silver Lake Pike**. *(Saltwater fish icons & `trade_ship` sprite are honest Guardrail-#5 `TEMP` placeholders pending 429 quota reset.)*
+
+## 10. Village Infirmary, Sickness & Healer Specialist Role (`src/sim/health.ts`, `src/sim/villagers.ts`, `src/sim/buildings.ts`)
+- **Village Infirmary (`infirmary`, `B` Build Menu, `category: 'workstation'`, `4×4`, `TEMP` mint-tinted `cottage_tier1.png` pending 429 quota reset)**:
+  - **Tier 1 (`Village Infirmary`)**: `260 HP`, `1` Healer loft bed (`shop_quarters`), `16` Timber + `12` Stone + `4` Woodland Mushroom + `4` Wild Berries (`12` hits), built-in **Apothecary Bench (`[E]`)**, **18-slot Medicine Cabinet** (Town Storage linked), **2 Triage Beds**, `+50%` faster Healer treatment, `-15%` town sickness risk.
+  - **Tier 2 (`Highland Apothecary Hall`)**: `360 HP`, `2` Apothecary loft beds, `20` Timber + `16` Stone + `4` Iron Ingot + `2` Highland Crystal (`16` hits), **4 Triage Beds**, `-35%` town sickness risk, **`+3.5 HP/s` villager / `+2.5 HP/s` hero aura**, and **idle Healers auto-brew Herbal Poultices** from Town Storage.
+- **3 Tiered Herbal Medicines** (`TEMP` icons reusing `icon_berries.png` / `icon_slime_gel.png` / `icon_highland_crystal.png` pending 429 quota reset; tradable on `Market [K]` pure scarcity exchange):
+  - **Highland Herbal Poultice** (`T1`, `+35 HP` player / `+45 HP` villager; Campfire `1×`, Infirmary `2×`): cures **Battle Wounds** & **Highland Fever**.
+  - **Apothecary Healing Salve** (`T2`, `+55 HP` / `+75 HP`; Infirmary cave-gel or farm-milk recipe): cures up to **Highland Chills**.
+  - **Highland Crystal Panacea** (`T3`, `+90 HP` / `+150 HP`; Infirmary crystal + silk + mushroom + milk): cures **Highland Blight**.
+- **Sickness, Post-Raid Injury & Contagion (`src/sim/health.ts`)**:
+  - Early-game safety: outbreaks only trigger with **`≥ 2` residents** during peace. Rain/Winter raise frequency (`1.25×`).
+  - Surviving raiders below `55%` HP risks **Battle Wounds** (`38%`). Contagious fevers/chills/blight spread to close neighbors unless resting/isolated at an Infirmary.
+  - Reaching `100%` ailment progression or `0 HP` is **permanently fatal** (drops equipped gear & records villager in Fallen Defenders). Lower-tier medicine stabilizes & slows severity (`-35%`, `25s` hold).
+- **`Healer` Specialist Duty & `Tend Sick & Wounded` Task Board Priority (`V`)**:
+  - Segmented duty toggle (`Civilian | Healer | Rancher | Trader | Fisher | Guard | Soldier`, emerald `+` crest). Healers fetch optimal medicine from Medicine Cabinets/Town Chests (never wasting T3 panacea on T1 fever), perform bare-handed triage stabilization when out of stock, earn `roleSkills.healer` XP (`Novice → Master`: triage speed, HP restore, `10–40%` save-dose chance, `+0–90s` immunity, T1 auto-brew at Master), and auto-brew poultices at T2.
+  - Afflicted villagers render sickly olive tint, pulsing overhead cross, sickness progress bar, `M` World Map halo, clickable HUD alert pill, direct **`Treat:`** buttons in Talk modal (plus medicine gifting), and `F3` **`+Sickness`** debug button. Full `ailment`, `immunityTimerSec`, `sicknessTimerSec`, and `taskPriorities.heal` persist in delta JSON Save/Load.
+
+## 11. Player Marriage, Family & Children v1 (`src/sim/family.ts`, `src/sim/villagers.ts`, `src/world/interiorScene.ts`)
+- **Highland Promise Ring (`wedding_ring`)**: Crafted at **Craftsman's Workbench** or **Blacksmith Forge** (`1` Gold Ingot + `1` Silver Ingot; `TEMP` reusing `icon_gold_ingot.png` pending 429 quota reset).
+- **Home Ownership & Courtship**:
+  - Claim any vacant completed **Small House (`3` beds)** or **Family Homestead (`5` beds)** via the Building UI **`HOUSEHOLD`** card (`Claim as Your Family Home`). Claimed homes are protected from demolition and reserve `1` bed for the player (`findOpenBedForSingle` keeps strangers out). Defeat respawns prioritize the player's claimed Family Home.
+  - Proposing marriage (`E` Talk → **`Propose Marriage`** or gifting a Promise Ring) requires: unmarried adult resident outside the player's immediate family, **`4+` Hearts (`80+` friendship)**, **`1×` Highland Promise Ring**, and an available/claimed private **Family Home**. High-friendship (`4+♥`) unmarried villagers are protected from automatic NPC-to-NPC elopement.
+- **Spouse Perks & Companion**:
+  - Overhead heart crest (overworld & interior), rose-gold `M` World Map marker (`Your Spouse`), and clickable HUD family pill.
+  - **`Adventure Together (Follow)`** toggles companion AI (`spouse_follow`) following the player on the overworld and fighting nearby threats alongside them.
+  - **Care Package** (`180s` cooldown): spouse gifts trait/context-aware meals or Herbal Poultices (`Root Stew`, `Berry Tart`, `Roasted Meat`, `Highland Omelet`, `Highland Cheese`, `Herbal Poultice`).
+  - **Hearthside Blessing** (`5 min`): granted on wedding day or by interacting with the **Hearth / Bed** inside your claimed Family Home (`+2 ATK`, `+15% XP`, `+1.0 HP/s` gentle regen).
+- **Children, Aging & Mentorship**:
+  - Open beds in the shared Family Home allow welcoming children with **custom sanitized names** and **Boy / Girl / Random** gender (`Baby → Child → Teenager → Adult`). Babies & children shelter at home during raids (excluded from raider targeting) and age automatically.
+  - **Mentorship Focus** (`Build / Farm / Heal / Herd / Trade / Fish / Wood / Guard`): player children earn **`+6` role XP every `20s`** through `Child` & `Teenager` stages (plus inline Rename in Talk modal & growth progress bars in `Town [V]`). Close-relative marriage checks (`areCloseRelatives`) protect family trees and grandchildren surface in the Family card.
+- **Interior Family Presence**: Entering a **Small House** renders residents living there (spouse & children, excluding anyone away on caravans or following you) in fixed non-colliding indoor slots with `[E]` Talk prompts.
+- **Debug & Save/Load**: `F3` **`+Family`** button prepares a Small House, `5♥` resident, Promise Ring & Stew for 1-click testing. Full `playerFamily` state, `ownedHouseId`, `parentIds`, and `mentorshipFocus` persist in delta JSON Save/Load.

@@ -55,6 +55,8 @@ export const SPRITE_PATHS = {
   spikeTrap: '/assets/sprites/spike_trap.png',
   guardPost: '/assets/sprites/guard_post.png',
   blacksmithForge: '/assets/sprites/workshop_tier0.png',
+  // TEMP: dedicated infirmary sprite pending 429 quota reset
+  infirmary: '/assets/sprites/cottage_tier1.png',
   // TEMP: dedicated livestock shelter sprites pending image-generator quota reset
   chickenCoop: '/assets/sprites/workshop_tier0.png',
   livestockBarn: '/assets/sprites/cottage_tier1.png',

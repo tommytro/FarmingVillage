@@ -1,10 +1,28 @@
-import { Container, Graphics, Sprite } from 'pixi.js';
+import { Container, Graphics, Sprite, type Texture } from 'pixi.js';
 import type { FacingDir } from '../art/playerSprites';
 import { buildSpriteTextureFromImage, type RawImageAtlas, type SpriteKey } from '../art/spriteLoader';
 import type { CameraBounds } from '../engine/camera';
 import { isoDepth, tileToScreen } from '../engine/iso';
 import { PALETTE } from '../engine/palette';
 import { PixelBuffer } from '../engine/pixelCanvas';
+import type { VillagerGender, VillagerLifeStage } from '../sim/villagers';
+
+export interface InteriorResidentDisplay {
+  id: string;
+  name: string;
+  gender: VillagerGender;
+  lifeStage: VillagerLifeStage;
+  tintHex: number;
+  isPlayerSpouse: boolean;
+  isPlayerChild: boolean;
+}
+
+const SMALL_HOUSE_RESIDENT_SLOTS: readonly { tx: number; ty: number }[] = [
+  { tx: 3.45, ty: 2.15 },
+  { tx: 2.85, ty: 2.65 },
+  { tx: 3.15, ty: 3.75 },
+  { tx: 4.15, ty: 4.05 },
+];
 
 /** Shared minimal movement/collision contract implemented by both WorldMap and InteriorScene */
 export interface WalkableWorld {
@@ -258,12 +276,24 @@ export class InteriorScene implements WalkableWorld {
   readonly cameraBounds: CameraBounds;
 
   private readonly debugLayer = new Graphics();
+  private readonly residentOverlayGfx = new Graphics();
+  private readonly residentTextures: Record<VillagerGender, Texture>;
+  private readonly residentVisuals = new Map<string, Sprite>();
+  private renderedResidents: Array<{ info: InteriorResidentDisplay; tx: number; ty: number }> = [];
   private readonly warmGlow: Sprite;
   showDebugHitboxes = false;
 
   constructor(atlas: RawImageAtlas, def: InteriorRoomDef) {
     this.def = def;
     this.objectLayer.sortableChildren = true;
+    this.residentTextures = {
+      female: buildSpriteTextureFromImage(atlas.villagerFemaleSE, {
+        shadow: { rx: 9.5, ry: 4.2, offsetX: 0, offsetY: -1, alpha: 0.32 },
+      }),
+      male: buildSpriteTextureFromImage(atlas.villagerMaleSE, {
+        shadow: { rx: 10, ry: 4.5, offsetX: 0, offsetY: -1, alpha: 0.32 },
+      }),
+    };
 
     const roomTex = buildSpriteTextureFromImage(atlas[def.textureKey]);
     const roomSprite = new Sprite(roomTex);
@@ -281,6 +311,8 @@ export class InteriorScene implements WalkableWorld {
     this.root.addChild(roomSprite);
     this.root.addChild(this.objectLayer);
     this.debugLayer.zIndex = 1000000;
+    this.residentOverlayGfx.zIndex = 999996;
+    this.objectLayer.addChild(this.residentOverlayGfx);
     this.objectLayer.addChild(this.debugLayer);
 
     // Center camera snugly on the isometric interior cutaway (shifted slightly up to clear the bottom Quickbar!)
@@ -318,6 +350,88 @@ export class InteriorScene implements WalkableWorld {
     }
 
     return { tx, ty };
+  }
+
+  syncResidents(
+    residents: readonly InteriorResidentDisplay[],
+    playerTx: number,
+    playerTy: number,
+    timeSec: number,
+  ): void {
+    this.residentOverlayGfx.clear();
+    const list = this.def.id === 'small-house' ? residents.slice(0, SMALL_HOUSE_RESIDENT_SLOTS.length) : [];
+    const activeIds = new Set(list.map((r) => r.id));
+    for (const [id, spr] of this.residentVisuals) {
+      if (!activeIds.has(id)) {
+        spr.removeFromParent();
+        spr.destroy();
+        this.residentVisuals.delete(id);
+      }
+    }
+    this.renderedResidents = [];
+    for (let i = 0; i < list.length; i++) {
+      const info = list[i];
+      const slot = SMALL_HOUSE_RESIDENT_SLOTS[i];
+      let spr = this.residentVisuals.get(info.id);
+      if (!spr) {
+        spr = new Sprite(this.residentTextures[info.gender]);
+        spr.anchor.set(0.5, 0.84);
+        this.objectLayer.addChild(spr);
+        this.residentVisuals.set(info.id, spr);
+      }
+      spr.texture = this.residentTextures[info.gender];
+      const stageScale =
+        info.lifeStage === 'baby' ? 0.58 : info.lifeStage === 'child' ? 0.72 : info.lifeStage === 'teenager' ? 0.86 : 1.0;
+      const faceLeft = playerTx < slot.tx;
+      spr.scale.set(faceLeft ? -stageScale : stageScale, stageScale);
+      spr.tint = info.tintHex !== 0xffffff ? info.tintHex : 0xffffff;
+      const pos = tileToScreen(slot.tx, slot.ty, 0);
+      const bob = Math.sin(timeSec * 2.2 + i * 1.3) * 0.5;
+      spr.x = Math.round(pos.x);
+      spr.y = Math.round(pos.y - bob);
+      spr.zIndex = isoDepth(slot.tx, slot.ty, 0, 18);
+      this.renderedResidents.push({ info, tx: slot.tx, ty: slot.ty });
+
+      const headY = Math.round(pos.y - 46 * stageScale);
+      if (info.isPlayerSpouse) {
+        const cx = Math.round(pos.x);
+        const cy = headY - 4;
+        this.residentOverlayGfx.rect(cx - 4, cy - 3, 8, 6).fill({ color: PALETTE.ink });
+        this.residentOverlayGfx.rect(cx - 3, cy - 2, 2, 2).fill({ color: 0xc24a44 });
+        this.residentOverlayGfx.rect(cx + 1, cy - 2, 2, 2).fill({ color: 0xc24a44 });
+        this.residentOverlayGfx.rect(cx - 2, cy, 4, 2).fill({ color: 0xc24a44 });
+        this.residentOverlayGfx.rect(cx - 1, cy + 2, 2, 1).fill({ color: 0xc24a44 });
+        this.residentOverlayGfx.rect(cx - 2, cy - 2, 1, 1).fill({ color: PALETTE.amberBase });
+      } else if (info.isPlayerChild) {
+        const cx = Math.round(pos.x);
+        const cy = headY - 4;
+        this.residentOverlayGfx
+          .poly([cx, cy - 4, cx + 4, cy, cx, cy + 4, cx - 4, cy])
+          .fill({ color: PALETTE.ink });
+        this.residentOverlayGfx
+          .poly([cx, cy - 2, cx + 2, cy, cx, cy + 2, cx - 2, cy])
+          .fill({ color: PALETTE.amberBase });
+      }
+      if (this.showDebugHitboxes) {
+        this.residentOverlayGfx
+          .ellipse(Math.round(pos.x), Math.round(pos.y), 9, 4.5)
+          .stroke({ color: 0x62d4ff, width: 1, alpha: 0.9 });
+      }
+    }
+    void playerTy;
+  }
+
+  findNearbyResident(tx: number, ty: number, radius = 0.95): InteriorResidentDisplay | null {
+    let best: InteriorResidentDisplay | null = null;
+    let bestD = radius;
+    for (const r of this.renderedResidents) {
+      const d = Math.hypot(tx - r.tx, ty - r.ty);
+      if (d <= bestD) {
+        bestD = d;
+        best = r.info;
+      }
+    }
+    return best;
   }
 
   findNearbyInteractable(tx: number, ty: number): InteriorInteractable | null {
