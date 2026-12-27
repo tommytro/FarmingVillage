@@ -555,7 +555,10 @@ export class PrototypeHud {
       const s = Math.floor(blessingSec % 60);
       parts.push(`Hearth Blessing ${m}:${String(s).padStart(2, '0')}`);
     }
-    this.familyPillEl.textContent = parts.join(' · ');
+    const nextText = parts.join(' · ');
+    if (this.familyPillEl.textContent !== nextText) {
+      this.familyPillEl.textContent = nextText;
+    }
     this.familyPillEl.classList.toggle('blessed', blessingSec > 0);
   }
 
@@ -566,7 +569,10 @@ export class PrototypeHud {
     }
     this.healthAlertPillEl.classList.remove('hidden');
     this.healthAlertPillEl.classList.toggle('critical', criticalCount > 0);
-    this.healthAlertPillEl.textContent = `⚕ ${sickCount} Sick/Wounded${criticalCount > 0 ? ' (Critical!)' : ''} · Open Town [V]`;
+    const nextAlert = `⚕ ${sickCount} Sick/Wounded${criticalCount > 0 ? ' (Critical!)' : ''} · Open Town [V]`;
+    if (this.healthAlertPillEl.textContent !== nextAlert) {
+      this.healthAlertPillEl.textContent = nextAlert;
+    }
   }
 
   updateRaidBanner(snap: RaidHudSnapshot): void {

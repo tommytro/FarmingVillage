@@ -247,8 +247,9 @@ export class WorldMap implements WalkableWorld {
         const t = i / steps;
         const tx = Math.round(x0 + (x1 - x0) * t);
         const ty = Math.round(y0 + (y1 - y0) * t);
-        for (let oy = -halfWidth; oy <= halfWidth; oy++) {
-          for (let ox = -halfWidth; ox <= halfWidth; ox++) {
+        const r = Math.ceil(halfWidth);
+        for (let oy = -r; oy <= r; oy++) {
+          for (let ox = -r; ox <= r; ox++) {
             const nx = tx + ox;
             const ny = ty + oy;
             if (nx >= 2 && ny >= 2 && nx < this.width - 2 && ny < this.height - 2) {

@@ -29,6 +29,21 @@ export class InputManager {
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
+    const target = (e.target ?? document.activeElement) as HTMLElement | null;
+    const isEditing = Boolean(
+      target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable),
+    );
+    if (isEditing) {
+      if (e.code === 'Escape') {
+        target?.blur();
+      }
+      return;
+    }
+
     const code = e.code;
     if (
       code === 'ArrowUp' ||

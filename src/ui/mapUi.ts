@@ -208,6 +208,7 @@ export class MapUi {
       <div class="inv-section-label">Map Key</div>
       <div class="map-legend-grid">
         <span><i class="map-dot dot-hero"></i> You</span>
+        <span><i class="map-dot dot-family"></i> Family</span>
         <span><i class="map-dot dot-villager"></i> Villager</span>
         <span><i class="map-dot dot-bld"></i> Building</span>
         <span><i class="map-dot dot-chest"></i> Chest</span>

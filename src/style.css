@@ -2705,6 +2705,20 @@ body {
 }
 
 /* Player Marriage, Family & Children UI */
+.hud-health-alert-pill.hidden,
+.hud-family-pill.hidden {
+  display: none;
+}
+
+.village-modal-header .pixel-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.map-dot.dot-family {
+  background: #f28c8c;
+}
+
 .hud-family-pill {
   align-self: flex-start;
   padding: 3px 8px;

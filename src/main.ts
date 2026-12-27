@@ -474,20 +474,25 @@ async function bootstrap(): Promise<void> {
       // 3. Ensure at least one completed Small House exists nearby
       let house = buildings.getAll().find((b) => b.defId === 'small_house' && b.tier >= 1 && b.state !== 'building' && b.state !== 'supplying');
       if (!house) {
-        const spots = [
-          { tx: Math.round(TOWN_CENTER_TX + 4), ty: Math.round(TOWN_CENTER_TY - 4) },
-          { tx: Math.round(TOWN_CENTER_TX - 6), ty: Math.round(TOWN_CENTER_TY + 3) },
-          { tx: Math.round(TOWN_CENTER_TX + 5), ty: Math.round(TOWN_CENTER_TY + 2) },
-        ];
         let placed = null;
-        for (const sp of spots) {
-          if (world.validatePlanPlacement('small_house', sp.tx, sp.ty, player.tx, player.ty, buildings, farm, 'SE').valid) {
-            placed = buildings.placePlan('small_house', sp.tx, sp.ty, 'SE');
-            break;
+        outer: for (let r = 3; r <= 14; r++) {
+          for (let dy = -r; dy <= r; dy++) {
+            for (let dx = -r; dx <= r; dx++) {
+              if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+              const tx = Math.round(TOWN_CENTER_TX + dx);
+              const ty = Math.round(TOWN_CENTER_TY + dy);
+              for (const facing of ['SE', 'SW'] as const) {
+                if (world.validatePlanPlacement('small_house', tx, ty, tx, ty, buildings, farm, facing).valid) {
+                  placed = buildings.placePlan('small_house', tx, ty, facing);
+                  break outer;
+                }
+              }
+            }
           }
         }
         if (!placed) {
-          placed = buildings.placePlan('small_house', Math.round(TOWN_CENTER_TX + 4), Math.round(TOWN_CENTER_TY - 3), 'SE');
+          inventoryUi.showToast('No dry clear 4×4 plot found near camp for the debug Small House.');
+          return;
         }
         placed.tier = 1;
         placed.state = 'active';
@@ -1516,6 +1521,18 @@ async function bootstrap(): Promise<void> {
         player.boating = false;
       }
       fishing.cancelFishing();
+      if (inventoryUi.isOpen) inventoryUi.setOpen(false);
+      if (buildingUi.isOpen) buildingUi.close();
+      if (buildMenuUi.isMenuOpen) buildMenuUi.setMenuOpen(false);
+      if (storageUi.isOpen) storageUi.close();
+      if (craftingUi.isOpen) craftingUi.close();
+      if (mapUi.isOpen) mapUi.setOpen(false);
+      if (villageUi.isOpen) villageUi.close();
+      if (diplomacyUi.isOpen) diplomacyUi.close();
+      if (livestockUi.isOpen) livestockUi.close();
+      if (skillTreeUi.isOpen) skillTreeUi.close();
+      if (placementDefId) exitPlacementMode();
+      syncUiBlocking();
     },
   });
   const { caveScenes, enterBuilding, enterCave, exitCave } = scenes;

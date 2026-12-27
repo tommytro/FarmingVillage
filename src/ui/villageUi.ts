@@ -147,13 +147,21 @@ export class VillageUi {
       if (e.target === this.talkModal) this.close();
     });
 
+    const shouldSkipModalRefresh = (modal: HTMLDivElement): boolean => {
+      const ae = document.activeElement as HTMLElement | null;
+      if (ae && modal.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT' || ae.tagName === 'TEXTAREA')) {
+        return true;
+      }
+      return Boolean(modal.querySelector('button:active'));
+    };
+
     this.villagers.subscribe(() => {
-      if (this.boardOpen) this.renderBoard();
-      if (this.talkingVillagerId) this.renderTalk();
+      if (this.boardOpen && !shouldSkipModalRefresh(this.boardModal)) this.renderBoard();
+      if (this.talkingVillagerId && !shouldSkipModalRefresh(this.talkModal)) this.renderTalk();
     });
     this.buildings.subscribe(() => {
-      if (this.boardOpen) this.renderBoard();
-      if (this.talkingVillagerId) this.renderTalk();
+      if (this.boardOpen && !shouldSkipModalRefresh(this.boardModal)) this.renderBoard();
+      if (this.talkingVillagerId && !shouldSkipModalRefresh(this.talkModal)) this.renderTalk();
     });
   }
 
@@ -309,8 +317,8 @@ export class VillageUi {
       ${
         homeInst && homeInfo && homeOcc < homeInfo.beds
           ? `<div class="family-child-form">
-              <input type="text" class="family-name-input" id="fam-child-name" maxlength="18" placeholder="Child name (optional)" />
-              <select class="family-gender-select" id="fam-child-gender">
+              <input type="text" class="family-name-input" id="fam-child-name" name="childName" maxlength="18" placeholder="Child name (optional)" />
+              <select class="family-gender-select" id="fam-child-gender" name="childGender">
                 <option value="random">Random</option>
                 <option value="female">Girl</option>
                 <option value="male">Boy</option>
@@ -709,7 +717,7 @@ export class VillageUi {
                       .join('')}
                   </div>
                   <div class="villager-equip-box">
-                    <div class="villager-equip-head">${isPlayerSpouse ? '♥ YOUR SPOUSE &amp; FAMILY' : 'FAMILY &amp; HOME'}</div>
+                    <div class="villager-equip-head">${isPlayerSpouse ? '♥ YOUR SPOUSE &amp; FAMILY' : !playerAlreadyMarried && !isPlayersChild && !spouse ? 'COURT &amp; MARRY · FAMILY &amp; HOME' : 'FAMILY &amp; HOME'}</div>
                     ${
                       isPlayerSpouse
                         ? `<div class="villager-family-row">
@@ -722,8 +730,8 @@ export class VillageUi {
                           ${
                             homeInst && homeInfo && homeOccupants < homeInfo.beds
                               ? `<div class="family-child-form">
-                                  <input type="text" class="family-name-input" id="talk-child-name" maxlength="18" placeholder="Child name (optional)" />
-                                  <select class="family-gender-select" id="talk-child-gender">
+                                  <input type="text" class="family-name-input" id="talk-child-name" name="childName" maxlength="18" placeholder="Child name (optional)" />
+                                  <select class="family-gender-select" id="talk-child-gender" name="childGender">
                                     <option value="random">Random</option>
                                     <option value="female">Girl</option>
                                     <option value="male">Boy</option>
@@ -773,7 +781,7 @@ export class VillageUi {
                       ? `<div class="villager-equip-box">
                           <div class="villager-equip-head">★ YOUR CHILD (Parents: You &amp; ${this.escapeAttr(otherParent?.name ?? 'Family')})</div>
                           <div class="family-child-form">
-                            <input type="text" class="family-name-input" id="talk-rename-input" maxlength="18" value="${this.escapeAttr(v.name)}" />
+                            <input type="text" class="family-name-input" id="talk-rename-input" name="renameChild" maxlength="18" value="${this.escapeAttr(v.name)}" />
                             <button type="button" class="pixel-btn" id="talk-rename-btn">Rename</button>
                           </div>
                         </div>`
@@ -800,7 +808,7 @@ export class VillageUi {
                              ).join('')}
                            </div>
                            <div class="family-child-form">
-                             <input type="text" class="family-name-input" id="talk-rename-input" maxlength="18" value="${this.escapeAttr(v.name)}" />
+                             <input type="text" class="family-name-input" id="talk-rename-input" name="renameChild" maxlength="18" value="${this.escapeAttr(v.name)}" />
                              <button type="button" class="pixel-btn" id="talk-rename-btn">Rename</button>
                            </div>`
                         : ''

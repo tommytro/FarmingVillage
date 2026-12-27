@@ -1999,7 +1999,9 @@ export class VillagerManager {
     const idx = this.villagers.findIndex((v) => v.id === villagerId);
     if (idx < 0 || amount <= 0) return { applied: 0, killed: false, droppedEquipment: [] };
     const v = this.villagers[idx];
-    if (v.status === 'captive') return { applied: 0, killed: false, droppedEquipment: [] };
+    if (v.status === 'captive' || v.lifeStage === 'baby' || v.lifeStage === 'child') {
+      return { applied: 0, killed: false, droppedEquipment: [] };
+    }
     const { defense } = getVillagerCombatStats(v);
     const dmg = Math.max(1, Math.round(amount * (1 - defense / 100)));
     const prev = v.hp;
@@ -2222,6 +2224,8 @@ export class VillagerManager {
             const eligible = permanentResidents.filter(
               (r) =>
                 !r.ailment &&
+                r.lifeStage !== 'baby' &&
+                r.lifeStage !== 'child' &&
                 r.immunityTimerSec <= 0 &&
                 r.activity !== 'trade_caravan' &&
                 r.activity !== 'trade_escort' &&
