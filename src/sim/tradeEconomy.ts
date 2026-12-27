@@ -1,4 +1,5 @@
 import type { ItemId } from './items';
+import type { LivestockSpecies } from './livestock';
 import type { CityId, NeighborCitySpec, TilePoint } from './worldgen/types';
 
 /**
@@ -63,12 +64,27 @@ export const DONKEY_SPEED_MULT = 1.15;
 export const MAX_CITY_STOCK_PER_ITEM = 120;
 export const MAX_OPEN_REQUESTS_PER_CITY = 3;
 
+export const CITY_LIVESTOCK_SPECIES: readonly LivestockSpecies[] = ['chicken', 'sheep', 'cow', 'donkey', 'horse'];
+/** Identical neutral base fee for EVERY livestock species — zero rarity weighting! */
+export const BASE_LIVESTOCK_SCARCITY_FEE = 45;
+export const MAX_CITY_HERD_PER_SPECIES = 16;
+export const MIN_CITY_CARTS = 1;
+export const MAX_CITY_CARTS = 5;
+export const CITY_CART_BUILD_COST = {
+  timber_log: 10,
+  iron_ingot: 2,
+  wild_hide: 2,
+  coins: 35,
+} as const;
+
 export type ScarcityLabel = 'Vast Surplus' | 'Abundant' | 'Balanced' | 'Tight' | 'Scarce' | 'Critical';
 
 export interface CityEconomyState {
   cityId: CityId;
   stock: Partial<Record<ItemId, number>>;
   reserveTargets: Partial<Record<ItemId, number>>;
+  herds: Record<LivestockSpecies, number>;
+  herdReserveTargets: Record<LivestockSpecies, number>;
   coins: number;
   cartsTotal: number;
   cycleCount: number;
@@ -175,6 +191,8 @@ interface CityEconomyTemplate {
   readonly cartsTotal: number;
   readonly stock: Partial<Record<ItemId, number>>;
   readonly reserveTargets: Partial<Record<ItemId, number>>;
+  readonly herds: Record<LivestockSpecies, number>;
+  readonly herdReserveTargets: Record<LivestockSpecies, number>;
   readonly production: ReadonlyArray<{ itemId: ItemId; amount: number; everyCycles?: number }>;
   readonly refinements: ReadonlyArray<{
     inputs: ReadonlyArray<{ itemId: ItemId; amount: number }>;
@@ -187,6 +205,8 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
   oakhaven: {
     coins: 260,
     cartsTotal: 2,
+    herds: { chicken: 7, sheep: 4, cow: 5, donkey: 4, horse: 2 },
+    herdReserveTargets: { chicken: 3, sheep: 2, cow: 2, donkey: 2, horse: 2 },
     stock: {
       timber_log: 54,
       wheat: 46,
@@ -231,7 +251,6 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       { itemId: 'turnip_seed', amount: 2 },
       { itemId: 'wheat_seed', amount: 2 },
       { itemId: 'carrot_seed', amount: 1, everyCycles: 2 },
-      { itemId: 'fresh_egg', amount: 3 },
     ],
     refinements: [
       {
@@ -252,6 +271,10 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
         ],
         output: { itemId: 'animal_feed', amount: 2 },
       },
+      {
+        inputs: [{ itemId: 'fresh_milk', amount: 2 }],
+        output: { itemId: 'highland_cheese', amount: 1 },
+      },
     ],
     consumption: [
       { itemId: 'timber_log', amount: 2 },
@@ -264,6 +287,8 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
   ironhold: {
     coins: 300,
     cartsTotal: 2,
+    herds: { chicken: 2, sheep: 2, cow: 1, donkey: 6, horse: 2 },
+    herdReserveTargets: { chicken: 2, sheep: 2, cow: 2, donkey: 3, horse: 2 },
     stock: {
       rough_stone: 58,
       iron_ore: 48,
@@ -335,6 +360,8 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
   thornwatch: {
     coins: 240,
     cartsTotal: 2,
+    herds: { chicken: 2, sheep: 6, cow: 2, donkey: 2, horse: 6 },
+    herdReserveTargets: { chicken: 2, sheep: 3, cow: 2, donkey: 2, horse: 3 },
     stock: {
       wild_hide: 52,
       raw_meat: 40,
@@ -367,7 +394,6 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       { itemId: 'wild_hide', amount: 5 },
       { itemId: 'raw_meat', amount: 4 },
       { itemId: 'timber_log', amount: 4 },
-      { itemId: 'wool_fleece', amount: 3 },
       { itemId: 'highland_crystal', amount: 2, everyCycles: 2 },
     ],
     refinements: [
@@ -395,10 +421,40 @@ export function createInitialCityEconomy(cityId: CityId): CityEconomyState {
     cityId,
     stock: { ...tpl.stock },
     reserveTargets: { ...tpl.reserveTargets },
+    herds: { ...tpl.herds },
+    herdReserveTargets: { ...tpl.herdReserveTargets },
     coins: tpl.coins,
     cartsTotal: tpl.cartsTotal,
     cycleCount: 0,
   };
+}
+
+export function getCityHerd(city: CityEconomyState, species: LivestockSpecies): number {
+  return Math.max(0, Math.floor(city.herds?.[species] ?? 0));
+}
+
+export function getCityHerdReserve(city: CityEconomyState, species: LivestockSpecies): number {
+  return Math.max(0, Math.floor(city.herdReserveTargets?.[species] ?? 0));
+}
+
+export function getCityHerdAvailableForTrade(city: CityEconomyState, species: LivestockSpecies): number {
+  return Math.max(0, getCityHerd(city, species) - getCityHerdReserve(city, species));
+}
+
+export function addCityHerd(city: CityEconomyState, species: LivestockSpecies, count: number): number {
+  if (count <= 0) return 0;
+  const cur = getCityHerd(city, species);
+  const next = Math.min(MAX_CITY_HERD_PER_SPECIES, cur + Math.floor(count));
+  city.herds[species] = next;
+  return next - cur;
+}
+
+export function takeCityHerd(city: CityEconomyState, species: LivestockSpecies, count: number): number {
+  if (count <= 0) return 0;
+  const cur = getCityHerd(city, species);
+  const taken = Math.min(cur, Math.floor(count));
+  city.herds[species] = cur - taken;
+  return taken;
 }
 
 export function getCityStock(city: CityEconomyState, itemId: ItemId): number {
@@ -432,10 +488,12 @@ export function takeCityStock(city: CityEconomyState, itemId: ItemId, amount: nu
 }
 
 /**
- * Advances real production, input-gated refinement, and consumption for every city economy.
+ * Advances real production, herd-driven produce, input-gated refinement, consumption,
+ * feed-gated herd breeding, and dynamic cart construction for every city economy.
  * Refinements ONLY run when all real input items are present in `city.stock`.
  */
-export function tickCityEconomyCycle(cities: Iterable<CityEconomyState>): void {
+export function tickCityEconomyCycle(cities: Iterable<CityEconomyState>): string[] {
+  const notices: string[] = [];
   for (const city of cities) {
     const tpl = CITY_ECONOMY_TEMPLATES[city.cityId];
     if (!tpl) continue;
@@ -447,7 +505,15 @@ export function tickCityEconomyCycle(cities: Iterable<CityEconomyState>): void {
       addCityStock(city, prod.itemId, prod.amount);
     }
 
-    // 2. Real input-gated refinement (e.g. Iron Ore + Timber -> Iron Ingot)
+    // 1b. Real herd-driven produce (runs before refinements so cows' fresh_milk feeds cheese pressing)
+    const chickens = getCityHerd(city, 'chicken');
+    if (chickens >= 1) addCityStock(city, 'fresh_egg', Math.min(4, Math.ceil(chickens / 2)));
+    const sheep = getCityHerd(city, 'sheep');
+    if (sheep >= 1) addCityStock(city, 'wool_fleece', Math.min(4, Math.ceil(sheep / 2)));
+    const cows = getCityHerd(city, 'cow');
+    if (cows >= 1) addCityStock(city, 'fresh_milk', Math.min(3, Math.ceil(cows / 2)));
+
+    // 2. Real input-gated refinement (e.g. Iron Ore + Timber -> Iron Ingot, Fresh Milk -> Cheese)
     for (const ref of tpl.refinements) {
       const canRun = ref.inputs.every((inp) => getCityStock(city, inp.itemId) >= inp.amount);
       if (!canRun) continue;
@@ -462,6 +528,50 @@ export function tickCityEconomyCycle(cities: Iterable<CityEconomyState>): void {
       takeCityStock(city, cons.itemId, cons.amount);
     }
 
+    // 4. Feed-gated city herd breeding (every 3 cycles, at most 1 species per city)
+    if (city.cycleCount % 3 === 0) {
+      const candidates = CITY_LIVESTOCK_SPECIES.map((species) => {
+        const herd = getCityHerd(city, species);
+        const reserve = getCityHerdReserve(city, species);
+        return { species, herd, reserve, surplus: herd - reserve };
+      })
+        .filter((c) => c.herd >= 2 && c.herd < MAX_CITY_HERD_PER_SPECIES)
+        .sort((a, b) => a.surplus - b.surplus);
+      if (candidates.length > 0) {
+        let fed = false;
+        if (getCityStock(city, 'animal_feed') >= 1) {
+          takeCityStock(city, 'animal_feed', 1);
+          fed = true;
+        } else if (getCityStock(city, 'wheat') >= 2) {
+          takeCityStock(city, 'wheat', 2);
+          fed = true;
+        }
+        if (fed) {
+          addCityHerd(city, candidates[0].species, 1);
+        }
+      }
+    }
+
+    // 5. Dynamic cart fleet construction from real surplus materials, coins, and draft animals
+    if (city.cycleCount % 2 === 0 && city.cartsTotal < MAX_CITY_CARTS) {
+      const draftTotal = getCityHerd(city, 'donkey') + getCityHerd(city, 'horse');
+      if (
+        draftTotal >= city.cartsTotal + 1 &&
+        city.coins >= 120 &&
+        getCityStock(city, 'timber_log') >= CITY_CART_BUILD_COST.timber_log + 4 &&
+        getCityStock(city, 'iron_ingot') >= CITY_CART_BUILD_COST.iron_ingot &&
+        getCityStock(city, 'wild_hide') >= CITY_CART_BUILD_COST.wild_hide
+      ) {
+        takeCityStock(city, 'timber_log', CITY_CART_BUILD_COST.timber_log);
+        takeCityStock(city, 'iron_ingot', CITY_CART_BUILD_COST.iron_ingot);
+        takeCityStock(city, 'wild_hide', CITY_CART_BUILD_COST.wild_hide);
+        city.coins -= CITY_CART_BUILD_COST.coins;
+        city.cartsTotal += 1;
+        const label = city.cityId.charAt(0).toUpperCase() + city.cityId.slice(1);
+        notices.push(`${label} constructed Trade Cart #${city.cartsTotal} from surplus timber, iron, and hides.`);
+      }
+    }
+
     // Gentle civic coin circulation so cities stay liquid without printing runaway wealth
     if (city.coins < 120) {
       city.coins = Math.min(180, city.coins + 8);
@@ -469,6 +579,7 @@ export function tickCityEconomyCycle(cities: Iterable<CityEconomyState>): void {
       city.coins += 2;
     }
   }
+  return notices;
 }
 
 export function getRequestRemaining(req: MarketRequest): number {
@@ -589,6 +700,75 @@ export function computeScarcityQuote(
     mode === 'buy_from_city'
       ? `Local surplus: ${surplus} (stock ${stock} / reserve ${reserve}) · Regional surplus: ${regionalSurplus} vs demand: ${regionalDemand}`
       : `City stock: ${stock} / reserve ${reserve} · Regional surplus: ${regionalSurplus} vs demand: ${regionalDemand}`;
+
+  return {
+    unitFee,
+    scarcityLabel,
+    scarcityMult: Math.round(rawMult * 100) / 100,
+    regionalSurplus,
+    regionalDemand,
+    explanation,
+  };
+}
+
+/**
+ * Pure scarcity-based unit Coin fee for buying or selling city livestock (ZERO rarity weighting!).
+ * Two different species with identical herd/reserve and regional supply/demand produce the exact same fee.
+ */
+export function computeLivestockScarcityQuote(
+  species: LivestockSpecies,
+  targetCity: CityEconomyState,
+  allCities: readonly CityEconomyState[],
+  mode: 'buy_from_city' | 'sell_to_city',
+  discountBonus = 0,
+): ScarcityQuote {
+  const herd = getCityHerd(targetCity, species);
+  const reserve = getCityHerdReserve(targetCity, species);
+  const surplus = Math.max(0, herd - reserve);
+
+  let localMult: number;
+  if (mode === 'buy_from_city') {
+    if (surplus >= 5) localMult = 0.65;
+    else if (surplus >= 3) localMult = 0.85;
+    else if (surplus >= 2) localMult = 1.05;
+    else if (surplus === 1) localMult = 1.35;
+    else localMult = 1.8;
+  } else {
+    if (herd < reserve) {
+      const deficitRatio = reserve > 0 ? clamp((reserve - herd) / reserve, 0, 1) : 1;
+      localMult = 1.55 + deficitRatio * 0.85;
+    } else if (surplus === 0) {
+      localMult = 1.25;
+    } else if (surplus <= 2) {
+      localMult = 0.95;
+    } else if (surplus <= 4) {
+      localMult = 0.75;
+    } else {
+      localMult = 0.55;
+    }
+  }
+
+  let regionalSurplus = 0;
+  let regionalDemand = 0;
+  for (const c of allCities) {
+    regionalSurplus += getCityHerdAvailableForTrade(c, species);
+    regionalDemand += Math.max(0, getCityHerdReserve(c, species) - getCityHerd(c, species));
+  }
+
+  const regionalMult = Math.sqrt(clamp((regionalDemand + 3) / (regionalSurplus + 3), 0.7, 1.9));
+  const rawMult = clamp(localMult * regionalMult, 0.4, 3.6);
+  const effectiveMult =
+    mode === 'buy_from_city'
+      ? Math.max(0.4, rawMult * Math.max(0.55, 1 - Math.max(0, discountBonus)))
+      : rawMult * (1 + Math.max(0, discountBonus) * 0.25);
+
+  const unitFee = Math.max(1, Math.round(BASE_LIVESTOCK_SCARCITY_FEE * effectiveMult));
+  const scarcityLabel = classifyScarcityLabel(rawMult);
+
+  const explanation =
+    mode === 'buy_from_city'
+      ? `Herd: ${herd}/${reserve} (${surplus} surplus) · Regional surplus: ${regionalSurplus} vs demand: ${regionalDemand}`
+      : `City herd: ${herd}/${reserve} · Regional surplus: ${regionalSurplus} vs demand: ${regionalDemand}`;
 
   return {
     unitFee,

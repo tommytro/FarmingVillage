@@ -815,6 +815,24 @@ export class DiplomacyUi {
   }
 
   private renderTradeLedgerTab(specs: ReturnType<DiplomacyManager['getCitySpecs']>): void {
+    // 0. City Fleets & Herds
+    const fleetHead = document.createElement('div');
+    fleetHead.className = 'inv-section-label';
+    fleetHead.textContent = 'City Cart Fleets & Draft Herds';
+    this.contentEl.appendChild(fleetHead);
+
+    const fleetList = document.createElement('div');
+    fleetList.className = 'diplo-trade-list';
+    for (const city of specs) {
+      const eco = this.diplomacy.getCityEconomy(city.id);
+      const fleet = this.diplomacy.getCityFleetSummary(city.id);
+      const row = document.createElement('div');
+      row.className = 'diplo-trade-row';
+      row.innerHTML = `<div class="diplo-trade-info"><strong>${city.name}</strong><div class="diplo-city-sub">Carts: ${fleet.cartsIdle}/${fleet.cartsTotal} idle · Draft: ${fleet.donkeysFree}/${fleet.donkeysTotal} Donkeys, ${fleet.horsesFree}/${fleet.horsesTotal} Horses · Treasury: ${eco.coins}c</div></div>`;
+      fleetList.appendChild(row);
+    }
+    this.contentEl.appendChild(fleetList);
+
     // 1. City Industry Bottlenecks
     const bnHead = document.createElement('div');
     bnHead.className = 'inv-section-label';
@@ -1101,7 +1119,14 @@ export class DiplomacyUi {
     }
     detailEl.appendChild(stanceRow);
 
-    // Real City Warehouse Stock Inspector
+    // Fleet & Draft Status + Real City Warehouse Stock Inspector
+    const fleet = this.diplomacy.getCityFleetSummary(city.id);
+    const cityEco = this.diplomacy.getCityEconomy(city.id);
+    const fleetHint = document.createElement('div');
+    fleetHint.className = 'bld-prog-hint';
+    fleetHint.textContent = `Carts: ${fleet.cartsIdle}/${fleet.cartsTotal} idle (max 5) · Draft: ${fleet.donkeysFree}/${fleet.donkeysTotal} Donkeys, ${fleet.horsesFree}/${fleet.horsesTotal} Horses · Treasury: ${cityEco.coins} Coins`;
+    detailEl.appendChild(fleetHint);
+
     const stockHead = document.createElement('div');
     stockHead.className = 'inv-section-label';
     stockHead.textContent = `${city.name} Real Warehouse Stock (Surplus = Stock above Reserve)`;
@@ -1119,35 +1144,46 @@ export class DiplomacyUi {
     }
     detailEl.appendChild(stockGrid);
 
-    // Livestock Market
+    // Real City Herds Inspector & Scarcity Livestock Market
     if (livestock) {
       const mktLabel = document.createElement('div');
       mktLabel.className = 'inv-section-label';
-      mktLabel.textContent = 'Livestock Market';
+      mktLabel.textContent = `${city.name} Real Livestock Herds (Scarcity Coin Market)`;
       detailEl.appendChild(mktLabel);
 
-      const buyOffers = LIVESTOCK_SPECIES_LIST.flatMap((sp) => {
-        const def = LIVESTOCK_DEFS[sp];
-        const offer = def.buyOffers.find((o) => o.cityId === city.id);
-        return offer ? [{ def, offer }] : [];
-      });
-      if (buyOffers.length > 0) {
-        const buyRow = document.createElement('div');
-        buyRow.className = 'diplo-actions-row';
-        for (const { def, offer } of buyOffers) {
-          const itemDef = getItemDef(offer.payItem);
-          const cost = Math.max(1, Math.round(offer.payCount * Math.max(0.55, 1 - discountBonus)));
-          const have = this.storage.getAvailableCount(offer.payItem, this.inventory, inTown);
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = `pixel-btn${stance !== 'hostile' && have >= cost ? ' bld-btn-primary ready' : ''}`;
-          btn.disabled = stance === 'hostile' || have < cost;
-          btn.textContent = `Buy ${def.label} (${cost} ${itemDef.name})`;
-          btn.addEventListener('click', () => this.callbacks.onBuyLivestock?.(city.id, def.species));
-          buyRow.appendChild(btn);
-        }
-        detailEl.appendChild(buyRow);
+      const herdGrid = document.createElement('div');
+      herdGrid.className = 'diplo-stock-grid';
+      for (const h of this.diplomacy.getCityHerdSummary(city.id)) {
+        const def = LIVESTOCK_DEFS[h.species];
+        const chip = document.createElement('div');
+        chip.className = `diplo-stock-chip${h.available > 0 ? ' surplus' : h.herd < h.reserve ? ' short' : ''}`;
+        chip.title = `${def.label}: ${h.herd} owned, ${h.reserve} reserved (${h.available} surplus available)`;
+        chip.textContent = `${def.label}: ${h.herd}/${h.reserve}`;
+        herdGrid.appendChild(chip);
       }
+      detailEl.appendChild(herdGrid);
+
+      const playerCoins = playerStats?.coins ?? 0;
+      const buyRow = document.createElement('div');
+      buyRow.className = 'diplo-actions-row';
+      for (const sp of LIVESTOCK_SPECIES_LIST) {
+        const def = LIVESTOCK_DEFS[sp];
+        const summary = this.diplomacy.getCityHerdSummary(city.id).find((h) => h.species === sp)!;
+        const quote = this.diplomacy.getLivestockQuote(city.id, sp, 'buy_from_city', discountBonus);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const canBuy = stance !== 'hostile' && summary.available >= 1 && playerCoins >= quote.unitFee;
+        btn.className = `pixel-btn${canBuy ? ' bld-btn-primary ready' : ''}`;
+        btn.disabled = !canBuy;
+        btn.title = quote.explanation;
+        btn.textContent =
+          summary.available >= 1
+            ? `Buy ${def.label} (${quote.unitFee}c · ${summary.available} avail)`
+            : `${def.label} (No Surplus ${summary.herd}/${summary.reserve})`;
+        btn.addEventListener('click', () => this.callbacks.onBuyLivestock?.(city.id, def.species));
+        buyRow.appendChild(btn);
+      }
+      detailEl.appendChild(buyRow);
 
       const sellable = livestock
         .getOwnedAnimals()
@@ -1177,16 +1213,16 @@ export class DiplomacyUi {
         const sellList = document.createElement('div');
         sellList.className = 'diplo-trade-list';
         for (const a of sellable) {
-          const reward = LIVESTOCK_DEFS[a.species].sellRewards[city.id];
-          const rDef = getItemDef(reward.itemId);
+          const quote = this.diplomacy.getLivestockQuote(city.id, a.species, 'sell_to_city', discountBonus);
           const isFollowing = a.assignment === 'follow_player';
+          const payout = isFollowing && nearCityOrCaravan ? Math.ceil(quote.unitFee * 1.25) : quote.unitFee;
           const selected = this.selectedSellIds.has(a.id);
           const sRow = document.createElement('div');
           sRow.className = 'diplo-trade-row';
           sRow.innerHTML = `
             <div class="diplo-trade-info">
               <div class="diplo-trade-title"><strong>${a.name} (${LIVESTOCK_DEFS[a.species].label})</strong></div>
-              <div class="diplo-trade-io"><span>Pays up to ${reward.count}× ${rDef.name}${isFollowing && nearCityOrCaravan ? ' (+25% Live!)' : ''} from city surplus</span></div>
+              <div class="diplo-trade-io"><span>Pays ~${payout} Coins${isFollowing && nearCityOrCaravan ? ' (+25% Live!)' : ''} · ${quote.scarcityLabel} (Treasury: ${cityEco.coins}c)</span></div>
             </div>
           `;
           if (isFollowing && nearCityOrCaravan && stance !== 'hostile') {

@@ -583,6 +583,58 @@ export class LivestockManager {
     };
   }
 
+  /** Spawns a purchased adult animal from a real city herd (assigned to an open shelter if available). */
+  spawnPurchasedAnimal(
+    species: LivestockSpecies,
+    buildings: BuildingManager,
+    spawnTx: number,
+    spawnTy: number,
+    storage?: StorageManager,
+  ): LivestockRecord {
+    const id = `livestock-${species}-${this.nextAnimalCounter++}`;
+    const openShelter = this.findOpenShelterFor(species, buildings);
+    const anchorBld = openShelter ? buildings.get(openShelter) : undefined;
+    const ax = anchorBld ? anchorBld.tx + 1.5 : spawnTx;
+    const ay = anchorBld ? anchorBld.ty + 2.6 : spawnTy;
+    const animal = this.createRecord({
+      id,
+      name: this.pickName(species),
+      species,
+      lifeStage: 'adult',
+      isWild: false,
+      owned: true,
+      tx: ax,
+      ty: ay,
+      homeBuildingId: openShelter,
+      assignment: openShelter ? 'shelter' : 'follow_player',
+    });
+    if (storage) this.ensureSaddlebagChest(animal, storage);
+    this.animals.push(animal);
+    this.emit();
+    return animal;
+  }
+
+  /** Removes a sold owned adult animal safely (evacuating saddlebags & dismounting if needed). */
+  removeSoldAnimal(
+    animalId: string,
+    storage: StorageManager,
+    inventory: PlayerInventory,
+  ): { ok: boolean; animal?: LivestockRecord; evacuated: number; message?: string } {
+    const idx = this.animals.findIndex((a) => a.id === animalId && a.owned && !a.inTransitCaravanId);
+    if (idx < 0) {
+      return { ok: false, evacuated: 0, message: 'Animal is not available to sell.' };
+    }
+    const a = this.animals[idx];
+    if (a.lifeStage !== 'adult') {
+      return { ok: false, evacuated: 0, message: `Wait until ${a.name} grows into an adult before selling.` };
+    }
+    const evacuated = this.evacuateSaddlebag(a, storage, inventory);
+    if (this.mountedAnimalId === a.id) this.mountedAnimalId = null;
+    this.animals.splice(idx, 1);
+    this.emit();
+    return { ok: true, animal: a, evacuated };
+  }
+
   /** F3 debug helper: spawns 1 adult of every species beside the player for rapid verification. */
   spawnDebugHerd(
     buildings: BuildingManager,

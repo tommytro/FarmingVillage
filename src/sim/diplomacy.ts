@@ -7,24 +7,36 @@ import { LIVESTOCK_DEFS, type LivestockManager, type LivestockSpecies } from './
 import type { PlayerStats } from './playerStats';
 import { TOWN_CENTER_TX, TOWN_CENTER_TY, type StorageManager } from './storage';
 import {
+  addCityHerd,
   addCityStock,
   ALLIED_TRIBUTE_SURPLUS_THRESHOLD,
   buildInterCityRoute,
+  CITY_LIVESTOCK_SPECIES,
+  computeLivestockScarcityQuote,
   computeOrderBatchPlan,
   computeScarcityQuote,
   createInitialCityEconomy,
   DONKEY_CART_CAPACITY,
+  DONKEY_SPEED_MULT,
   getCityAvailableForTrade,
+  getCityHerd,
+  getCityHerdAvailableForTrade,
+  getCityHerdReserve,
   getCityReserve,
   getCityShortfall,
   getCityStock,
   getPlayerBuyRequestRemaining,
   getRequestRemaining,
   HAND_PUSH_CART_CAPACITY,
+  HAND_PUSH_SPEED_MULT,
   HORSE_CART_CAPACITY,
+  HORSE_SPEED_MULT,
+  MAX_CITY_HERD_PER_SPECIES,
   MAX_OPEN_REQUESTS_PER_CITY,
+  MIN_CITY_CARTS,
   planCaravanLogistics,
   planMixedCargoManifest,
+  takeCityHerd,
   takeCityStock,
   tickCityEconomyCycle,
   TRADABLE_MARKET_ITEMS,
@@ -522,23 +534,30 @@ export class DiplomacyManager {
       }
 
       // Pick cheapest non-hostile city with real surplus and a free cart that fits maxUnitFee
-      let best: { spec: NeighborCitySpec; eco: CityEconomyState; avail: number; unitFee: number } | null = null;
+      let best: {
+        spec: NeighborCitySpec;
+        eco: CityEconomyState;
+        avail: number;
+        unitFee: number;
+        transport: { canDispatch: boolean; maxLoad: number; packDonkeys: number; draftHorses: number; handPushed: boolean; speedMult: number };
+      } | null = null;
       for (const spec of this.citySpecs) {
         if (this.getStance(spec.id) === 'hostile') continue;
         const eco = this.ensureCityEconomy(spec.id);
-        if (this.getCityCartsInUse(spec.id) >= eco.cartsTotal) continue;
         const avail = getCityAvailableForTrade(eco, req.itemId);
         if (avail <= 0) continue;
+        const transport = this.planCityCaravanTransport(spec.id, Math.min(rem, avail, 14));
+        if (!transport.canDispatch) continue;
         const quote = this.quoteItem(req.itemId, spec.id, 'buy_from_city', marketStock, discountBonus);
         if (quote.unitFee > req.maxUnitFee) continue;
         if (!best || quote.unitFee < best.unitFee) {
-          best = { spec, eco, avail, unitFee: quote.unitFee };
+          best = { spec, eco, avail, unitFee: quote.unitFee, transport };
         }
       }
       if (!best) continue;
 
       const affordable = Math.floor(playerStats.coins / best.unitFee);
-      const qty = Math.min(rem, best.avail, affordable, 14);
+      const qty = Math.min(rem, best.avail, affordable, 14, best.transport.maxLoad);
       if (qty <= 0) continue;
 
       const totalFee = qty * best.unitFee;
@@ -561,6 +580,10 @@ export class DiplomacyManager {
         originCityId: best.spec.id,
         playerBuyRequestId: req.id,
         deliverToMarketChest: true,
+        packDonkeys: best.transport.packDonkeys,
+        draftHorses: best.transport.draftHorses,
+        handPushed: best.transport.handPushed,
+        speedMult: best.transport.speedMult,
         route: best.spec.caravanRoute,
         routeIndex: Math.min(1, best.spec.caravanRoute.length - 1),
         parkTimerSec: 12,
@@ -688,6 +711,225 @@ export class DiplomacyManager {
       else if (c.direction === 'incoming' && c.cityId === cityId) count++;
     }
     return count;
+  }
+
+  getCityDraftAnimalsInUse(cityId: CityId): { donkeys: number; horses: number } {
+    let donkeys = 0;
+    let horses = 0;
+    for (const c of this.caravans) {
+      const fromCity =
+        (c.direction === 'inter_city' && c.originCityId === cityId) ||
+        (c.direction === 'incoming' && c.cityId === cityId);
+      if (!fromCity) continue;
+      donkeys += c.packDonkeys ?? 0;
+      horses += c.draftHorses ?? 0;
+    }
+    return { donkeys, horses };
+  }
+
+  getCityFleetSummary(cityId: CityId): {
+    cartsTotal: number;
+    cartsInUse: number;
+    cartsIdle: number;
+    donkeysTotal: number;
+    donkeysFree: number;
+    horsesTotal: number;
+    horsesFree: number;
+  } {
+    const eco = this.ensureCityEconomy(cityId);
+    const cartsInUse = this.getCityCartsInUse(cityId);
+    const inUse = this.getCityDraftAnimalsInUse(cityId);
+    const donkeysTotal = getCityHerd(eco, 'donkey');
+    const horsesTotal = getCityHerd(eco, 'horse');
+    return {
+      cartsTotal: eco.cartsTotal,
+      cartsInUse,
+      cartsIdle: Math.max(0, eco.cartsTotal - cartsInUse),
+      donkeysTotal,
+      donkeysFree: Math.max(0, donkeysTotal - inUse.donkeys),
+      horsesTotal,
+      horsesFree: Math.max(0, horsesTotal - inUse.horses),
+    };
+  }
+
+  getCityHerdSummary(cityId: CityId): Array<{
+    species: LivestockSpecies;
+    herd: number;
+    reserve: number;
+    available: number;
+  }> {
+    const eco = this.ensureCityEconomy(cityId);
+    return CITY_LIVESTOCK_SPECIES.map((species) => ({
+      species,
+      herd: getCityHerd(eco, species),
+      reserve: getCityHerdReserve(eco, species),
+      available: getCityHerdAvailableForTrade(eco, species),
+    }));
+  }
+
+  getLivestockQuote(
+    cityId: CityId,
+    species: LivestockSpecies,
+    mode: 'buy_from_city' | 'sell_to_city',
+    discountBonus = 0,
+  ): ScarcityQuote {
+    const target = this.ensureCityEconomy(cityId);
+    return computeLivestockScarcityQuote(species, target, this.getAllCityEconomies(), mode, discountBonus);
+  }
+
+  planCityCaravanTransport(
+    cityId: CityId,
+    desiredQty: number,
+  ): {
+    canDispatch: boolean;
+    maxLoad: number;
+    packDonkeys: number;
+    draftHorses: number;
+    handPushed: boolean;
+    speedMult: number;
+  } {
+    const eco = this.ensureCityEconomy(cityId);
+    if (this.getCityCartsInUse(cityId) >= eco.cartsTotal) {
+      return { canDispatch: false, maxLoad: 0, packDonkeys: 0, draftHorses: 0, handPushed: false, speedMult: 1 };
+    }
+    const inUse = this.getCityDraftAnimalsInUse(cityId);
+    const freeDonkeys = Math.max(0, getCityHerd(eco, 'donkey') - inUse.donkeys);
+    const freeHorses = Math.max(0, getCityHerd(eco, 'horse') - inUse.horses);
+
+    if (freeDonkeys > 0 && (desiredQty > HORSE_CART_CAPACITY || freeHorses === 0)) {
+      return {
+        canDispatch: true,
+        maxLoad: DONKEY_CART_CAPACITY,
+        packDonkeys: 1,
+        draftHorses: 0,
+        handPushed: false,
+        speedMult: DONKEY_SPEED_MULT,
+      };
+    }
+    if (freeHorses > 0) {
+      return {
+        canDispatch: true,
+        maxLoad: HORSE_CART_CAPACITY,
+        packDonkeys: 0,
+        draftHorses: 1,
+        handPushed: false,
+        speedMult: HORSE_SPEED_MULT,
+      };
+    }
+    return {
+      canDispatch: true,
+      maxLoad: HAND_PUSH_CART_CAPACITY,
+      packDonkeys: 0,
+      draftHorses: 0,
+      handPushed: true,
+      speedMult: HAND_PUSH_SPEED_MULT,
+    };
+  }
+
+  /** Buys a real animal from a city's herd surplus using scarcity-priced Coins. */
+  buyLivestockFromCity(
+    cityId: CityId,
+    species: LivestockSpecies,
+    livestock: LivestockManager,
+    buildings: BuildingManager,
+    playerStats: PlayerStats,
+    discountBonus: number,
+    spawnTx: number,
+    spawnTy: number,
+    storage?: StorageManager,
+  ): { ok: boolean; message: string; animalId?: string } {
+    const spec = this.getCitySpec(cityId);
+    if (!spec) return { ok: false, message: 'City not found.' };
+    if (this.getStance(cityId) === 'hostile') {
+      return { ok: false, message: `${spec.name} is Hostile! Restore peace before buying livestock.` };
+    }
+    const def = LIVESTOCK_DEFS[species];
+    const eco = this.ensureCityEconomy(cityId);
+    const herd = getCityHerd(eco, species);
+    const reserve = getCityHerdReserve(eco, species);
+    const avail = getCityHerdAvailableForTrade(eco, species);
+    if (avail < 1) {
+      return {
+        ok: false,
+        message: `${spec.name} has no surplus ${def.label}s above reserve (${herd}/${reserve}).`,
+      };
+    }
+    const quote = this.getLivestockQuote(cityId, species, 'buy_from_city', discountBonus);
+    if (playerStats.coins < quote.unitFee) {
+      return {
+        ok: false,
+        message: `Need ${quote.unitFee} Coins (${quote.scarcityLabel}), have ${playerStats.coins}.`,
+      };
+    }
+    playerStats.spendCoins(quote.unitFee);
+    eco.coins += quote.unitFee;
+    takeCityHerd(eco, species, 1);
+    const animal = livestock.spawnPurchasedAnimal(species, buildings, spawnTx, spawnTy, storage);
+    const st = this.getCityState(cityId);
+    st.tradesCompleted += 1;
+    const msg = `Bought ${animal.name} (${def.label}) from ${spec.name} for ${quote.unitFee} Coins (${quote.scarcityLabel})!`;
+    this.recordLedger('player_import', msg);
+    this.emit();
+    return { ok: true, message: msg, animalId: animal.id };
+  }
+
+  /** Sells an adult owned animal directly to a city's real herd for scarcity-priced Coins. */
+  sellLivestockDirectToCity(
+    cityId: CityId,
+    animalId: string,
+    liveDelivered: boolean,
+    livestock: LivestockManager,
+    storage: StorageManager,
+    inventory: PlayerInventory,
+    playerStats: PlayerStats,
+    discountBonus = 0,
+  ): { ok: boolean; message: string; standingGain: number } {
+    const spec = this.getCitySpec(cityId);
+    if (!spec) return { ok: false, message: 'City not found.', standingGain: 0 };
+    if (this.getStance(cityId) === 'hostile') {
+      return { ok: false, message: `${spec.name} is Hostile! Restore peace before selling livestock.`, standingGain: 0 };
+    }
+    const animal = livestock.getById(animalId);
+    if (!animal || !animal.owned || animal.inTransitCaravanId) {
+      return { ok: false, message: 'Animal is not available to sell.', standingGain: 0 };
+    }
+    if (animal.lifeStage !== 'adult') {
+      return { ok: false, message: `Wait until ${animal.name} grows into an adult before selling.`, standingGain: 0 };
+    }
+    const eco = this.ensureCityEconomy(cityId);
+    if (getCityHerd(eco, animal.species) >= MAX_CITY_HERD_PER_SPECIES) {
+      return {
+        ok: false,
+        message: `${spec.name}'s ${LIVESTOCK_DEFS[animal.species].label} herd is at capacity (${MAX_CITY_HERD_PER_SPECIES}).`,
+        standingGain: 0,
+      };
+    }
+    const quote = this.getLivestockQuote(cityId, animal.species, 'sell_to_city', discountBonus);
+    const payout = liveDelivered ? Math.ceil(quote.unitFee * 1.25) : quote.unitFee;
+    const paid = Math.min(eco.coins, payout);
+    if (paid < Math.max(10, Math.floor(payout * 0.5))) {
+      return {
+        ok: false,
+        message: `${spec.name}'s treasury is too low (${eco.coins}c) to buy ${animal.name} right now.`,
+        standingGain: 0,
+      };
+    }
+    const removed = livestock.removeSoldAnimal(animalId, storage, inventory);
+    if (!removed.ok) {
+      return { ok: false, message: removed.message ?? 'Could not sell animal.', standingGain: 0 };
+    }
+    addCityHerd(eco, animal.species, 1);
+    eco.coins -= paid;
+    playerStats.addCoins(paid);
+    const standingGain = liveDelivered ? 8 : 6;
+    this.adjustStanding(cityId, standingGain);
+    this.getCityState(cityId).tradesCompleted += 1;
+    const bonusNote = liveDelivered ? ' (+25% Live Delivery!)' : '';
+    const bagNote = removed.evacuated > 0 ? ` · ${removed.evacuated} saddlebag items returned` : '';
+    const msg = `Sold ${animal.name} (${LIVESTOCK_DEFS[animal.species].label}) to ${spec.name} for ${paid} Coins${bonusNote}${bagNote}!`;
+    this.recordLedger('player_export', msg);
+    this.emit();
+    return { ok: true, message: msg, standingGain };
   }
 
   previewRequestLogistics(
@@ -830,9 +1072,17 @@ export class DiplomacyManager {
         message: `${spec.name} only has ${avail}× ${getItemDef(itemId).name} available above reserve.`,
       };
     }
+    const transport = this.planCityCaravanTransport(cityId, cleanQty);
+    if (!transport.canDispatch) {
+      return {
+        ok: false,
+        message: `All of ${spec.name}'s ${eco.cartsTotal} trade carts are currently out on routes.`,
+      };
+    }
+    const finalQty = Math.min(cleanQty, transport.maxLoad);
     const marketStock = storage.getMarketStockCounts(buildings);
     const quote = this.quoteItem(itemId, cityId, 'buy_from_city', marketStock, discountBonus);
-    const totalFee = quote.unitFee * cleanQty;
+    const totalFee = quote.unitFee * finalQty;
     if (playerStats.coins < totalFee) {
       return {
         ok: false,
@@ -843,7 +1093,7 @@ export class DiplomacyManager {
     // Real conservation: Coins player -> city; Items city -> caravan
     playerStats.spendCoins(totalFee);
     eco.coins += totalFee;
-    const taken = takeCityStock(eco, itemId, cleanQty);
+    const taken = takeCityStock(eco, itemId, finalQty);
     const start = spec.caravanRoute[0] ?? { tx: spec.centerTx, ty: spec.centerTy + 4.5 };
     const caravan: ActiveCaravan = {
       id: `caravan-order-${spec.id}-${this.nextCaravanCounter++}`,
@@ -857,6 +1107,10 @@ export class DiplomacyManager {
       direction: 'incoming',
       originCityId: spec.id,
       deliverToMarketChest: true,
+      packDonkeys: transport.packDonkeys,
+      draftHorses: transport.draftHorses,
+      handPushed: transport.handPushed,
+      speedMult: transport.speedMult,
       route: spec.caravanRoute,
       routeIndex: Math.min(1, spec.caravanRoute.length - 1),
       parkTimerSec: 18,
@@ -1556,7 +1810,15 @@ export class DiplomacyManager {
     const st = this.getCityState(caravan.cityId);
     st.caravansAmbushed++;
     st.standing = Math.min(-35, Math.max(-100, st.standing - 45));
-    const msg = `Ambushed the ${caravan.cityName} Trade Caravan! Seized cargo — ${caravan.cityName} is now HOSTILE!`;
+    let cartLossNote = '';
+    if (caravan.direction !== 'outgoing') {
+      const originEco = this.ensureCityEconomy(caravan.originCityId ?? caravan.cityId);
+      if (originEco.cartsTotal > MIN_CITY_CARTS) {
+        originEco.cartsTotal -= 1;
+        cartLossNote = ` Lost 1 cart (${originEco.cartsTotal} left).`;
+      }
+    }
+    const msg = `Ambushed the ${caravan.cityName} Trade Caravan! Seized cargo — ${caravan.cityName} is now HOSTILE!${cartLossNote}`;
     this.recordLedger('ambush', msg);
     this.emit();
     return {
@@ -1594,7 +1856,6 @@ export class DiplomacyManager {
 
     for (const spec of candidates) {
       const eco = this.ensureCityEconomy(spec.id);
-      if (this.getCityCartsInUse(spec.id) >= eco.cartsTotal) continue;
       const surplusItem = TRADABLE_MARKET_ITEMS.map((itemId) => ({
         itemId,
         avail: getCityAvailableForTrade(eco, itemId),
@@ -1603,7 +1864,9 @@ export class DiplomacyManager {
         .sort((a, b) => b.avail - a.avail)[0];
       if (!surplusItem) continue;
 
-      const batch = takeCityStock(eco, surplusItem.itemId, Math.min(12, surplusItem.avail));
+      const transport = this.planCityCaravanTransport(spec.id, Math.min(12, surplusItem.avail));
+      if (!transport.canDispatch) continue;
+      const batch = takeCityStock(eco, surplusItem.itemId, Math.min(12, surplusItem.avail, transport.maxLoad));
       const start = spec.caravanRoute[0] ?? { tx: spec.centerTx, ty: spec.centerTy + 4.5 };
       const caravan: ActiveCaravan = {
         id: `caravan-surplus-${spec.id}-${this.nextCaravanCounter++}`,
@@ -1617,6 +1880,10 @@ export class DiplomacyManager {
         direction: 'incoming',
         originCityId: spec.id,
         isSurplusPeddler: true,
+        packDonkeys: transport.packDonkeys,
+        draftHorses: transport.draftHorses,
+        handPushed: transport.handPushed,
+        speedMult: transport.speedMult,
         route: spec.caravanRoute,
         routeIndex: Math.min(1, spec.caravanRoute.length - 1),
         parkTimerSec: CARAVAN_PARK_DURATION_SEC,
@@ -1640,6 +1907,7 @@ export class DiplomacyManager {
     livestock: LivestockManager,
     animalIdsToSell: readonly string[],
     buildings?: BuildingManager,
+    discountBonus = 0,
   ): { ok: boolean; message: string; caravan?: ActiveCaravan } {
     const spec = this.getCitySpec(cityId);
     if (!spec) return { ok: false, message: 'City not found.' };
@@ -1657,23 +1925,12 @@ export class DiplomacyManager {
     const idleCarts = buildings ? this.getIdleTradeCartIds(buildings) : [];
     const caravanId = `vcaravan-live-${spec.id}-${this.nextCaravanCounter++}`;
     const manifested = livestock.markInTransit(trimmedIds, caravanId);
-    const rewardTotals = new Map<ItemId, number>();
-    let standingGain = 0;
-    const destEco = this.ensureCityEconomy(cityId);
-
+    let paymentCoins = 0;
     for (const a of manifested) {
-      const r = LIVESTOCK_DEFS[a.species].sellRewards[cityId];
-      // Pay from real city stock if available, otherwise coins equivalent!
-      const avail = getCityAvailableForTrade(destEco, r.itemId);
-      const fromStock = Math.min(r.count, avail);
-      if (fromStock > 0) {
-        takeCityStock(destEco, r.itemId, fromStock);
-        rewardTotals.set(r.itemId, (rewardTotals.get(r.itemId) ?? 0) + fromStock);
-      }
-      standingGain += r.standingGain;
+      const q = this.getLivestockQuote(cityId, a.species, 'sell_to_city', discountBonus);
+      paymentCoins += q.unitFee;
     }
-
-    const expectedRewards = Array.from(rewardTotals.entries()).map(([itemId, count]) => ({ itemId, count }));
+    const standingGain = manifested.length * 6;
     const route = spec.caravanRoute;
     const start = route[route.length - 1] ?? { tx: TOWN_CENTER_TX + 6, ty: TOWN_CENTER_TY + 6 };
     const caravan: ActiveCaravan = {
@@ -1692,14 +1949,15 @@ export class DiplomacyManager {
       packDonkeys: routeBonus.donkeys,
       draftHorses: routeBonus.horses,
       speedMult: routeBonus.outgoingSpeedMult,
+      paymentCoins,
       livestockManifest: manifested.map((m) => ({ animalId: m.id, species: m.species, name: m.name })),
-      expectedRewards,
+      expectedRewards: [],
       expectedStandingGain: standingGain,
       route,
       routeIndex: Math.max(0, route.length - 2),
       parkTimerSec: 8,
       walkPhase: 0,
-      cargo: expectedRewards.map((it) => ({ ...it })),
+      cargo: [],
       escortedBonusAwarded: true,
     };
     this.caravans.push(caravan);
@@ -1726,12 +1984,13 @@ export class DiplomacyManager {
         if (originSpec.id === destSpec.id) continue;
         if (this.getStance(originSpec.id) === 'hostile') continue;
         const originEco = this.ensureCityEconomy(originSpec.id);
-        if (this.getCityCartsInUse(originSpec.id) >= originEco.cartsTotal) continue;
-
         const avail = getCityAvailableForTrade(originEco, req.itemId);
         if (avail < 3) continue;
 
-        const shipQty = Math.min(remaining, avail, 14);
+        const transport = this.planCityCaravanTransport(originSpec.id, Math.min(remaining, avail, 14));
+        if (!transport.canDispatch) continue;
+
+        const shipQty = Math.min(remaining, avail, 14, transport.maxLoad);
         const quote = computeScarcityQuote(
           req.itemId,
           destEco,
@@ -1763,8 +2022,10 @@ export class DiplomacyManager {
           originCityId: originSpec.id,
           destCityId: destSpec.id,
           requestId: req.id,
-          packDonkeys: 1,
-          draftHorses: 0,
+          packDonkeys: transport.packDonkeys,
+          draftHorses: transport.draftHorses,
+          handPushed: transport.handPushed,
+          speedMult: transport.speedMult,
           paymentCoins,
           route,
           routeIndex: 1,
@@ -1859,8 +2120,9 @@ export class DiplomacyManager {
           }))
             .filter((x) => x.avail >= ALLIED_TRIBUTE_SURPLUS_THRESHOLD)
             .sort((a, b) => b.avail - a.avail)[0];
-          if (surplus && this.getCityCartsInUse(spec.id) < eco.cartsTotal) {
-            const count = Math.min(4, surplus.avail);
+          const transport = surplus ? this.planCityCaravanTransport(spec.id, Math.min(4, surplus.avail)) : null;
+          if (surplus && transport?.canDispatch) {
+            const count = Math.min(4, surplus.avail, transport.maxLoad);
             takeCityStock(eco, surplus.itemId, count);
             const start = spec.caravanRoute[0] ?? { tx: spec.centerTx, ty: spec.centerTy + 4.5 };
             this.caravans.push({
@@ -1876,6 +2138,10 @@ export class DiplomacyManager {
               originCityId: spec.id,
               isAlliedTribute: true,
               deliverToMarketChest: true,
+              packDonkeys: transport.packDonkeys,
+              draftHorses: transport.draftHorses,
+              handPushed: transport.handPushed,
+              speedMult: transport.speedMult,
               route: spec.caravanRoute,
               routeIndex: Math.min(1, spec.caravanRoute.length - 1),
               parkTimerSec: 10,
@@ -1900,7 +2166,10 @@ export class DiplomacyManager {
     this.economyTimerSec -= dt;
     if (this.economyTimerSec <= 0) {
       this.economyTimerSec = ECONOMY_CYCLE_INTERVAL_SEC;
-      tickCityEconomyCycle(this.economies.values());
+      const civicNotices = tickCityEconomyCycle(this.economies.values());
+      for (const notice of civicNotices) {
+        this.recordLedger('inter_city', notice);
+      }
       this.refreshOpenRequests();
       if (buildings) {
         events.push(...this.tryAutoQueueVastSupplyPlayerOrders(buildings, storage, livestock));
@@ -1996,12 +2265,20 @@ export class DiplomacyManager {
               }
             }
             const lostText = c.cargo.map((it) => `${it.count}× ${getItemDef(it.itemId).name}`).join(', ');
+            let cartLossNote = '';
+            if (!isOutgoing) {
+              const originEco = this.ensureCityEconomy(c.originCityId ?? c.cityId);
+              if (originEco.cartsTotal > MIN_CITY_CARTS) {
+                originEco.cartsTotal -= 1;
+                cartLossNote = ` Lost 1 cart (${originEco.cartsTotal} left).`;
+              }
+            }
             c.cargo = [];
             c.cargoManifest = [];
             c.paymentCoins = 0;
             c.underAmbush = false;
             c.state = isOutgoing ? 'to_village' : 'to_city';
-            const msg = `Bandits looted the ${isOutgoing ? `${c.driverName ?? 'Village'}` : c.cityName} caravan (${lostText})! Slay them to recover it.`;
+            const msg = `Bandits looted the ${isOutgoing ? `${c.driverName ?? 'Village'}` : c.cityName} caravan (${lostText})! Slay them to recover it.${cartLossNote}`;
             this.recordLedger('ambush', msg);
             events.push({
               type: 'caravan_ambushed',
@@ -2199,6 +2476,13 @@ export class DiplomacyManager {
               const soldIds = new Set(c.livestockManifest.map((m) => m.animalId));
               const res = livestock.completeSoldInTransit(c.id, storage, inventory, soldIds);
               if (res.soldCount > 0) {
+                for (const m of c.livestockManifest) {
+                  addCityHerd(destEco, m.species, 1);
+                }
+                this.recordLedger(
+                  'player_export',
+                  `Livestock Drive → ${c.cityName}: ${res.soldCount} animal${res.soldCount === 1 ? '' : 's'} (+${Math.min(destEco.coins, c.paymentCoins ?? 0)}c)`,
+                );
                 events.push({
                   type: 'village_caravan_delivered',
                   cityId: c.cityId,
@@ -2341,6 +2625,8 @@ export class DiplomacyManager {
           ...e,
           stock: { ...e.stock },
           reserveTargets: { ...e.reserveTargets },
+          herds: { ...e.herds },
+          herdReserveTargets: { ...e.herdReserveTargets },
         })),
         openRequests: this.openRequests.map((r) => ({ ...r })),
         playerBuyRequests: this.playerBuyRequests.map((r) => ({ ...r })),
@@ -2398,10 +2684,15 @@ export class DiplomacyManager {
       );
       const savedEco = saved.economy?.economies?.find((e) => e.cityId === c.id);
       if (savedEco) {
+        const defaults = createInitialCityEconomy(c.id);
         this.economies.set(c.id, {
           ...savedEco,
           stock: { ...savedEco.stock },
           reserveTargets: { ...savedEco.reserveTargets },
+          herds: savedEco.herds ? { ...defaults.herds, ...savedEco.herds } : { ...defaults.herds },
+          herdReserveTargets: savedEco.herdReserveTargets
+            ? { ...defaults.herdReserveTargets, ...savedEco.herdReserveTargets }
+            : { ...defaults.herdReserveTargets },
         });
       } else {
         this.economies.set(c.id, createInitialCityEconomy(c.id));

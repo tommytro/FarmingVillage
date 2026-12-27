@@ -963,16 +963,16 @@ async function bootstrap(): Promise<void> {
       const disc =
         evaluateSettlementProgress(buildings, villagers, diplomacy).tradeDiscountBonus +
         playerStats.getSkillBonuses().tradeDiscountBonus;
-      const res = livestock.buyAnimalFromCity(
-        species,
+      const res = diplomacy.buyLivestockFromCity(
         cityId,
-        inventory,
-        storage,
+        species,
+        livestock,
         buildings,
-        isPlayerInTown(),
+        playerStats,
         disc,
         player.tx + 1.2,
         player.ty + 1.2,
+        storage,
       );
       if (res.ok) {
         livestock.sanitizePositions((tx, ty) => world.findSafeSpawnPosition(tx, ty));
@@ -981,16 +981,30 @@ async function bootstrap(): Promise<void> {
       inventoryUi.showToast(res.message);
     },
     onSellLivestockLive: (cityId, animalId) => {
-      const res = livestock.sellAnimalDirect(animalId, cityId, true, inventory, storage, isPlayerInTown());
+      const disc =
+        evaluateSettlementProgress(buildings, villagers, diplomacy).tradeDiscountBonus +
+        playerStats.getSkillBonuses().tradeDiscountBonus;
+      const res = diplomacy.sellLivestockDirectToCity(
+        cityId,
+        animalId,
+        true,
+        livestock,
+        storage,
+        inventory,
+        playerStats,
+        disc,
+      );
       if (res.ok) {
         player.mounted = Boolean(livestock.getMountedHorse());
-        diplomacy.adjustStanding(cityId, res.standingGain);
         saveWorldToSlot('autosave');
       }
       inventoryUi.showToast(res.message);
     },
     onDispatchVillageCaravan: (cityId, animalIds) => {
-      const res = diplomacy.dispatchVillageCaravan(cityId, livestock, animalIds, buildings);
+      const disc =
+        evaluateSettlementProgress(buildings, villagers, diplomacy).tradeDiscountBonus +
+        playerStats.getSkillBonuses().tradeDiscountBonus;
+      const res = diplomacy.dispatchVillageCaravan(cityId, livestock, animalIds, buildings, disc);
       if (res.ok) {
         player.mounted = Boolean(livestock.getMountedHorse());
         saveWorldToSlot('autosave');
