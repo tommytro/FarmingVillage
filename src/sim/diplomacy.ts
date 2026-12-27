@@ -201,6 +201,7 @@ export interface DriverVillagerInfo {
   readonly name: string;
   readonly gender: 'male' | 'female';
   readonly tintHex: number;
+  readonly tradeRank?: number;
 }
 
 export interface EscortVillagerInfo {
@@ -1505,6 +1506,7 @@ export class DiplomacyManager {
       return { ok: false, reason: 'Market Chest ran empty or requests closed before loading.' };
     }
 
+    const rankBonus = Math.max(0, Math.min(3, Math.floor((driver.tradeRank ?? 1) - 1)));
     const totalWanted = entries.reduce((sum, e) => sum + e.count, 0);
     let cartIds: string[];
     let donkeyIds: string[];
@@ -1521,7 +1523,7 @@ export class DiplomacyManager {
       handPushed = donkeyIds.length === 0 && horseIds.length === 0;
       speedMult = order.speedMult ?? (handPushed ? 0.72 : 1.15);
       maxCapacity = handPushed
-        ? HAND_PUSH_CART_CAPACITY
+        ? HAND_PUSH_CART_CAPACITY + rankBonus * 2
         : donkeyIds.length * DONKEY_CART_CAPACITY + horseIds.length * HORSE_CART_CAPACITY;
     } else {
       const idleCarts = this.getIdleTradeCartIds(buildings);
@@ -1543,8 +1545,9 @@ export class DiplomacyManager {
       horseIds = plan.horseIds;
       handPushed = plan.handPushed;
       speedMult = plan.speedMult;
-      maxCapacity = plan.totalLoad;
+      maxCapacity = plan.handPushed ? HAND_PUSH_CART_CAPACITY + rankBonus * 2 : plan.totalLoad;
     }
+    speedMult = Math.round(speedMult * (1 + rankBonus * 0.06) * 100) / 100;
 
     const { packed } = planMixedCargoManifest(entries, maxCapacity);
     if (packed.length === 0) {
@@ -1578,7 +1581,9 @@ export class DiplomacyManager {
       return { ok: false, reason: 'Market Chest ran empty before loading.' };
     }
 
-    const standingGain = Math.max(4, Math.min(14, 3 + Math.floor(totalTaken / 4) + (cargoManifest.length > 1 ? 2 : 0)));
+    paymentCoins = Math.round(paymentCoins * (1 + rankBonus * 0.05));
+    const standingGain =
+      Math.max(4, Math.min(14, 3 + Math.floor(totalTaken / 4) + (cargoManifest.length > 1 ? 2 : 0))) + rankBonus;
     const caravanId = `vcaravan-${spec.id}-${this.nextCaravanCounter++}`;
     const hitchedIds = [...donkeyIds, ...horseIds];
     livestock.clearHitchFollowersForVillager(driver.id);

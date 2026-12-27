@@ -7,6 +7,7 @@ import type { SettlementSnapshot } from '../sim/settlement';
 import {
   getFriendshipHearts,
   getRoleLevel,
+  getTraderPerks,
   getVillagerCombatStats,
   TOWN_TASK_LIST,
   VILLAGER_DUTY_META,
@@ -294,6 +295,7 @@ export class VillageUi {
         const lLvl = getRoleLevel(v.roleSkills.livestock);
         const gLvl = getRoleLevel(v.roleSkills.gather);
         const mLvl = getRoleLevel(v.roleSkills.mine);
+        const tLvl = getRoleLevel(v.roleSkills.trade);
         const grdLvl = getRoleLevel(v.roleSkills.guard);
         const combat = getVillagerCombatStats(v);
         const weaponName = v.equipment.weapon ? getItemDef(v.equipment.weapon).name : 'Unarmed';
@@ -328,6 +330,7 @@ export class VillageUi {
                 ${v.roleSkills.livestock > 0 ? `<span>Livestock: ${lLvl.rankName}</span>` : ''}
                 <span>Gather: ${gLvl.rankName}</span>
                 <span>Mine: ${mLvl.rankName}</span>
+                ${v.duty === 'trader' || v.roleSkills.trade > 0 ? `<span>Trader: ${tLvl.rankName}</span>` : ''}
                 <span>Guard: ${grdLvl.rankName}</span>
               </div>
               ${
@@ -473,6 +476,7 @@ export class VillageUi {
       ['Guard', v.roleSkills.guard],
       ['Healer', v.roleSkills.healer],
     ];
+    const tPerks = getTraderPerks(v.roleSkills.trade);
 
     this.talkBodyEl.innerHTML = `
       <div class="village-modal-header">
@@ -546,6 +550,11 @@ export class VillageUi {
               })
               .join('')}
           </div>
+          ${
+            v.duty === 'trader' || tPerks.level >= 2
+              ? `<div class="bld-prog-hint">Trader Perks (${tPerks.rankName}): ${tPerks.handPushCapacity} Hand-Push Cap · ${Math.round(tPerks.loadSpeedMult * 100)}% Load Speed · +${Math.round(tPerks.negotiationBonus * 100)}% Payout · +${tPerks.bonusStanding} Standing</div>`
+              : ''
+          }
         </div>
       </div>
       <div class="villager-dialogue-box">${dialogue}</div>

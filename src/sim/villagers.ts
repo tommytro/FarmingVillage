@@ -240,6 +240,31 @@ export const TOWN_TASK_LIST: readonly TownTaskMeta[] = [
 export const ROLE_RANK_NAMES = ['Novice', 'Apprentice', 'Journeyman', 'Master'] as const;
 export const ROLE_XP_THRESHOLDS = [0, 30, 80, 160] as const;
 
+export interface TraderPerks {
+  level: number;
+  rankName: string;
+  handPushCapacity: number;
+  loadSpeedMult: number;
+  negotiationBonus: number;
+  speedBonus: number;
+  bonusStanding: number;
+}
+
+/** Computes live Trader skill perks from `roleSkills.trade` XP (`Novice → Master`). */
+export function getTraderPerks(tradeXp: number): TraderPerks {
+  const { level, rankName } = getRoleLevel(tradeXp);
+  const rankBonus = Math.max(0, Math.min(3, level - 1));
+  return {
+    level,
+    rankName,
+    handPushCapacity: 10 + rankBonus * 2,
+    loadSpeedMult: 1 + rankBonus * 0.25,
+    negotiationBonus: Math.round(rankBonus * 5) / 100,
+    speedBonus: Math.round(rankBonus * 6) / 100,
+    bonusStanding: rankBonus,
+  };
+}
+
 export function getRoleLevel(xp: number): { level: number; rankName: string; nextXp: number | null } {
   let idx = 0;
   for (let i = ROLE_XP_THRESHOLDS.length - 1; i >= 0; i--) {
@@ -2288,15 +2313,16 @@ export class VillagerManager {
             v.idleTimer = 1.0;
             break;
           }
-          const pushSpd = order.handPushed ? 1.8 : 2.2;
+          const traderPerks = getTraderPerks(v.roleSkills.trade);
+          const pushSpd = (order.handPushed ? 1.8 : 2.2) * (1 + (traderPerks.level - 1) * 0.08);
           const arrived = moveOnRoad(v, mkt.tx + 1.0, mkt.ty + 2.3, pushSpd);
           if (arrived) {
-            v.workTimer -= dt;
+            v.workTimer -= dt * traderPerks.loadSpeedMult;
             v.taskLabel = order.handPushed ? 'Loading Boxes onto Cart…' : 'Loading Cargo into Cart…';
             if (v.workTimer > 0) break;
             const res = diplomacy.launchNpcTradeCaravan(
               v.activeTradeOrderId,
-              { id: v.id, name: v.name, gender: v.gender, tintHex: v.tintHex },
+              { id: v.id, name: v.name, gender: v.gender, tintHex: v.tintHex, tradeRank: traderPerks.level },
               buildings,
               storage,
               livestock,
