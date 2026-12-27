@@ -594,9 +594,11 @@ export class MapUi {
           x: cx,
           y: cy,
           radius: 9,
-          title: c.underAmbush ? `AMBUSHED! ${baseTitle}` : baseTitle,
+          title: c.underAmbush
+            ? `${c.ambushSource === 'rival_privateer' ? 'RIVAL RAID!' : 'AMBUSHED!'} ${baseTitle}`
+            : baseTitle,
           detail: c.underAmbush
-            ? `Highway bandits attacking!${escText || ' Ride out to rescue!'}`
+            ? `${c.ambushSource === 'rival_privateer' && c.ambushRivalCityName ? `${c.ambushRivalCityName} privateers raiding!` : 'Highway bandits attacking!'}${escText || ' Ride out to rescue!'}`
             : c.direction === 'inter_city'
               ? `Hauling real trade stock (${cargoText || 'empty'})`
               : c.direction === 'outgoing'

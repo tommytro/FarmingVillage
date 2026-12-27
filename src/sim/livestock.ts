@@ -813,6 +813,40 @@ export class LivestockManager {
     return released;
   }
 
+  /**
+   * Scatters rustled livestock from an overwhelmed trade drive right around the ambush site
+   * so animals are NEVER deleted — the player can slay the rustlers and herd them home!
+   */
+  scatterRustledFromCaravan(
+    caravanId: string,
+    ambushTx: number,
+    ambushTy: number,
+    animalIds?: ReadonlySet<string>,
+  ): LivestockRecord[] {
+    const scattered: LivestockRecord[] = [];
+    for (const a of this.animals) {
+      if (a.inTransitCaravanId !== caravanId) continue;
+      if (animalIds && !animalIds.has(a.id)) continue;
+      const idx = scattered.length;
+      const tx = ambushTx + ((idx % 3) - 1) * 1.1;
+      const ty = ambushTy + 0.9 + Math.floor(idx / 3) * 0.9;
+      a.inTransitCaravanId = null;
+      a.hitchFollowVillagerId = null;
+      a.homeBuildingId = null;
+      a.assignment = 'shelter';
+      a.happiness = Math.max(20, a.happiness - 25);
+      a.tx = tx;
+      a.ty = ty;
+      a.homeTx = tx;
+      a.homeTy = ty;
+      a.targetTx = tx;
+      a.targetTy = ty;
+      scattered.push(a);
+    }
+    if (scattered.length > 0) this.emit();
+    return scattered;
+  }
+
   markInTransit(animalIds: readonly string[], caravanId: string): LivestockRecord[] {
     const marked: LivestockRecord[] = [];
     for (const id of animalIds) {

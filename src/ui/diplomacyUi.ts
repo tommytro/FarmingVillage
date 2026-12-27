@@ -4,6 +4,7 @@ import {
   type DiplomaticGiftDef,
   type DiplomacyManager,
   type DiplomaticStance,
+  type RouteDangerSummary,
 } from '../sim/diplomacy';
 import type { PlayerInventory } from '../sim/inventory';
 import { getItemDef, type ItemId } from '../sim/items';
@@ -44,11 +45,12 @@ export interface DiplomacyUiCallbacks {
   getTraderCount?: () => number;
   getAvailableHandPushers?: () => number;
   getAvailableEscortCount?: () => number;
+  getRouteDangerSummary?: () => RouteDangerSummary;
   getVillagerStageLabel?: (villagerId: string) => string;
   onCancelTradeOrder?: (orderId: string) => void;
   onBuyLivestock?: (cityId: CityId, species: LivestockSpecies) => void;
   onSellLivestockLive?: (cityId: CityId, animalId: string) => void;
-  onDispatchVillageCaravan?: (cityId: CityId, animalIds: string[]) => void;
+  onDispatchVillageCaravan?: (cityId: CityId, animalIds: string[], requestedEscorts?: number) => void;
   isPlayerNearCityOrCaravan?: (cityId: CityId) => boolean;
   onToast: (message: string) => void;
 }
@@ -475,6 +477,15 @@ export class DiplomacyUi {
     const maxHandPushers = Math.max(1, this.callbacks.getAvailableHandPushers?.() ?? 1);
     const availableEscorts = this.callbacks.getAvailableEscortCount?.() ?? 0;
     const effectiveEscorts = Math.min(this.selectedEscortCount, availableEscorts);
+    const danger = this.callbacks.getRouteDangerSummary?.();
+
+    if (danger) {
+      const riskBox = document.createElement('div');
+      riskBox.className = danger.level === 'High' ? 'diplo-warning-box' : 'diplo-caravan-box';
+      const hostileText = danger.hostileCityNames.length > 0 ? ` · Hostile: ${danger.hostileCityNames.join(', ')}` : '';
+      riskBox.innerHTML = `<strong>Route Risk: ${danger.level}</strong> <span class="diplo-city-sub">(${danger.activeCampCount} active bandit camp${danger.activeCampCount === 1 ? '' : 's'}${hostileText}) — ${danger.note}</span>`;
+      this.contentEl.appendChild(riskBox);
+    }
 
     // Guard / Soldier Escort toggle strip (protects outgoing caravans against highway bandit ambushes!)
     const escortBar = document.createElement('div');
@@ -815,6 +826,15 @@ export class DiplomacyUi {
   }
 
   private renderTradeLedgerTab(specs: ReturnType<DiplomacyManager['getCitySpecs']>): void {
+    const danger = this.callbacks.getRouteDangerSummary?.();
+    if (danger) {
+      const riskBox = document.createElement('div');
+      riskBox.className = danger.level === 'High' ? 'diplo-warning-box' : 'diplo-caravan-box';
+      const hostileText = danger.hostileCityNames.length > 0 ? ` · Hostile: ${danger.hostileCityNames.join(', ')}` : '';
+      riskBox.innerHTML = `<strong>Route Risk: ${danger.level}</strong> <span class="diplo-city-sub">(${danger.activeCampCount} active bandit camp${danger.activeCampCount === 1 ? '' : 's'}${hostileText}) — ${danger.note}</span>`;
+      this.contentEl.appendChild(riskBox);
+    }
+
     // 0. City Fleets & Herds
     const fleetHead = document.createElement('div');
     fleetHead.className = 'inv-section-label';
@@ -888,7 +908,9 @@ export class DiplomacyUi {
         const row = document.createElement('div');
         row.className = `diplo-trade-row${c.underAmbush ? ' locked' : ''}`;
         const escBadge = c.escorts && c.escorts.length > 0 ? `<span class="diplo-gain-pill">${c.escorts.length} ESCORT${c.escorts.length === 1 ? '' : 'S'}</span>` : '';
-        const ambushBadge = c.underAmbush ? `<span class="scarcity-pill scarcity-critical">UNDER AMBUSH!</span>` : '';
+        const ambushBadge = c.underAmbush
+          ? `<span class="scarcity-pill scarcity-critical">${c.ambushSource === 'rival_privateer' ? 'RIVAL RAID!' : 'UNDER AMBUSH!'}</span>`
+          : '';
         row.innerHTML = `
           <div class="diplo-trade-info">
             <div class="diplo-trade-title">
@@ -1196,14 +1218,30 @@ export class DiplomacyUi {
           const a = livestock.getById(id);
           return a && a.owned && a.lifeStage === 'adult' && !a.inTransitCaravanId;
         });
+        const availableEscorts = this.callbacks.getAvailableEscortCount?.() ?? 0;
         routeBar.innerHTML = `<div><strong>Sell Raised Livestock</strong><div class="diplo-city-sub">Select adult animals to drive to ${city.name}</div></div>`;
+        const escWrap = document.createElement('div');
+        escWrap.className = 'diplo-inline-form';
+        for (const n of [0, 1, 2]) {
+          const eBtn = document.createElement('button');
+          eBtn.type = 'button';
+          eBtn.className = `pixel-btn diplo-qty-btn${this.selectedEscortCount === n ? ' active' : ''}`;
+          eBtn.disabled = n > availableEscorts && n > 0;
+          eBtn.textContent = n === 0 ? 'No Escort' : `${n} Escort${n === 1 ? '' : 's'}`;
+          eBtn.addEventListener('click', () => {
+            this.selectedEscortCount = n;
+            this.render();
+          });
+          escWrap.appendChild(eBtn);
+        }
+        routeBar.appendChild(escWrap);
         const dispatchBtn = document.createElement('button');
         dispatchBtn.type = 'button';
         dispatchBtn.className = `pixel-btn${stance !== 'hostile' && chosenIds.length > 0 ? ' village-primary-btn' : ''}`;
         dispatchBtn.disabled = stance === 'hostile' || chosenIds.length === 0;
         dispatchBtn.textContent = `Dispatch Drive (${chosenIds.length})`;
         dispatchBtn.addEventListener('click', () => {
-          this.callbacks.onDispatchVillageCaravan?.(city.id, chosenIds);
+          this.callbacks.onDispatchVillageCaravan?.(city.id, chosenIds, Math.min(this.selectedEscortCount, availableEscorts));
           this.selectedSellIds.clear();
           this.render();
         });

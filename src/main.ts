@@ -1000,14 +1000,25 @@ async function bootstrap(): Promise<void> {
       }
       inventoryUi.showToast(res.message);
     },
-    onDispatchVillageCaravan: (cityId, animalIds) => {
+    getRouteDangerSummary: () => diplomacy.getRouteDangerSummary(enemies, storage),
+    onDispatchVillageCaravan: (cityId, animalIds, requestedEscorts = 0) => {
       const disc =
         evaluateSettlementProgress(buildings, villagers, diplomacy).tradeDiscountBonus +
         playerStats.getSkillBonuses().tradeDiscountBonus;
       const res = diplomacy.dispatchVillageCaravan(cityId, livestock, animalIds, buildings, disc);
-      if (res.ok) {
+      if (res.ok && res.caravan) {
+        let escortNote = '';
+        if (requestedEscorts > 0) {
+          const escorts = villagers.claimEscortsForCaravan(requestedEscorts, res.caravan.id, res.caravan.cityName);
+          if (escorts.length > 0) {
+            diplomacy.attachEscortsToCaravan(res.caravan.id, escorts);
+            escortNote = ` (${escorts.length} escort${escorts.length === 1 ? '' : 's'} assigned)`;
+          }
+        }
         player.mounted = Boolean(livestock.getMountedHorse());
         saveWorldToSlot('autosave');
+        inventoryUi.showToast(`${res.message}${escortNote}`);
+        return;
       }
       inventoryUi.showToast(res.message);
     },
@@ -1876,6 +1887,16 @@ async function bootstrap(): Promise<void> {
         (tx, ty) => world.findSafeSpawnPosition(tx, ty),
         true,
         raidContext,
+        storage,
+        (ev) => {
+          if (ev.kind === 'bandit_camp') {
+            const msg = `Highway bandits stashed stolen caravan cargo in ${ev.chestLabel ?? 'a bandit camp chest'}!`;
+            inventoryUi.showToast(msg);
+          } else if (ev.kind === 'rival_city' && ev.rivalCityId) {
+            const msg = diplomacy.depositRivalPrivateerLoot(ev.rivalCityId, ev.items);
+            inventoryUi.showToast(msg);
+          }
+        },
       );
       for (const strike of ovStrikes) {
         if (strike.targetKind === 'villager' && strike.targetId) {

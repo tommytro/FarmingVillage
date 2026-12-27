@@ -2,6 +2,24 @@ import type { FacingDir } from '../art/playerSprites';
 import type { ItemStack } from './inventory';
 import type { ItemId } from './items';
 import type { EnemySaveState } from './saveSchema';
+import { isBanditLootChestId, type StorageManager } from './storage';
+import type { CityId } from './worldgen/types';
+
+export interface ActiveBanditCampInfo {
+  chestId: string;
+  label: string;
+  tx: number;
+  ty: number;
+  defendersAlive: number;
+}
+
+export interface StolenLootDeliveredEvent {
+  kind: 'bandit_camp' | 'rival_city';
+  chestId?: string;
+  chestLabel?: string;
+  rivalCityId?: CityId;
+  items: ItemStack[];
+}
 
 /**
  * Pure TypeScript Wild Enemy & Bandit Scout AI Simulation (`src/sim/`).
@@ -330,6 +348,13 @@ export interface EnemyInstance {
   isRaider?: boolean;
   /** Set while highway bandits are actively ambushing a physical Trade Caravan */
   ambushCaravanId?: string;
+  /** True while surviving ambushers are fleeing with stolen cargo back to a camp chest or rival city */
+  ambushFleeing?: boolean;
+  retreatChestId?: string;
+  retreatRivalCityId?: CityId;
+  retreatTx?: number;
+  retreatTy?: number;
+  rivalCityId?: CityId;
   /** Resources looted by this raider/bandit from Town Chests or caravans (dropped back when killed!) */
   stolenLoot?: ItemStack[];
   lootedChestIds?: string[];
@@ -544,25 +569,59 @@ export class EnemyManager {
     return this.enemies.filter((e) => e.isRaider && e.state !== 'dead');
   }
 
-  /** Spawns 1-2 highway bandit ambushers attacking a physical Trade Caravan on the frontier road. */
+  /** Returns bandit camps that still have at least 1 living stationary bandit defender near their loot chest. */
+  getActiveBanditCamps(storage: StorageManager): ActiveBanditCampInfo[] {
+    const camps: ActiveBanditCampInfo[] = [];
+    for (const chest of storage.getOverworldChests()) {
+      if (!isBanditLootChestId(chest.id)) continue;
+      let defendersAlive = 0;
+      for (const e of this.enemies) {
+        if (e.isRaider || e.ambushCaravanId || e.ambushFleeing || e.state === 'dead') continue;
+        if (!e.kind.startsWith('bandit_')) continue;
+        if (Math.hypot(e.homeTx - chest.tx, e.homeTy - chest.ty) <= 14) {
+          defendersAlive++;
+        }
+      }
+      if (defendersAlive > 0) {
+        camps.push({
+          chestId: chest.id,
+          label: chest.label,
+          tx: chest.tx,
+          ty: chest.ty,
+          defendersAlive,
+        });
+      }
+    }
+    return camps;
+  }
+
+  /** Spawns 1-2 highway bandit ambushers (or rival city privateers) attacking a physical Trade Caravan on the frontier road. */
   spawnCaravanAmbushers(
     caravanId: string,
     tx: number,
     ty: number,
     count: number,
     findSafeSpawn?: (tx: number, ty: number) => { tx: number; ty: number },
+    options?: { rivalCityId?: CityId },
   ): EnemyInstance[] {
     const spawned: EnemyInstance[] = [];
     const total = Math.max(1, Math.min(2, Math.floor(count)));
+    const isPrivateer = Boolean(options?.rivalCityId);
     for (let i = 0; i < total; i++) {
-      const kind: EnemyKind = i === 0 ? 'bandit_scout' : 'bandit_swordsman';
+      const kind: EnemyKind = isPrivateer
+        ? i === 0
+          ? 'bandit_swordsman'
+          : 'bandit_crossbowman'
+        : i === 0
+          ? 'bandit_scout'
+          : 'bandit_swordsman';
       const def = ENEMY_DEFS[kind];
       const angle = (i === 0 ? -0.9 : 1.1);
       const rawTx = tx + Math.cos(angle) * 1.4;
       const rawTy = ty + Math.sin(angle) * 1.4;
       const safe = findSafeSpawn ? findSafeSpawn(rawTx, rawTy) : { tx: rawTx, ty: rawTy };
       const inst: EnemyInstance = {
-        id: `ambush-${caravanId}-${i}-${Date.now().toString(36)}`,
+        id: `${isPrivateer ? 'privateer' : 'ambush'}-${caravanId}-${i}-${Date.now().toString(36)}`,
         kind,
         homeTx: safe.tx,
         homeTy: safe.ty,
@@ -586,6 +645,7 @@ export class EnemyManager {
         knockVy: 0,
         walkPhase: 0,
         ambushCaravanId: caravanId,
+        rivalCityId: options?.rivalCityId,
         stolenLoot: [],
         lootedChestIds: [],
       };
@@ -599,10 +659,17 @@ export class EnemyManager {
     return this.enemies.filter((e) => e.ambushCaravanId === caravanId && e.state !== 'dead');
   }
 
-  /** Transfers stolen caravan cargo onto the surviving highwayman's `stolenLoot` so killing them recovers it! */
+  /** Transfers stolen caravan cargo onto the surviving ambusher's `stolenLoot` and starts retreat to camp chest or rival city! */
   attachStolenLootToAmbushers(
     caravanId: string,
     cargo: ReadonlyArray<{ itemId: ItemId; count: number }>,
+    retreat?: {
+      kind: 'bandit_camp' | 'rival_city';
+      chestId?: string;
+      rivalCityId?: CityId;
+      tx: number;
+      ty: number;
+    },
   ): void {
     const living = this.getAmbushersForCaravan(caravanId);
     if (living.length > 0) {
@@ -617,6 +684,18 @@ export class EnemyManager {
     }
     for (const e of living) {
       e.ambushCaravanId = undefined;
+      e.ambushFleeing = true;
+      if (retreat) {
+        e.retreatTx = retreat.tx;
+        e.retreatTy = retreat.ty;
+        e.homeTx = retreat.tx;
+        e.homeTy = retreat.ty;
+        if (retreat.kind === 'bandit_camp') {
+          e.retreatChestId = retreat.chestId;
+        } else {
+          e.retreatRivalCityId = retreat.rivalCityId;
+        }
+      }
     }
   }
 
@@ -656,6 +735,8 @@ export class EnemyManager {
     findSafeSpawn?: (tx: number, ty: number) => { tx: number; ty: number },
     enforceCampSanctuary = true,
     raidContext?: RaidCombatContext,
+    storage?: StorageManager,
+    onLootDelivered?: (ev: StolenLootDeliveredEvent) => void,
   ): EnemyStrikeEvent[] {
     const strikes: EnemyStrikeEvent[] = [];
     const playerInCampSanctuary =
@@ -669,7 +750,7 @@ export class EnemyManager {
       if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
 
       if (e.state === 'dead') {
-        if (e.isRaider || e.ambushCaravanId) {
+        if (e.isRaider || e.ambushCaravanId || e.ambushFleeing) {
           this.enemies.splice(ei, 1);
           continue;
         }
@@ -710,6 +791,58 @@ export class EnemyManager {
           e.attackCooldown = 0.45;
         }
         continue;
+      }
+
+      // Fleeing highway ambushers / rival privateers haul stolen cargo back to their camp chest or rival city!
+      if (
+        e.ambushFleeing &&
+        e.retreatTx !== undefined &&
+        e.retreatTy !== undefined &&
+        e.state !== 'windup' &&
+        e.state !== 'lunge'
+      ) {
+        const distPlayerFlee = playerAlive ? Math.hypot(playerTx - e.tx, playerTy - e.ty) : Infinity;
+        if (distPlayerFlee > 4.5) {
+          const rx = e.retreatTx - e.tx;
+          const ry = e.retreatTy - e.ty;
+          const rDist = Math.hypot(rx, ry);
+          if (rDist <= 2.2) {
+            if (e.stolenLoot && e.stolenLoot.length > 0) {
+              const delivered = e.stolenLoot.map((s) => ({ ...s }));
+              if (e.retreatChestId && storage) {
+                for (const s of delivered) {
+                  storage.addItemToChest(e.retreatChestId, s.itemId, s.count);
+                }
+                onLootDelivered?.({
+                  kind: 'bandit_camp',
+                  chestId: e.retreatChestId,
+                  chestLabel: storage.getChest(e.retreatChestId)?.label,
+                  items: delivered,
+                });
+              } else if (e.retreatRivalCityId) {
+                onLootDelivered?.({
+                  kind: 'rival_city',
+                  rivalCityId: e.retreatRivalCityId,
+                  items: delivered,
+                });
+              }
+              e.stolenLoot = [];
+            }
+            this.enemies.splice(ei, 1);
+            continue;
+          }
+          e.facing = facingFromDelta(rx, ry, e.facing);
+          const moved = resolveMove(
+            e.tx + (rx / rDist) * def.chaseSpeed * 0.92 * dt,
+            e.ty + (ry / rDist) * def.chaseSpeed * 0.92 * dt,
+            e.tx,
+            e.ty,
+          );
+          e.tx = moved.tx;
+          e.ty = moved.ty;
+          e.walkPhase += dt * 9;
+          continue;
+        }
       }
 
       // Dedicated Raider AI: ignores camp sanctuary & leash, attacks player/villagers/walls/chests/buildings!

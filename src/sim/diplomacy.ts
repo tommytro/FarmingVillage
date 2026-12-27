@@ -135,7 +135,20 @@ export interface ActiveCaravan {
   ambushTimerSec?: number;
   escortCombatTimerSec?: number;
   ambushRepelled?: boolean;
+  ambushSource?: 'bandit' | 'rival_privateer';
+  ambushRivalCityId?: CityId;
+  ambushRivalCityName?: string;
+  ambushCampChestId?: string;
+  ambushCampTx?: number;
+  ambushCampTy?: number;
   escortedBonusAwarded: boolean;
+}
+
+export interface RouteDangerSummary {
+  level: 'Low' | 'Moderate' | 'High';
+  activeCampCount: number;
+  hostileCityNames: string[];
+  note: string;
 }
 
 export interface DiplomacyEvent {
@@ -1636,20 +1649,149 @@ export class DiplomacyManager {
    * Triggers a live road bandit ambush on a physical Trade Caravan in the outer frontier.
    * Halts the caravan and spawns 1–2 highwaymen attacking it.
    */
+  getRouteDangerSummary(enemies?: EnemyManager, storage?: StorageManager): RouteDangerSummary {
+    const activeCampCount = enemies && storage ? enemies.getActiveBanditCamps(storage).length : 0;
+    const hostileCityNames = this.citySpecs
+      .filter((c) => this.getStance(c.id) === 'hostile')
+      .map((c) => c.name);
+    const level: 'Low' | 'Moderate' | 'High' =
+      hostileCityNames.length > 0 || activeCampCount >= 4
+        ? 'High'
+        : activeCampCount >= 2
+          ? 'Moderate'
+          : 'Low';
+    const note =
+      hostileCityNames.length > 0
+        ? `Rival privateers from ${hostileCityNames.join(', ')} hunt outgoing caravans. Clearing bandit camps & making peace lowers risk.`
+        : activeCampCount > 0
+          ? `${activeCampCount} active bandit camp${activeCampCount === 1 ? '' : 's'} threaten nearby highways. Clear camps to make trade roads safer.`
+          : 'Roads are clear of active bandit camps and hostile privateers.';
+    return { level, activeCampCount, hostileCityNames, note };
+  }
+
+  computeRouteAmbushAssessment(
+    tx: number,
+    ty: number,
+    enemies: EnemyManager,
+    storage: StorageManager,
+    isOutgoing: boolean,
+  ): {
+    chance: number;
+    nearestCamp: { chestId: string; label: string; tx: number; ty: number; defendersAlive: number } | null;
+    rivalSpec: NeighborCitySpec | null;
+  } {
+    const camps = enemies.getActiveBanditCamps(storage);
+    let nearestCamp: { chestId: string; label: string; tx: number; ty: number; defendersAlive: number } | null = null;
+    let nearestDist = Infinity;
+    for (const camp of camps) {
+      const d = Math.hypot(camp.tx - tx, camp.ty - ty);
+      if (d < nearestDist) {
+        nearestDist = d;
+        nearestCamp = camp;
+      }
+    }
+    let chance =
+      nearestDist <= 16
+        ? 0.28
+        : nearestDist <= 28
+          ? 0.18
+          : nearestDist <= 45
+            ? 0.1
+            : 0.03;
+
+    let rivalSpec: NeighborCitySpec | null = null;
+    if (isOutgoing) {
+      let bestRivalDist = Infinity;
+      for (const s of this.citySpecs) {
+        if (this.getStance(s.id) !== 'hostile') continue;
+        const d = Math.hypot(s.centerTx - tx, s.centerTy - ty);
+        if (d < bestRivalDist) {
+          bestRivalDist = d;
+          rivalSpec = s;
+        }
+      }
+      if (rivalSpec) {
+        chance = Math.min(0.42, chance + 0.16);
+      }
+    }
+    return { chance, nearestCamp, rivalSpec };
+  }
+
+  /** Deposits cargo seized by hostile rival privateers into that rival city's real warehouse stockpile. */
+  depositRivalPrivateerLoot(
+    rivalCityId: CityId,
+    items: ReadonlyArray<{ itemId: ItemId; count: number }>,
+  ): string {
+    const eco = this.ensureCityEconomy(rivalCityId);
+    const cityName = this.getCitySpec(rivalCityId)?.name ?? rivalCityId;
+    const parts: string[] = [];
+    for (const it of items) {
+      if (it.count <= 0) continue;
+      addCityStock(eco, it.itemId, it.count);
+      parts.push(`${it.count}× ${getItemDef(it.itemId).name}`);
+    }
+    const msg = `${cityName} privateers stashed stolen cargo (${parts.join(', ') || 'supplies'}) in ${cityName}'s warehouse!`;
+    this.recordLedger('ambush', msg);
+    this.emit();
+    return msg;
+  }
+
   triggerCaravanAmbush(
     caravanId: string,
     enemies: EnemyManager,
     findSafeSpawn?: (tx: number, ty: number) => { tx: number; ty: number },
+    options?: {
+      source?: 'bandit' | 'rival_privateer';
+      rivalCityId?: CityId;
+      campChestId?: string;
+      campTx?: number;
+      campTy?: number;
+    },
   ): DiplomacyEvent | null {
     const c = this.caravans.find((x) => x.id === caravanId);
-    if (!c || c.underAmbush || c.cargo.length === 0) return null;
-    const count = c.direction === 'inter_city' ? 1 : c.cargo.reduce((s, it) => s + it.count, 0) >= 12 ? 2 : 1;
-    enemies.spawnCaravanAmbushers(c.id, c.tx, c.ty, count, findSafeSpawn);
+    const hasLivestock = Boolean(c?.livestockManifest && c.livestockManifest.length > 0);
+    if (!c || c.underAmbush || (c.cargo.length === 0 && !hasLivestock)) return null;
+
+    const source = options?.source ?? 'bandit';
+    const isPrivateer = source === 'rival_privateer' && Boolean(options?.rivalCityId);
+    const rivalName = isPrivateer && options?.rivalCityId ? (this.getCitySpec(options.rivalCityId)?.name ?? options.rivalCityId) : undefined;
+    const totalCargo = c.cargo.reduce((s, it) => s + it.count, 0);
+    const count = isPrivateer
+      ? 2
+      : c.direction === 'inter_city'
+        ? 1
+        : totalCargo >= 12 || (c.livestockManifest?.length ?? 0) >= 2
+          ? 2
+          : 1;
+
+    enemies.spawnCaravanAmbushers(
+      c.id,
+      c.tx,
+      c.ty,
+      count,
+      findSafeSpawn,
+      isPrivateer && options?.rivalCityId ? { rivalCityId: options.rivalCityId } : undefined,
+    );
     c.underAmbush = true;
     c.ambushChecked = true;
     c.ambushTimerSec = 28;
     c.escortCombatTimerSec = 0.8;
-    const msg = `Highway bandits ambushed the ${c.direction === 'outgoing' ? `${c.driverName ?? 'Village'}` : c.cityName} caravan!${c.escorts?.length ? ` (${c.escorts.length} escort${c.escorts.length === 1 ? '' : 's'} fighting!)` : ' Ride out to rescue it!'}`;
+    c.ambushSource = isPrivateer ? 'rival_privateer' : 'bandit';
+    c.ambushRivalCityId = isPrivateer ? options?.rivalCityId : undefined;
+    c.ambushRivalCityName = rivalName;
+    c.ambushCampChestId = !isPrivateer ? options?.campChestId : undefined;
+    c.ambushCampTx = !isPrivateer ? options?.campTx : undefined;
+    c.ambushCampTy = !isPrivateer ? options?.campTy : undefined;
+
+    const targetLabel =
+      hasLivestock && c.cargo.length === 0
+        ? `livestock drive (${c.livestockManifest!.map((m) => m.name).join(', ')})`
+        : `${c.direction === 'outgoing' ? `${c.driverName ?? 'Village'}` : c.cityName} caravan`;
+    const attackerLabel = isPrivateer ? `${rivalName} privateers` : 'Highway bandits';
+    const escortNote = c.escorts?.length
+      ? ` (${c.escorts.length} escort${c.escorts.length === 1 ? '' : 's'} fighting!)`
+      : ' Ride out to rescue it!';
+    const msg = `${attackerLabel} ambushed the ${targetLabel}!${escortNote}`;
     this.recordLedger('ambush', msg);
     this.emit();
     return {
@@ -1908,6 +2050,7 @@ export class DiplomacyManager {
     animalIdsToSell: readonly string[],
     buildings?: BuildingManager,
     discountBonus = 0,
+    escorts?: EscortVillagerInfo[],
   ): { ok: boolean; message: string; caravan?: ActiveCaravan } {
     const spec = this.getCitySpec(cityId);
     if (!spec) return { ok: false, message: 'City not found.' };
@@ -1958,6 +2101,8 @@ export class DiplomacyManager {
       parkTimerSec: 8,
       walkPhase: 0,
       cargo: [],
+      escortVillagerIds: escorts && escorts.length > 0 ? escorts.map((e) => e.id) : undefined,
+      escorts: escorts && escorts.length > 0 ? escorts.map((e) => ({ ...e })) : undefined,
       escortedBonusAwarded: true,
     };
     this.caravans.push(caravan);
@@ -2214,11 +2359,18 @@ export class DiplomacyManager {
       if (c.underAmbush) {
         const living = enemies ? enemies.getAmbushersForCaravan(c.id) : [];
         if (living.length === 0) {
+          const attacker =
+            c.ambushSource === 'rival_privateer' && c.ambushRivalCityName
+              ? `${c.ambushRivalCityName} privateers`
+              : 'the bandit ambush';
           c.underAmbush = false;
           c.ambushRepelled = true;
+          c.ambushSource = undefined;
+          c.ambushRivalCityId = undefined;
+          c.ambushRivalCityName = undefined;
           const bonus = isOutgoing ? 5 : 10;
           this.adjustStanding(c.cityId, bonus);
-          const msg = `${isOutgoing ? `${c.driverName ?? 'Village'} caravan` : `${c.cityName} caravan`} defeated the bandit ambush and resumed its route (+${bonus} Standing)!`;
+          const msg = `${isOutgoing ? `${c.driverName ?? 'Village'} caravan` : `${c.cityName} caravan`} defeated ${attacker} and resumed its route (+${bonus} Standing)!`;
           this.recordLedger(isOutgoing ? 'player_export' : 'inter_city', msg);
           events.push({
             type: 'caravan_arrived',
@@ -2243,8 +2395,42 @@ export class DiplomacyManager {
           }
           c.ambushTimerSec = (c.ambushTimerSec ?? 28) - dt;
           if (c.ambushTimerSec <= 0 && enemies && enemies.getAmbushersForCaravan(c.id).length > 0) {
-            // Bandits overwhelmed the caravan & seized its real cargo (recoverable by slaying them!)
-            enemies.attachStolenLootToAmbushers(c.id, c.cargo);
+            // Determine fleeing retreat target: rival city or nearest active bandit camp chest!
+            let retreatTarget:
+              | { kind: 'bandit_camp' | 'rival_city'; chestId?: string; rivalCityId?: CityId; tx: number; ty: number }
+              | undefined;
+            if (c.ambushSource === 'rival_privateer' && c.ambushRivalCityId) {
+              const rivalSpec = this.getCitySpec(c.ambushRivalCityId);
+              if (rivalSpec) {
+                retreatTarget = {
+                  kind: 'rival_city',
+                  rivalCityId: rivalSpec.id,
+                  tx: rivalSpec.centerTx,
+                  ty: rivalSpec.centerTy + 4,
+                };
+              }
+            } else if (c.ambushCampChestId && c.ambushCampTx !== undefined && c.ambushCampTy !== undefined) {
+              retreatTarget = {
+                kind: 'bandit_camp',
+                chestId: c.ambushCampChestId,
+                tx: c.ambushCampTx,
+                ty: c.ambushCampTy,
+              };
+            } else {
+              const camps = enemies.getActiveBanditCamps(storage);
+              if (camps.length > 0) {
+                camps.sort((a, b) => Math.hypot(a.tx - c.tx, a.ty - c.ty) - Math.hypot(b.tx - c.tx, b.ty - c.ty));
+                retreatTarget = {
+                  kind: 'bandit_camp',
+                  chestId: camps[0].chestId,
+                  tx: camps[0].tx,
+                  ty: camps[0].ty,
+                };
+              }
+            }
+
+            // Bandits/privateers overwhelm the caravan & flee with stolen cargo (recoverable by slaying them!)
+            enemies.attachStolenLootToAmbushers(c.id, c.cargo, retreatTarget);
             if (c.playerBuyRequestId) {
               const breq = this.playerBuyRequests.find((r) => r.id === c.playerBuyRequestId);
               if (breq) {
@@ -2264,7 +2450,19 @@ export class DiplomacyManager {
                 req.quantityInTransit = Math.max(0, req.quantityInTransit - qty);
               }
             }
-            const lostText = c.cargo.map((it) => `${it.count}× ${getItemDef(it.itemId).name}`).join(', ');
+            const lostParts: string[] = [];
+            if (c.cargo.length > 0) {
+              lostParts.push(c.cargo.map((it) => `${it.count}× ${getItemDef(it.itemId).name}`).join(', '));
+            }
+            if (c.livestockManifest && c.livestockManifest.length > 0 && livestock) {
+              const soldIds = new Set(c.livestockManifest.map((m) => m.animalId));
+              const scattered = livestock.scatterRustledFromCaravan(c.id, c.tx, c.ty, soldIds);
+              if (scattered.length > 0) {
+                lostParts.push(`scattered ${scattered.map((a) => a.name).join(', ')}`);
+              }
+              c.livestockManifest = [];
+            }
+            const lostText = lostParts.join('; ') || 'cargo';
             let cartLossNote = '';
             if (!isOutgoing) {
               const originEco = this.ensureCityEconomy(c.originCityId ?? c.cityId);
@@ -2273,12 +2471,19 @@ export class DiplomacyManager {
                 cartLossNote = ` Lost 1 cart (${originEco.cartsTotal} left).`;
               }
             }
+            const raiderLabel =
+              c.ambushSource === 'rival_privateer' && c.ambushRivalCityName
+                ? `${c.ambushRivalCityName} privateers`
+                : 'Bandits';
             c.cargo = [];
             c.cargoManifest = [];
             c.paymentCoins = 0;
             c.underAmbush = false;
+            c.ambushSource = undefined;
+            c.ambushRivalCityId = undefined;
+            c.ambushRivalCityName = undefined;
             c.state = isOutgoing ? 'to_village' : 'to_city';
-            const msg = `Bandits looted the ${isOutgoing ? `${c.driverName ?? 'Village'}` : c.cityName} caravan (${lostText})! Slay them to recover it.${cartLossNote}`;
+            const msg = `${raiderLabel} looted the ${isOutgoing ? `${c.driverName ?? 'Village'}` : c.cityName} caravan (${lostText})! Intercept them before they escape!${cartLossNote}`;
             this.recordLedger('ambush', msg);
             events.push({
               type: 'caravan_ambushed',
@@ -2294,14 +2499,33 @@ export class DiplomacyManager {
         continue;
       }
 
-      // Rare frontier road ambush check (at most once per trip, only far from town & cities)
-      if (canRollAmbush && enemies && !c.ambushChecked && c.cargo.length > 0 && c.state !== 'parked') {
+      // Dynamic camp/rival-driven frontier road ambush check (cargo OR outgoing livestock drives, max once per trip)
+      const hasRaidablePayload =
+        c.cargo.length > 0 || (isOutgoing && c.state === 'to_city' && (c.livestockManifest?.length ?? 0) > 0);
+      if (canRollAmbush && enemies && !c.ambushChecked && hasRaidablePayload && c.state !== 'parked') {
         const distTown = Math.hypot(c.tx - TOWN_CENTER_TX, c.ty - TOWN_CENTER_TY);
         const nearCity = this.citySpecs.some((s) => Math.hypot(c.tx - s.centerTx, c.ty - s.centerTy) <= 12);
-        if (distTown > 18 && !nearCity && Math.random() < 0.14) {
-          const ev = this.triggerCaravanAmbush(c.id, enemies, findSafeSpawn);
-          if (ev) events.push(ev);
-          continue;
+        if (distTown > 18 && !nearCity) {
+          const assessment = this.computeRouteAmbushAssessment(c.tx, c.ty, enemies, storage, isOutgoing);
+          if (Math.random() < assessment.chance) {
+            const usePrivateer =
+              Boolean(assessment.rivalSpec) && (assessment.nearestCamp === null || Math.random() < 0.65);
+            const ev = this.triggerCaravanAmbush(
+              c.id,
+              enemies,
+              findSafeSpawn,
+              usePrivateer && assessment.rivalSpec
+                ? { source: 'rival_privateer', rivalCityId: assessment.rivalSpec.id }
+                : {
+                    source: 'bandit',
+                    campChestId: assessment.nearestCamp?.chestId,
+                    campTx: assessment.nearestCamp?.tx,
+                    campTy: assessment.nearestCamp?.ty,
+                  },
+            );
+            if (ev) events.push(ev);
+            continue;
+          }
         }
       }
 
