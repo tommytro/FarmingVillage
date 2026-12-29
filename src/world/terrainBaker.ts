@@ -3,7 +3,13 @@ import type { RawImageAtlas } from '../art/spriteLoader';
 import { screenToTile } from '../engine/iso';
 import type { Season } from '../engine/palette';
 import { hash2D } from '../engine/pixelCanvas';
-import { sampleProceduralWaterAt, type WaterBodySpec } from '../sim/worldGen';
+import {
+  sampleBiomeAt,
+  sampleProceduralWaterAt,
+  type BiomeId,
+  type ElevationTerraceSpec,
+  type WaterBodySpec,
+} from '../sim/worldGen';
 import type { GroundKind, MapTile } from './worldMap';
 
 interface PixelSource {
@@ -179,6 +185,38 @@ export function classifyForestGroundAt(
  * Covers a massive 5600x3200 world region (7x4 grid of 800x800px WebGL chunks) with instant startup
  * and zero visible tile/chunk pop-in across any monitor aspect ratio (4:3, 16:9, 21:9, 32:9+).
  */
+function applyBiomeGroundTint(
+  r: number,
+  g: number,
+  b: number,
+  biome: BiomeId,
+  season: Season,
+): [number, number, number] {
+  if (biome === 'highland_meadow' || season === 'winter') return [r, g, b];
+  if (biome === 'ancient_woods') {
+    return [
+      Math.max(0, Math.round(r * 0.86)),
+      Math.max(0, Math.round(g * 0.92)),
+      Math.max(0, Math.round(b * 0.9)),
+    ];
+  }
+  if (biome === 'moorland_fen') {
+    return [
+      Math.min(255, Math.round(r * 1.04 + 6)),
+      Math.max(0, Math.round(g * 0.9)),
+      Math.max(0, Math.round(b * 0.78)),
+    ];
+  }
+  // alpine_peaks: cool weathered limestone-slate grass tint
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  const t = 0.34;
+  return [
+    Math.round(r * (1 - t) + (lum * 0.94 + 12) * t),
+    Math.round(g * (1 - t) + (lum * 0.96 + 10) * t),
+    Math.round(b * (1 - t) + (lum * 1.0 + 12) * t),
+  ];
+}
+
 export class ForestTerrainStreamer {
   readonly config: ChunkedTerrainConfig;
   private readonly grassSrc: PixelSource;
@@ -190,8 +228,17 @@ export class ForestTerrainStreamer {
   private readonly chunks = new Map<string, BakedTerrainChunk>();
   private waterBodies: readonly WaterBodySpec[] = [];
   private waterSeedHash = 1;
+  private terraces: readonly ElevationTerraceSpec[] = [];
+  private centerTx = 90;
+  private centerTy = 90;
 
-  constructor(atlas: RawImageAtlas, centerWorldX: number, centerWorldY: number) {
+  constructor(
+    atlas: RawImageAtlas,
+    centerWorldX: number,
+    centerWorldY: number,
+    halfSpanX = 2800,
+    halfSpanY = 1600,
+  ) {
     this.grassSrc = readPixels(atlas.forestGrass);
     this.mossSrc = readPixels(atlas.forestMoss);
     this.dirtSrc = readPixels(atlas.forestDirt);
@@ -199,8 +246,6 @@ export class ForestTerrainStreamer {
     this.waterSrc = readPixels(atlas.forestWater);
     this.waterShoreSrc = readPixels(atlas.forestWaterShore);
 
-    const halfSpanX = 2800; // 5600px wide — massive spacious Highland Valley!
-    const halfSpanY = 1600; // 3200px tall
     const minWorldX = Math.round(centerWorldX - halfSpanX);
     const maxWorldX = Math.round(centerWorldX + halfSpanX);
     const minWorldY = Math.round(centerWorldY - halfSpanY);
@@ -229,6 +274,12 @@ export class ForestTerrainStreamer {
   setWaterBodies(waterBodies: readonly WaterBodySpec[], seedHash: number): void {
     this.waterBodies = waterBodies;
     this.waterSeedHash = seedHash;
+  }
+
+  setBiomeAndTerraces(terraces: readonly ElevationTerraceSpec[], centerTx: number, centerTy: number): void {
+    this.terraces = terraces;
+    this.centerTx = centerTx;
+    this.centerTy = centerTy;
   }
 
   clearAll(): void {
@@ -313,14 +364,88 @@ export class ForestTerrainStreamer {
       for (let px = 0; px < cw; px++) {
         const wx = px + cx0;
         const tile = screenToTile(wx, wy, 0);
+
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        let handledTerrace = false;
+
+        // Elevation terrace stone-cliff plateau tops & vertical cliff skirts (uses real stone swatch!)
+        if (this.terraces.length > 0) {
+          for (let ti = 0; ti < this.terraces.length; ti++) {
+            const tr = this.terraces[ti];
+            const skirtPx = Math.round(tr.elevation * 24);
+            const topTile = screenToTile(wx, wy, tr.elevation);
+            if (
+              topTile.x >= tr.minTx &&
+              topTile.x <= tr.maxTx &&
+              topTile.y >= tr.minTy &&
+              topTile.y <= tr.maxTy
+            ) {
+              const nearEdge =
+                topTile.x - tr.minTx < 0.22 ||
+                tr.maxTx - topTile.x < 0.22 ||
+                topTile.y - tr.minTy < 0.22 ||
+                tr.maxTy - topTile.y < 0.22;
+              const isGrassCap =
+                topTile.x - tr.minTx > 0.65 &&
+                tr.maxTx - topTile.x > 0.65 &&
+                topTile.y - tr.minTy > 0.65 &&
+                tr.maxTy - topTile.y > 0.65;
+              if (nearEdge) {
+                r = 30;
+                g = 32;
+                b = 36;
+              } else if (isGrassCap) {
+                [r, g, b] = sampleWrapped(this.grassSrc, wx, wy);
+                [r, g, b] = applyForestGroundSeason(r, g, b, season, false);
+                [r, g, b] = applyBiomeGroundTint(r, g, b, tr.biome, season);
+              } else {
+                [r, g, b] = sampleWrapped(this.stonesSrc, wx, wy);
+                if (season === 'winter') {
+                  r = Math.round(r * 0.5 + 214 * 0.5);
+                  g = Math.round(g * 0.5 + 226 * 0.5);
+                  b = Math.round(b * 0.5 + 236 * 0.5);
+                }
+              }
+              handledTerrace = true;
+              break;
+            }
+            // Check visible south-facing cliff face directly below the plateau lip
+            const belowTop = screenToTile(wx, wy - skirtPx, tr.elevation);
+            if (
+              belowTop.x >= tr.minTx &&
+              belowTop.x <= tr.maxTx &&
+              belowTop.y >= tr.minTy &&
+              belowTop.y <= tr.maxTy
+            ) {
+              const hitBase =
+                Math.abs(tile.x - tr.maxTx) < 0.14 ||
+                Math.abs(tile.y - tr.maxTy) < 0.14;
+              if (hitBase) {
+                r = 30;
+                g = 32;
+                b = 36;
+              } else {
+                // SE-facing cliff (+tx > maxTx) is right-shaded; SW-facing cliff (+ty > maxTy) catches upper-left daylight
+                const isSeFace = topTile.x > tr.maxTx;
+                [r, g, b] = sampleWrapped(this.stonesSrc, wx, wy + Math.round(topTile.y * 5));
+                const shade = isSeFace ? 0.58 : 0.82;
+                r = Math.max(30, Math.round(r * shade));
+                g = Math.max(32, Math.round(g * shade));
+                b = Math.max(36, Math.round(b * shade * 1.04));
+              }
+              handledTerrace = true;
+              break;
+            }
+          }
+        }
+
+        if (!handledTerrace) {
         const ws =
           this.waterBodies.length > 0
-            ? sampleProceduralWaterAt(this.waterBodies, tile.x, tile.y, this.waterSeedHash)
+            ? sampleProceduralWaterAt(this.waterBodies, tile.x, tile.y, this.waterSeedHash, this.centerTx, this.centerTy)
             : null;
-
-        let r: number;
-        let g: number;
-        let b: number;
 
         if (ws && ws.inWater) {
           const isOcean = ws.body?.kind === 'ocean';
@@ -419,10 +544,15 @@ export class ForestTerrainStreamer {
           } else if (kind === 'moss') {
             const [mr, mg, mb] = sampleWrapped(this.mossSrc, wx, wy);
             [r, g, b] = applyForestGroundSeason(mr, mg, mb, season, true);
+            const biome = sampleBiomeAt(this.waterSeedHash, this.centerTx, this.centerTy, mapW, tile.x, tile.y);
+            [r, g, b] = applyBiomeGroundTint(r, g, b, biome, season);
           } else {
             const [gr, gg, gb] = sampleWrapped(this.grassSrc, wx, wy);
             [r, g, b] = applyForestGroundSeason(gr, gg, gb, season, false);
+            const biome = sampleBiomeAt(this.waterSeedHash, this.centerTx, this.centerTy, mapW, tile.x, tile.y);
+            [r, g, b] = applyBiomeGroundTint(r, g, b, biome, season);
           }
+        }
         }
 
         const idx = (py * cw + px) * 4;

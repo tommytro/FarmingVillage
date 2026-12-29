@@ -3,6 +3,7 @@ import type { CameraBounds } from '../../engine/camera';
 import { tileToScreen } from '../../engine/iso';
 import { PALETTE, type Season } from '../../engine/palette';
 import {
+  sampleElevationAt,
   sampleProceduralWaterAt,
   type FortressOutlineSpec,
   type GeneratedWorldBlueprint,
@@ -140,7 +141,8 @@ export function drawWorldDebugHitboxes(
 
   for (const sp of spawnedProps) {
     if (sp.removed || sp.colRx <= 0) continue;
-    debugHitboxLayer.ellipse(sp.colX, sp.colY, sp.colRx, sp.colRy).stroke({ color: 0xeab444, width: 1, alpha: 0.9 });
+    const elevPx = Math.round(sampleElevationAt(blueprint.terraces, sp.def.tx, sp.def.ty) * 24);
+    debugHitboxLayer.ellipse(sp.colX, sp.colY - elevPx, sp.colRx, sp.colRy).stroke({ color: 0xeab444, width: 1, alpha: 0.9 });
   }
   for (const d of doorways) {
     debugHitboxLayer
@@ -150,6 +152,13 @@ export function drawWorldDebugHitboxes(
   for (const c of blueprint.caveEntrances) {
     const cp = tileToScreen(c.exitReturnTx - 0.35, c.exitReturnTy - 0.35, 0);
     debugHitboxLayer.ellipse(cp.x, cp.y, 44, 24).stroke({ color: 0xff7733, width: 1.5, alpha: 0.95 });
+  }
+  for (const tr of blueprint.terraces) {
+    const p1 = tileToScreen(tr.minTx, tr.minTy, tr.elevation);
+    const p2 = tileToScreen(tr.maxTx, tr.minTy, tr.elevation);
+    const p3 = tileToScreen(tr.maxTx, tr.maxTy, tr.elevation);
+    const p4 = tileToScreen(tr.minTx, tr.maxTy, tr.elevation);
+    debugHitboxLayer.poly([p1.x, p1.y, p2.x, p2.y, p3.x, p3.y, p4.x, p4.y]).stroke({ color: 0x92c8c8, width: 1.4, alpha: 0.88 });
   }
 
   const drawTileRectWire = (minTx: number, maxTx: number, minTy: number, maxTy: number, color: number) => {

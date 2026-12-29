@@ -217,6 +217,11 @@ export interface LivestockRecord {
   walkPhase: number;
   heartFlashTimer: number;
   hitchFollowVillagerId?: string | null;
+  // Transient A* navigation state
+  navPath?: Array<{ tx: number; ty: number }> | null;
+  navGoalTx?: number;
+  navGoalTy?: number;
+  navAgeSec?: number;
 }
 
 export interface LivestockSaveRecord {
@@ -958,7 +963,53 @@ export class LivestockManager {
     resolveMove: (tx: number, ty: number, fromTx: number, fromTy: number) => { tx: number; ty: number },
     isOnRoad?: (tx: number, ty: number) => boolean,
     getVillagerPos?: (villagerId: string) => { tx: number; ty: number } | null,
+    findPath?: (startTx: number, startTy: number, goalTx: number, goalTy: number) => Array<{ tx: number; ty: number }>,
   ): LivestockEvent[] {
+    const steerToward = (a: LivestockRecord, gx: number, gy: number, spd: number, stopDist = 0.25): boolean => {
+      const distGoal = Math.hypot(gx - a.tx, gy - a.ty);
+      if (distGoal <= stopDist) {
+        a.navPath = null;
+        return true;
+      }
+      let tx = gx;
+      let ty = gy;
+      if (findPath && distGoal > 2.2) {
+        a.navAgeSec = (a.navAgeSec ?? 0) + dt;
+        const goalMoved = Math.hypot(gx - (a.navGoalTx ?? -999), gy - (a.navGoalTy ?? -999)) > 1.2;
+        if (!a.navPath || a.navPath.length === 0 || goalMoved || a.navAgeSec > 2.5) {
+          const p = findPath(a.tx, a.ty, gx, gy);
+          a.navPath = p.length > 0 ? p : null;
+          a.navGoalTx = gx;
+          a.navGoalTy = gy;
+          a.navAgeSec = 0;
+        }
+        if (a.navPath && a.navPath.length > 0) {
+          while (a.navPath.length > 1 && Math.hypot(a.navPath[0].tx - a.tx, a.navPath[0].ty - a.ty) <= 0.48) {
+            a.navPath.shift();
+          }
+          tx = a.navPath[0].tx;
+          ty = a.navPath[0].ty;
+        }
+      } else {
+        a.navPath = null;
+      }
+      const dx = tx - a.tx;
+      const dy = ty - a.ty;
+      const dist = Math.hypot(dx, dy);
+      if (dist <= 0.01) return false;
+      const step = Math.min(dist, spd * dt);
+      const nx = a.tx + (dx / dist) * step;
+      const ny = a.ty + (dy / dist) * step;
+      const res = resolveMove(nx, ny, a.tx, a.ty);
+      if (step > 0.004 && Math.hypot(res.tx - a.tx, res.ty - a.ty) < step * 0.4) {
+        a.navPath = null;
+      }
+      a.tx = res.tx;
+      a.ty = res.ty;
+      a.facing = facingFromDelta(dx, dy, a.facing);
+      a.walkPhase += dt * 9;
+      return Math.hypot(gx - a.tx, gy - a.ty) <= stopDist;
+    };
     const events: LivestockEvent[] = [];
     const newBabies: LivestockRecord[] = [];
     const adultByShelterSpecies = new Map<string, LivestockRecord[]>();
@@ -1066,14 +1117,7 @@ export class LivestockManager {
           const dist = Math.hypot(dx, dy);
           if (dist > 1.35) {
             const spd = 3.3 * (isOnRoad?.(a.tx, a.ty) ? 1.25 : 1.0);
-            const step = Math.min(dist - 0.9, spd * dt);
-            const nx = a.tx + (dx / dist) * step;
-            const ny = a.ty + (dy / dist) * step;
-            const res = resolveMove(nx, ny, a.tx, a.ty);
-            a.tx = res.tx;
-            a.ty = res.ty;
-            a.facing = facingFromDelta(dx, dy, a.facing);
-            a.walkPhase += dt * 9.5;
+            steerToward(a, vPos.tx, vPos.ty, spd, 0.9);
           }
           continue;
         }
@@ -1085,14 +1129,7 @@ export class LivestockManager {
         const dist = Math.hypot(dx, dy);
         if (dist > 2.2) {
           const spd = (dist > 5 ? 3.8 : 2.9) * (isOnRoad?.(a.tx, a.ty) ? 1.25 : 1.0);
-          const step = Math.min(dist - 1.5, spd * dt);
-          const nx = a.tx + (dx / dist) * step;
-          const ny = a.ty + (dy / dist) * step;
-          const res = resolveMove(nx, ny, a.tx, a.ty);
-          a.tx = res.tx;
-          a.ty = res.ty;
-          a.facing = facingFromDelta(dx, dy, a.facing);
-          a.walkPhase += dt * 9;
+          steerToward(a, playerTx, playerTy, spd, 1.5);
         }
         continue;
       }

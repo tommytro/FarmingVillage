@@ -19,8 +19,12 @@ import {
 } from '../sim/storage';
 import { isPlayerSpouseId } from '../sim/family';
 import { VILLAGER_TRAITS, type VillagerManager } from '../sim/villagers';
+import type { ExplorationManager } from '../sim/exploration';
 import {
+  BIOME_DEFS,
+  sampleBiomeAt,
   sampleProceduralWaterAt,
+  type ElevationTerraceSpec,
   type FortressOutlineSpec,
   type WaterBodySpec,
 } from '../sim/worldGen';
@@ -39,6 +43,11 @@ export interface MapSnapshot {
   waterBodies: readonly WaterBodySpec[];
   seedHash: number;
   worldSeed: string;
+  centerTx?: number;
+  centerTy?: number;
+  mapWidth?: number;
+  terraces?: readonly ElevationTerraceSpec[];
+  exploration?: ExplorationManager;
   fortressOutlines: readonly FortressOutlineSpec[];
   sampleGroundAtWorld: (wx: number, wy: number) => GroundKind;
   trees: Array<{ tx: number; ty: number; isYoung: boolean }>;
@@ -63,6 +72,7 @@ export interface MapUiCallbacks {
   onToggleOpen: (open: boolean) => void;
   getSnapshot: () => MapSnapshot;
   onToast: (message: string) => void;
+  onFastTravelWaystone?: (waystoneId: string) => void;
 }
 
 interface HitTarget {
@@ -71,6 +81,7 @@ interface HitTarget {
   radius: number;
   title: string;
   detail: string;
+  waystoneId?: string;
 }
 
 const POI_COLORS: Record<PoiCategory, string> = {
@@ -81,6 +92,8 @@ const POI_COLORS: Record<PoiCategory, string> = {
   wildlife: '#EAB444',
   cave: '#92C8C8',
   city: '#4678A8',
+  shrine: '#92C8C8',
+  waystone: '#4678A8',
 };
 
 const POI_BADGE_LABELS: Record<PoiCategory, string> = {
@@ -91,6 +104,8 @@ const POI_BADGE_LABELS: Record<PoiCategory, string> = {
   wildlife: 'Wilds',
   cave: 'Cave',
   city: 'City',
+  shrine: 'Shrine',
+  waystone: 'Waystone',
 };
 
 /**
@@ -217,6 +232,8 @@ export class MapUi {
         <span><i class="map-dot dot-danger"></i> Bandits</span>
         <span><i class="map-dot dot-cave"></i> Cave</span>
         <span><i class="map-dot dot-city"></i> City</span>
+        <span><i class="map-dot" style="background:#92C8C8;border:1px solid #F5F2E0"></i> Shrine</span>
+        <span><i class="map-dot" style="background:#4678A8;border:1px solid #92C8C8"></i> Waystone</span>
       </div>
     `;
 
@@ -309,6 +326,22 @@ export class MapUi {
 
   private handleLeftClick(ev: MouseEvent): void {
     const pt = this.getCanvasCoords(ev);
+    if (this.callbacks.onFastTravelWaystone) {
+      let bestWs: HitTarget | null = null;
+      let bestDist = Infinity;
+      for (const t of this.hitTargets) {
+        if (!t.waystoneId) continue;
+        const d = Math.hypot(pt.x - t.x, pt.y - t.y);
+        if (d <= t.radius + 3 && d < bestDist) {
+          bestDist = d;
+          bestWs = t;
+        }
+      }
+      if (bestWs?.waystoneId) {
+        this.callbacks.onFastTravelWaystone(bestWs.waystoneId);
+        return;
+      }
+    }
     const tile = this.canvasToTile(pt.x, pt.y);
     const res = this.mapState.toggleOrAddPin(tile.tx, tile.ty);
     if (res.action === 'added' && res.pin) {
@@ -370,7 +403,14 @@ export class MapUi {
           continue;
         }
         // Render exact organic shape of every Pond, Highland Lake & Ocean Coastline inside revealed region!
-        const ws = sampleProceduralWaterAt(snap.waterBodies, tile.x, tile.y, snap.seedHash);
+        const ws = sampleProceduralWaterAt(
+          snap.waterBodies,
+          tile.x,
+          tile.y,
+          snap.seedHash,
+          snap.centerTx ?? 90,
+          snap.centerTy ?? 90,
+        );
         if (ws.inWater) {
           if (ws.body?.kind === 'ocean') {
             ctx.fillStyle = isWinter
@@ -389,7 +429,19 @@ export class MapUi {
           ctx.fillStyle = ws.body?.kind === 'ocean' ? (isWinter ? '#C0C8CE' : '#D8CCA4') : isWinter ? '#AEB8BE' : '#8E8C7E';
         } else {
           const gKind = snap.sampleGroundAtWorld(wx, wy);
-          ctx.fillStyle = groundColors[gKind];
+          if (gKind === 'grass' && !isWinter && !isAutumn) {
+            const biome = sampleBiomeAt(
+              snap.seedHash,
+              snap.centerTx ?? 90,
+              snap.centerTy ?? 90,
+              snap.mapWidth ?? 180,
+              tile.x,
+              tile.y,
+            );
+            ctx.fillStyle = biome === 'highland_meadow' ? groundColors.grass : BIOME_DEFS[biome].mapHex;
+          } else {
+            ctx.fillStyle = groundColors[gKind];
+          }
         }
         ctx.fillRect(cx, cy, step, step);
       }
@@ -444,6 +496,88 @@ export class MapUi {
       ctx.ellipse(cPt.x, cPt.y, rx, ry, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
+    }
+
+    // 5b-2. Elevation Terrace contours & Attuned Fast-Travel Waystone markers
+    if (snap.terraces) {
+      for (const tr of snap.terraces) {
+        const tMidTx = (tr.minTx + tr.maxTx) * 0.5;
+        const tMidTy = (tr.minTy + tr.maxTy) * 0.5;
+        if (!this.mapState.isTileRevealed(tMidTx, tMidTy)) continue;
+        const p1 = this.worldToCanvas(tileToScreen(tr.minTx, tr.minTy, 0).x, tileToScreen(tr.minTx, tr.minTy, 0).y);
+        const p2 = this.worldToCanvas(tileToScreen(tr.maxTx, tr.minTy, 0).x, tileToScreen(tr.maxTx, tr.minTy, 0).y);
+        const p3 = this.worldToCanvas(tileToScreen(tr.maxTx, tr.maxTy, 0).x, tileToScreen(tr.maxTx, tr.maxTy, 0).y);
+        const p4 = this.worldToCanvas(tileToScreen(tr.minTx, tr.maxTy, 0).x, tileToScreen(tr.minTx, tr.maxTy, 0).y);
+        ctx.save();
+        ctx.fillStyle = 'rgba(207, 203, 182, 0.25)';
+        ctx.strokeStyle = '#6E706C';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.lineTo(p3.x, p3.y);
+        ctx.lineTo(p4.x, p4.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    if (snap.exploration) {
+      for (const poi of allPois) {
+        if (poi.category !== 'waystone' || !this.mapState.isTileRevealed(poi.tx, poi.ty)) continue;
+        const wsId = poi.id.replace(/^poi-/, '');
+        const attuned = snap.exploration.isWaystoneAttuned(wsId);
+        const scr = tileToScreen(poi.tx, poi.ty, 0);
+        const pt = this.worldToCanvas(scr.x, scr.y);
+        const x = Math.round(pt.x);
+        const y = Math.round(pt.y);
+        ctx.save();
+        ctx.fillStyle = '#1E2024';
+        ctx.beginPath();
+        ctx.moveTo(x, y - 7);
+        ctx.lineTo(x + 6, y);
+        ctx.lineTo(x, y + 7);
+        ctx.lineTo(x - 6, y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = attuned ? '#92C8C8' : '#6E706C';
+        ctx.beginPath();
+        ctx.moveTo(x, y - 5);
+        ctx.lineTo(x + 4, y);
+        ctx.lineTo(x, y + 5);
+        ctx.lineTo(x - 4, y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+        this.hitTargets.push({
+          x,
+          y,
+          radius: 10,
+          title: attuned ? `✦ ${poi.name} (Attuned)` : poi.name,
+          detail: attuned ? 'Click to Fast Travel here!' : 'Dormant — visit and press [E] to attune.',
+          waystoneId: attuned ? wsId : undefined,
+        });
+      }
+      for (const inst of snap.buildings.getAll()) {
+        if (inst.defId !== 'waystone' || inst.state !== 'active') continue;
+        const scr = tileToScreen(inst.tx, inst.ty, 0);
+        const pt = this.worldToCanvas(scr.x, scr.y);
+        const x = Math.round(pt.x);
+        const y = Math.round(pt.y);
+        ctx.fillStyle = '#1E2024';
+        ctx.fillRect(x - 5, y - 5, 10, 10);
+        ctx.fillStyle = '#92C8C8';
+        ctx.fillRect(x - 3, y - 3, 6, 6);
+        this.hitTargets.push({
+          x,
+          y,
+          radius: 11,
+          title: `✦ Village Waystone (Attuned)`,
+          detail: 'Click to Fast Travel back to your Village!',
+          waystoneId: inst.id,
+        });
+      }
     }
 
     // 5. Buildings & Staked Plans
@@ -535,6 +669,88 @@ export class MapUi {
       ctx.lineWidth = 1;
       ctx.stroke();
       ctx.restore();
+    }
+
+    // 5b-2. Elevation Terrace contours & Attuned Fast-Travel Waystone markers
+    if (snap.terraces) {
+      for (const tr of snap.terraces) {
+        const tMidTx = (tr.minTx + tr.maxTx) * 0.5;
+        const tMidTy = (tr.minTy + tr.maxTy) * 0.5;
+        if (!this.mapState.isTileRevealed(tMidTx, tMidTy)) continue;
+        const p1 = this.worldToCanvas(tileToScreen(tr.minTx, tr.minTy, 0).x, tileToScreen(tr.minTx, tr.minTy, 0).y);
+        const p2 = this.worldToCanvas(tileToScreen(tr.maxTx, tr.minTy, 0).x, tileToScreen(tr.maxTx, tr.minTy, 0).y);
+        const p3 = this.worldToCanvas(tileToScreen(tr.maxTx, tr.maxTy, 0).x, tileToScreen(tr.maxTx, tr.maxTy, 0).y);
+        const p4 = this.worldToCanvas(tileToScreen(tr.minTx, tr.maxTy, 0).x, tileToScreen(tr.minTx, tr.maxTy, 0).y);
+        ctx.save();
+        ctx.fillStyle = 'rgba(207, 203, 182, 0.25)';
+        ctx.strokeStyle = '#6E706C';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.lineTo(p3.x, p3.y);
+        ctx.lineTo(p4.x, p4.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    if (snap.exploration) {
+      for (const poi of allPois) {
+        if (poi.category !== 'waystone' || !this.mapState.isTileRevealed(poi.tx, poi.ty)) continue;
+        const wsId = poi.id.replace(/^poi-/, '');
+        const attuned = snap.exploration.isWaystoneAttuned(wsId);
+        const scr = tileToScreen(poi.tx, poi.ty, 0);
+        const pt = this.worldToCanvas(scr.x, scr.y);
+        const x = Math.round(pt.x);
+        const y = Math.round(pt.y);
+        ctx.save();
+        ctx.fillStyle = '#1E2024';
+        ctx.beginPath();
+        ctx.moveTo(x, y - 7);
+        ctx.lineTo(x + 6, y);
+        ctx.lineTo(x, y + 7);
+        ctx.lineTo(x - 6, y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = attuned ? '#92C8C8' : '#6E706C';
+        ctx.beginPath();
+        ctx.moveTo(x, y - 5);
+        ctx.lineTo(x + 4, y);
+        ctx.lineTo(x, y + 5);
+        ctx.lineTo(x - 4, y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+        this.hitTargets.push({
+          x,
+          y,
+          radius: 10,
+          title: attuned ? `✦ ${poi.name} (Attuned)` : poi.name,
+          detail: attuned ? 'Click to Fast Travel here!' : 'Dormant — visit and press [E] to attune.',
+          waystoneId: attuned ? wsId : undefined,
+        });
+      }
+      for (const inst of snap.buildings.getAll()) {
+        if (inst.defId !== 'waystone' || inst.state !== 'active') continue;
+        const scr = tileToScreen(inst.tx, inst.ty, 0);
+        const pt = this.worldToCanvas(scr.x, scr.y);
+        const x = Math.round(pt.x);
+        const y = Math.round(pt.y);
+        ctx.fillStyle = '#1E2024';
+        ctx.fillRect(x - 5, y - 5, 10, 10);
+        ctx.fillStyle = '#92C8C8';
+        ctx.fillRect(x - 3, y - 3, 6, 6);
+        this.hitTargets.push({
+          x,
+          y,
+          radius: 11,
+          title: `✦ Village Waystone (Attuned)`,
+          detail: 'Click to Fast Travel back to your Village!',
+          waystoneId: inst.id,
+        });
+      }
     }
 
     // 5c. Active Fishing Ripple Spots & Launched Rowboats (revealed from fog)
@@ -634,7 +850,7 @@ export class MapUi {
     if (snap.diplomacy) {
       for (const spec of snap.diplomacy.getCitySpecs()) {
         if (!spec.isCoastal || !spec.seaRoute || spec.seaRoute.length < 2) continue;
-        if (!this.mapState.isTileRevealed(spec.centerTx, spec.centerTy)) continue;
+        if (!snap.diplomacy.isCityDiscovered(spec.id) && !this.mapState.isTileRevealed(spec.centerTx, spec.centerTy)) continue;
         ctx.save();
         ctx.strokeStyle = 'rgba(146, 200, 200, 0.55)';
         ctx.lineWidth = 1.5;
@@ -651,6 +867,11 @@ export class MapUi {
         ctx.restore();
       }
       for (const c of snap.diplomacy.caravans) {
+        const visibleCaravan =
+          this.mapState.isTileRevealed(c.tx, c.ty) ||
+          c.direction === 'outgoing' ||
+          (c.direction === 'incoming' && snap.diplomacy.isCityDiscovered(c.cityId));
+        if (!visibleCaravan) continue;
         const cScr = tileToScreen(c.tx, c.ty, 0);
         const cPt = this.worldToCanvas(cScr.x, cScr.y);
         const cx = Math.round(cPt.x);
@@ -726,6 +947,38 @@ export class MapUi {
                   : c.state === 'to_village'
                     ? `Delivering ${cargoText || 'goods'}`
                     : `Returning to ${c.cityName}`,
+        });
+      }
+      // City Military Scouts patrolling the frontier (shown once revealed by Fog of War)
+      for (const sc of snap.diplomacy.cityScouts) {
+        if (!this.mapState.isTileRevealed(sc.tx, sc.ty)) continue;
+        const sScr = tileToScreen(sc.tx, sc.ty, 0);
+        const sPt = this.worldToCanvas(sScr.x, sScr.y);
+        const sx = Math.round(sPt.x);
+        const sy = Math.round(sPt.y);
+        ctx.fillStyle = '#1E2024';
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - 6);
+        ctx.lineTo(sx + 5, sy + 3);
+        ctx.lineTo(sx - 5, sy + 3);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = sc.state === 'returning' ? '#62F28A' : '#EAB444';
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - 4);
+        ctx.lineTo(sx + 3.5, sy + 2);
+        ctx.lineTo(sx - 3.5, sy + 2);
+        ctx.closePath();
+        ctx.fill();
+        this.hitTargets.push({
+          x: sx,
+          y: sy,
+          radius: 8,
+          title: `${sc.cityName} Military Scout`,
+          detail:
+            sc.state === 'returning'
+              ? 'Returning home after establishing diplomatic contact.'
+              : 'Patrolling the frontier to make contact with your settlement.',
         });
       }
     }

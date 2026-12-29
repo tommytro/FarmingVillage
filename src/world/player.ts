@@ -63,6 +63,7 @@ export class Player {
   state: PlayerAnimState = 'idle';
   mounted = false;
   boating = false;
+  fishing = false;
   private mountBobPhase = 0;
 
   readonly sprite: Sprite;
@@ -140,6 +141,14 @@ export class Player {
         return 'Tool';
       case 'dodge':
         return 'Dodge';
+      case 'parry':
+        return 'Parry';
+      case 'fish':
+        return 'Fish';
+      case 'ride':
+        return 'Ride';
+      case 'row':
+        return 'Row';
     }
   }
 
@@ -688,6 +697,27 @@ export class Player {
       } else {
         this.sprite.texture = this.textures.idle[this.facing][this.animFrame];
       }
+    }
+
+    // Override locomotion/idle sprite with specialized Parry, Fish, Ride & Row animation poses
+    if (this.parryWindowTimer > 0) {
+      this.state = 'parry';
+      const pf = this.parryWindowTimer > 0.16 ? 0 : 1;
+      this.sprite.texture = this.textures.parry[this.facing][pf];
+    } else if (this.fishing) {
+      this.state = 'fish';
+      const ff = Math.floor(performance.now() / 280) % 4;
+      this.sprite.texture = this.textures.fish[this.facing][ff];
+    } else if (this.mounted) {
+      const speedMs = this.state === 'run' ? 120 : isMoving ? 165 : 380;
+      this.state = 'ride';
+      const rf = Math.floor(performance.now() / speedMs) % 4;
+      this.sprite.texture = this.textures.ride[this.facing][rf];
+    } else if (this.boating) {
+      this.state = 'row';
+      const speedMs = isMoving ? 170 : 420;
+      const wf = Math.floor(performance.now() / speedMs) % 4;
+      this.sprite.texture = this.textures.row[this.facing][wf];
     }
 
     if ((this.mounted || this.boating) && (this.state === 'walk' || this.state === 'run')) {

@@ -1,4 +1,5 @@
 import { Container, Graphics, Sprite, type Texture } from 'pixi.js';
+import { buildVillagerAnimSet, type VillagerAnimSet } from '../art/entityAnimations';
 import { buildSpriteTextureFromImage, type RawImageAtlas } from '../art/spriteLoader';
 import { isoDepth, tileToScreen } from '../engine/iso';
 import { PALETTE } from '../engine/palette';
@@ -16,7 +17,7 @@ interface VillagerVisual {
  * rescue/visitor beacons, overhead carried-material bundles, and `F3` wireframe colliders.
  */
 export class VillagerRenderer {
-  private readonly textures: Record<VillagerGender, { se: Texture; ne: Texture }>;
+  private readonly textures: Record<VillagerGender, VillagerAnimSet>;
   private readonly cartTex: Texture;
   private readonly visuals = new Map<string, VillagerVisual>();
   private readonly overlayGfx = new Graphics();
@@ -25,25 +26,11 @@ export class VillagerRenderer {
   constructor(atlas: RawImageAtlas, hostLayer: Container) {
     this.hostLayer = hostLayer;
     this.cartTex = buildSpriteTextureFromImage(atlas.tradeCart, {
-      shadow: { rx: 13, ry: 5.5, offsetX: 0, offsetY: -1, alpha: 0.3 },
+      shadow: { rx: 16, ry: 6.5, offsetX: 0, offsetY: -1, alpha: 0.3 },
     });
     this.textures = {
-      female: {
-        se: buildSpriteTextureFromImage(atlas.villagerFemaleSE, {
-          shadow: { rx: 9.5, ry: 4.2, offsetX: 0, offsetY: -1, alpha: 0.34 },
-        }),
-        ne: buildSpriteTextureFromImage(atlas.villagerFemaleNE, {
-          shadow: { rx: 9.5, ry: 4.2, offsetX: 0, offsetY: -1, alpha: 0.34 },
-        }),
-      },
-      male: {
-        se: buildSpriteTextureFromImage(atlas.villagerMaleSE, {
-          shadow: { rx: 10, ry: 4.5, offsetX: 0, offsetY: -1, alpha: 0.34 },
-        }),
-        ne: buildSpriteTextureFromImage(atlas.villagerMaleNE, {
-          shadow: { rx: 10, ry: 4.5, offsetX: 0, offsetY: -1, alpha: 0.34 },
-        }),
-      },
+      female: buildVillagerAnimSet(atlas.villagerFemaleSE, atlas.villagerFemaleNE, 9.5),
+      male: buildVillagerAnimSet(atlas.villagerMaleSE, atlas.villagerMaleNE, 10),
     };
     this.overlayGfx.zIndex = 999997;
     this.hostLayer.addChild(this.overlayGfx);
@@ -94,53 +81,81 @@ export class VillagerRenderer {
 
     for (const v of filtered) {
       let vis = this.visuals.get(v.id);
+      const animSet = this.textures[v.gender];
       if (!vis) {
-        const spr = new Sprite(this.textures[v.gender].se);
-        // Align exact boots cleanly above shadow padding (49..50 / ~58..59 ≈ 0.84)
-        spr.anchor.set(0.5, 0.84);
+        const spr = new Sprite(animSet.idle.SE[0]);
+        spr.anchor.set(0.5, animSet.anchorY);
         this.hostLayer.addChild(spr);
         vis = { sprite: spr };
         this.visuals.set(v.id, vis);
       }
 
-      const texPair = this.textures[v.gender];
-      const useNE = v.facing === 'NE' || v.facing === 'NW';
       const flipX = v.facing === 'SW' || v.facing === 'NW';
       const stageScale =
         v.lifeStage === 'baby' ? 0.58 : v.lifeStage === 'child' ? 0.72 : v.lifeStage === 'teenager' ? 0.86 : 1.0;
-      vis.sprite.texture = useNE ? texPair.ne : texPair.se;
-      vis.sprite.scale.set(flipX ? -stageScale : stageScale, stageScale);
+      // Pre-mirrored directional textures -> keep scale.x positive!
+      vis.sprite.scale.set(stageScale, stageScale);
 
       const drawTx = caveIdFilter !== null ? v.caveTx : v.tx;
       const drawTy = caveIdFilter !== null ? v.caveTy : v.ty;
       const pos = tileToScreen(drawTx, drawTy, 0);
+      const isWorking =
+        v.status !== 'captive' &&
+        (v.activity === 'build_hammer' ||
+          v.activity === 'farm_water' ||
+          v.activity === 'farm_harvest' ||
+          v.activity === 'livestock_collect' ||
+          v.activity === 'livestock_feed' ||
+          v.activity === 'livestock_tend' ||
+          v.activity === 'gather_work' ||
+          v.activity === 'cave_mine_inside' ||
+          v.activity === 'fish_cast' ||
+          v.activity === 'heal_treat_patient' ||
+          v.activity === 'heal_brew_meds' ||
+          v.activity === 'trade_hitch_animals' ||
+          v.activity === 'trade_load_cart');
       const isMoving =
         v.status !== 'captive' &&
+        !isWorking &&
         (v.activity === 'haul_pickup' ||
           v.activity === 'haul_deliver' ||
           v.activity === 'gather_return' ||
           v.activity === 'cave_travel_to' ||
           v.activity === 'cave_return' ||
-          v.activity === 'livestock_collect' ||
-          v.activity === 'livestock_feed' ||
-          v.activity === 'livestock_tend' ||
-          v.activity === 'trade_fetch_cart' ||
-          v.activity === 'trade_hitch_animals' ||
-          v.activity === 'trade_load_cart' ||
           v.activity === 'market_stock_pickup' ||
           v.activity === 'market_stock_deliver' ||
           v.activity === 'fish_travel' ||
           v.activity === 'fish_return' ||
           v.activity === 'heal_fetch_meds' ||
-          v.activity === 'heal_treat_patient' ||
-          v.activity === 'heal_brew_meds' ||
           v.activity === 'seek_infirmary' ||
           v.activity === 'spouse_follow' ||
-          v.activity === 'guard_fight' ||
+          v.activity === 'scout_explore' ||
+          v.activity === 'scout_return' ||
+          v.activity === 'trade_fetch_cart' ||
           (caveIdFilter === null && Math.hypot(v.targetTx - v.tx, v.targetTy - v.ty) > 0.35));
-      const bob = isMoving ? Math.abs(Math.sin(v.walkPhase)) * 1.9 : v.activity === 'cave_mine_inside' ? Math.abs(Math.sin(timeSec * 6.5)) * 1.4 : 0;
+
+      const idSeed = v.id.charCodeAt(v.id.length - 1) * 1.7 + v.id.charCodeAt(0) * 0.3;
+      if (v.activity === 'guard_fight') {
+        const frames = animSet.attack[v.facing];
+        vis.sprite.texture = frames[Math.floor(timeSec * 6 + idSeed) % frames.length];
+      } else if (isWorking) {
+        const frames = animSet.work[v.facing];
+        vis.sprite.texture = frames[Math.floor(timeSec * 5 + idSeed) % frames.length];
+      } else if (isMoving) {
+        const frames = animSet.walk[v.facing];
+        vis.sprite.texture = frames[Math.abs(Math.floor(v.walkPhase * 1.6)) % frames.length];
+      } else {
+        const blinkPhase = (timeSec + idSeed) % 4.3;
+        if ((v.facing === 'SE' || v.facing === 'SW') && blinkPhase > 4.15) {
+          vis.sprite.texture = animSet.idleBlink[v.facing];
+        } else {
+          const frames = animSet.idle[v.facing];
+          vis.sprite.texture = frames[Math.floor(timeSec * 2.5 + idSeed) % frames.length];
+        }
+      }
+
       vis.sprite.x = Math.round(pos.x);
-      vis.sprite.y = Math.round(pos.y - bob);
+      vis.sprite.y = Math.round(pos.y);
       vis.sprite.zIndex = isoDepth(drawTx, drawTy, 0, 18);
 
       // Show physical rolled/pushed Trade Cart right in front of the NPC during staging!
@@ -150,18 +165,19 @@ export class VillagerRenderer {
         if (!vis.cartSprite) {
           const cs = new Sprite(this.cartTex);
           cs.anchor.set(0.5, 0.8);
-          cs.tint = 0xf0dec4;
           this.hostLayer.addChild(cs);
           vis.cartSprite = cs;
         }
         const fwdDx = v.facing === 'SE' ? 0.85 : v.facing === 'NW' ? -0.85 : 0;
         const fwdDy = v.facing === 'SW' ? 0.85 : v.facing === 'NE' ? -0.85 : 0;
-        const ctx = drawTx + fwdDx * 0.88;
-        const cty = drawTy + fwdDy * 0.88;
+        const ctx = drawTx + fwdDx * 0.95;
+        const cty = drawTy + fwdDy * 0.95;
         const cPos = tileToScreen(ctx, cty, 0);
         const cBob = Math.abs(Math.sin(v.walkPhase + 0.4)) * 1.1;
         vis.cartSprite.visible = true;
-        vis.cartSprite.scale.set(flipX ? -0.62 : 0.62, 0.62);
+        // Strict 1x integer unit scale (zero-mixel rule)
+        vis.cartSprite.scale.set(flipX ? -1 : 1, 1);
+        vis.cartSprite.tint = 0xffffff;
         vis.cartSprite.x = Math.round(cPos.x);
         vis.cartSprite.y = Math.round(cPos.y - cBob);
         vis.cartSprite.zIndex = isoDepth(ctx, cty, 0, 17);
@@ -189,6 +205,7 @@ export class VillagerRenderer {
         v.status === 'resident' &&
         (v.duty === 'guard' ||
           v.duty === 'soldier' ||
+          v.duty === 'scout' ||
           v.duty === 'healer' ||
           v.duty === 'rancher' ||
           v.duty === 'trader' ||
@@ -202,6 +219,10 @@ export class VillagerRenderer {
           this.overlayGfx.poly([cx, cy - 5, cx + 5, cy, cx, cy + 5, cx - 5, cy]).fill({ color: PALETTE.ink });
           this.overlayGfx.poly([cx, cy - 3, cx + 3, cy, cx, cy + 3, cx - 3, cy]).fill({ color: 0xc24a44 });
           this.overlayGfx.rect(cx - 1, cy - 1, 2, 2).fill({ color: PALETTE.amberBase });
+        } else if (v.duty === 'scout') {
+          this.overlayGfx.poly([cx, cy - 6, cx + 5, cy + 4, cx, cy + 1, cx - 5, cy + 4]).fill({ color: PALETTE.ink });
+          this.overlayGfx.poly([cx, cy - 4, cx + 3.5, cy + 2.5, cx, cy, cx - 3.5, cy + 2.5]).fill({ color: 0xeab444 });
+          this.overlayGfx.rect(cx - 1, cy - 2, 2, 2).fill({ color: 0x2e5e46 });
         } else if (v.duty === 'healer') {
           this.overlayGfx.rect(cx - 5, cy - 5, 10, 10).fill({ color: PALETTE.ink });
           this.overlayGfx.rect(cx - 4, cy - 4, 8, 8).fill({ color: 0x2e5e46 });
@@ -234,6 +255,7 @@ export class VillagerRenderer {
         const hasDutyCrest =
           v.duty === 'guard' ||
           v.duty === 'soldier' ||
+          v.duty === 'scout' ||
           v.duty === 'healer' ||
           v.duty === 'rancher' ||
           v.duty === 'trader' ||

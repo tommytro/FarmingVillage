@@ -19,12 +19,25 @@ export const CHEST_COLS = 6;
 export const CHEST_ROWS = 3;
 export const CHEST_SLOTS = CHEST_COLS * CHEST_ROWS; // 18 slots
 
-/** Center and dynamic radius of the village boundary (expands as Settlement Tier advances!) */
-export const TOWN_CENTER_TX = 90;
-export const TOWN_CENTER_TY = 90;
+/** Center and dynamic radius of the village boundary (updates on Large/Huge maps & Settlement Tiers!) */
+export let TOWN_CENTER_TX = 90;
+export let TOWN_CENTER_TY = 90;
 export const TOWN_BOUNDARY_RADIUS_TILES = 15.0;
 
 let activeTownBoundaryRadius = TOWN_BOUNDARY_RADIUS_TILES;
+
+export function setTownCenter(tx: number, ty: number): void {
+  TOWN_CENTER_TX = Math.round(tx);
+  TOWN_CENTER_TY = Math.round(ty);
+}
+
+export function getTownCenterTx(): number {
+  return TOWN_CENTER_TX;
+}
+
+export function getTownCenterTy(): number {
+  return TOWN_CENTER_TY;
+}
 
 export function getTownBoundaryRadius(): number {
   return activeTownBoundaryRadius;

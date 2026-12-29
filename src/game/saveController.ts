@@ -6,6 +6,7 @@ import type { BuildingManager } from '../sim/buildings';
 import type { DefenseCombatSystem } from '../sim/defenseCombat';
 import type { DiplomacyManager } from '../sim/diplomacy';
 import type { EnemyManager } from '../sim/enemies';
+import type { ExplorationManager } from '../sim/exploration';
 import type { FarmManager } from '../sim/farming';
 import type { FishingManager } from '../sim/fishing';
 import type { PlayerInventory } from '../sim/inventory';
@@ -13,13 +14,14 @@ import type { LivestockManager } from '../sim/livestock';
 import type { DroppedPackRecord, PlayerStats } from '../sim/playerStats';
 import type { RaidManager } from '../sim/raids';
 import { SAVE_SCHEMA_VERSION, type SaveGameData, type SaveSlotId } from '../sim/saveSchema';
-import type { StorageManager } from '../sim/storage';
+import { setTownCenter, type StorageManager } from '../sim/storage';
 import type { VillagerManager } from '../sim/villagers';
 import {
   createRandomWorldSeed,
   generateWorldBlueprint,
   WORLD_GEN_VERSION,
   type GeneratedWorldBlueprint,
+  type WorldSizePreset,
 } from '../sim/worldGen';
 import type { WorldMapState } from '../sim/worldMapState';
 import type { BuildingUi } from '../ui/buildingUi';
@@ -68,6 +70,7 @@ export interface SaveControllerDeps {
   livestockRenderer: LivestockRenderer;
   fishing: FishingManager;
   fishingRenderer: FishingRenderer;
+  exploration?: ExplorationManager;
   raids: RaidManager;
   defenseCombat: DefenseCombatSystem;
   buildings: BuildingManager;
@@ -173,6 +176,8 @@ export function createSaveController(deps: SaveControllerDeps) {
         diplomacy: deps.diplomacy.serialize(),
         livestock: deps.livestock.serialize(),
         fishing: deps.fishing.serialize(),
+        exploration: deps.exploration?.serialize(),
+        worldSizePreset: currentBlueprint.sizePreset,
         caves: deps.scenes.serializeAllCaves(),
       },
       buildings: deps.buildings.serialize(),
@@ -244,10 +249,13 @@ export function createSaveController(deps: SaveControllerDeps) {
     const shift = isLegacySmallMap ? Math.round((deps.world.width - savedMapW) / 2) : 0;
 
     const loadedSeed = data.world.worldSeed ?? data.meta.worldSeed ?? 'HIGHLAND-CLASSIC';
-    const bp = generateWorldBlueprint(loadedSeed, deps.world.width, deps.world.height);
+    const loadedPreset: WorldSizePreset = data.world.worldSizePreset ?? 'standard';
+    const bp = generateWorldBlueprint(loadedSeed, loadedPreset);
+    setTownCenter(bp.centerTx, bp.centerTy);
+    deps.mapState.resize(bp.width, bp.height);
     deps.setCurrentBlueprint(bp);
     deps.enemies.setSpawnSpecs(bp.enemySpawns);
-    deps.villagers.setCaptiveSpawn(bp.captiveSpawn.tx, bp.captiveSpawn.ty);
+    deps.villagers.setCaptiveSpawns(bp.captiveSpawns);
     deps.mapState.setPois(bp.pois);
 
     if (isLegacySmallMap || isPreProceduralSave) {
@@ -303,6 +311,7 @@ export function createSaveController(deps: SaveControllerDeps) {
       deps.enemies.deserialize(data.world.enemies);
     }
     deps.villagers.deserialize(data.world.villagers);
+    deps.villagers.ensureWorldCaptivesPresent();
     const pStatePre = data.players['local-player'] ?? Object.values(data.players)[0];
     if (!deps.villagers.playerFamily.homeBuildingId && pStatePre?.ownedHouseId) {
       deps.villagers.playerFamily.homeBuildingId = pStatePre.ownedHouseId;
@@ -324,6 +333,12 @@ export function createSaveController(deps: SaveControllerDeps) {
     } else {
       deps.diplomacy.setOcean(bp.ocean);
       deps.diplomacy.deserialize(data.world.diplomacy);
+      // Keep diplomacy discovery synced with already-revealed city POIs from saved World Map
+      for (const spec of bp.neighborCities) {
+        if (deps.mapState.isPoiDiscovered(`poi-city-${spec.id}`)) {
+          deps.diplomacy.discoverCity(spec.id, 'player');
+        }
+      }
       deps.livestock.deserialize(data.world.livestock, deps.storage, bp.wildAnimalSpawns);
       deps.fishing.rebuildWaterSpots(bp.waterBodies, bp.seedHash);
       deps.fishing.deserialize(data.world.fishing);
@@ -351,6 +366,12 @@ export function createSaveController(deps: SaveControllerDeps) {
       nextPacks,
       bp,
     );
+    if (deps.exploration) {
+      deps.exploration.deserialize(isLegacySmallMap || isPreProceduralSave ? undefined : data.world.exploration);
+      for (const wsId of deps.exploration.attunedWaystoneIds) {
+        deps.world.setWaystoneVisualActive(wsId);
+      }
+    }
     deps.enemyRenderer.reattachToLayer(deps.world.objectLayer);
     deps.villagerRenderer.reattachToLayer(deps.world.objectLayer);
     deps.diplomacyRenderer.reattachToLayer(deps.world.objectLayer);
@@ -470,7 +491,7 @@ export function createSaveController(deps: SaveControllerDeps) {
     }
   };
 
-  const resetToNewWorld = (customSeed?: string): void => {
+  const resetToNewWorld = (customSeed?: string, sizePreset: WorldSizePreset = 'standard'): void => {
     if (deps.isPlacementActive()) deps.exitPlacementMode();
     if (deps.storageUi.isOpen) deps.storageUi.close();
     if (deps.craftingUi.isOpen) deps.craftingUi.close();
@@ -489,18 +510,22 @@ export function createSaveController(deps: SaveControllerDeps) {
     deps.hud()?.setActiveTime('day');
     deps.hud()?.setActiveWeather('clear');
 
-    const bp = generateWorldBlueprint(customSeed ?? createRandomWorldSeed(), deps.world.width, deps.world.height);
+    const bp = generateWorldBlueprint(customSeed ?? createRandomWorldSeed(), sizePreset);
+    setTownCenter(bp.centerTx, bp.centerTy);
+    deps.mapState.resize(bp.width, bp.height);
     deps.setCurrentBlueprint(bp);
 
     deps.inventory.resetToStarterLoadout();
     deps.playerStats.reset();
     deps.hud()?.updateFamilyStatus(null, false, 0);
     deps.enemies.resetToInitialSpawns(bp.enemySpawns);
-    deps.villagers.reset(bp.captiveSpawn);
-    deps.diplomacy.reset(bp.neighborCities);
+    deps.villagers.setCaptiveSpawns(bp.captiveSpawns);
+    deps.villagers.reset();
+    deps.diplomacy.reset(bp.neighborCities, bp.ocean);
     deps.livestock.reset(bp.wildAnimalSpawns);
     deps.fishing.rebuildWaterSpots(bp.waterBodies, bp.seedHash);
     deps.fishing.deserialize(undefined);
+    deps.exploration?.reset();
     deps.player.mounted = false;
     deps.player.boating = false;
     deps.raids.reset();
@@ -513,7 +538,7 @@ export function createSaveController(deps: SaveControllerDeps) {
     deps.farm.clearAll();
     deps.storage.clearAll();
     deps.storage.seedBanditLootChests(bp.lootChests);
-    deps.mapState.reset(89.2, 90.2, bp.pois);
+    deps.mapState.reset(bp.centerTx - 0.8, bp.centerTy + 0.2, bp.pois);
     deps.pickups.clearAll();
     deps.world.resetAndRestoreWorld(null, 'summer', deps.buildings, deps.farm, deps.storage, [], bp);
     deps.enemyRenderer.reattachToLayer(deps.world.objectLayer);
@@ -527,13 +552,13 @@ export function createSaveController(deps: SaveControllerDeps) {
 
     deps.scenes.clearAllCaveScenes();
     deps.scenes.showOverworldImmediate();
-    deps.player.teleportTo(89.2, 90.2, 'SE');
+    deps.player.teleportTo(bp.centerTx - 0.8, bp.centerTy + 0.2, 'SE');
     deps.camera.setWorldBounds(deps.world.cameraBounds);
     const pPos = deps.player.screenPos;
     deps.camera.follow(pPos.x, pPos.y - 10, 1, true);
     deps.hud()?.setLocation('Forest Camp');
     deps.inventoryUi.setInteractPrompt(null);
-    deps.inventoryUi.showToast(`Generated new Highland world · Seed: ${bp.seed}`);
+    deps.inventoryUi.showToast(`Generated ${sizePreset.toUpperCase()} Highland world · Seed: ${bp.seed}`);
   };
 
   return { slotDisplayName, buildSaveData, saveWorldToSlot, applyLoadedSave, resetToNewWorld };

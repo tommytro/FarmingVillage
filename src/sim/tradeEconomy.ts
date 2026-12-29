@@ -56,6 +56,18 @@ export const TRADABLE_MARKET_ITEMS: readonly ItemId[] = [
   'herbal_poultice',
   'healing_salve',
   'crystal_elixir',
+  'melon_seed',
+  'sun_melon',
+  'pumpkin_seed',
+  'autumn_pumpkin',
+  'frostroot_seed',
+  'winter_frostroot',
+  'apple_sapling',
+  'highland_apple',
+  'pear_sapling',
+  'golden_pear',
+  'wild_honey',
+  'spiced_cider',
 ];
 
 /** Identical neutral base fee for EVERY item — zero rarity weighting! */
@@ -137,7 +149,14 @@ export interface PlayerBuyRequest {
   status: 'open' | 'fulfilled' | 'cancelled';
 }
 
-export type TradeLedgerKind = 'inter_city' | 'player_import' | 'player_export' | 'allied_tribute' | 'ambush';
+export type TradeLedgerKind =
+  | 'inter_city'
+  | 'player_import'
+  | 'player_export'
+  | 'allied_tribute'
+  | 'ambush'
+  | 'discovery'
+  | 'barter';
 
 export interface TradeLedgerEntry {
   id: string;
@@ -251,6 +270,13 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       brook_trout: 10,
       highland_salmon: 6,
       herbal_poultice: 10,
+      melon_seed: 12,
+      pumpkin_seed: 12,
+      apple_sapling: 6,
+      pear_sapling: 6,
+      wild_honey: 12,
+      highland_apple: 14,
+      golden_pear: 10,
       rough_stone: 5,
       iron_ore: 3,
       iron_ingot: 2,
@@ -272,6 +298,13 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       brook_trout: 6,
       highland_salmon: 4,
       herbal_poultice: 4,
+      melon_seed: 4,
+      pumpkin_seed: 4,
+      apple_sapling: 2,
+      pear_sapling: 2,
+      wild_honey: 4,
+      highland_apple: 6,
+      golden_pear: 4,
       rough_stone: 14,
       iron_ore: 12,
       iron_ingot: 8,
@@ -287,6 +320,10 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       { itemId: 'wheat_seed', amount: 2 },
       { itemId: 'carrot_seed', amount: 1, everyCycles: 2 },
       { itemId: 'herbal_poultice', amount: 1, everyCycles: 2 },
+      { itemId: 'melon_seed', amount: 1, everyCycles: 2 },
+      { itemId: 'pumpkin_seed', amount: 1, everyCycles: 2 },
+      { itemId: 'wild_honey', amount: 1, everyCycles: 2 },
+      { itemId: 'highland_apple', amount: 2, everyCycles: 2 },
     ],
     refinements: [
       {
@@ -341,6 +378,9 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       timber_log: 36,
       wool_fleece: 26,
       highland_salmon: 16,
+      frostroot_seed: 10,
+      winter_frostroot: 12,
+      spiced_cider: 8,
       iron_ingot: 2,
       silver_ingot: 1,
       healing_salve: 2,
@@ -356,6 +396,9 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       timber_log: 14,
       wool_fleece: 10,
       highland_salmon: 6,
+      frostroot_seed: 4,
+      winter_frostroot: 4,
+      spiced_cider: 4,
       iron_ingot: 10,
       silver_ingot: 6,
       healing_salve: 6,
@@ -369,6 +412,8 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       { itemId: 'sea_bass', amount: 4 },
       { itemId: 'timber_log', amount: 4 },
       { itemId: 'highland_salmon', amount: 2, everyCycles: 2 },
+      { itemId: 'frostroot_seed', amount: 1, everyCycles: 2 },
+      { itemId: 'winter_frostroot', amount: 2, everyCycles: 2 },
     ],
     refinements: [
       {
@@ -410,6 +455,9 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       smoked_salmon: 1,
       herbal_poultice: 2,
       crystal_elixir: 0,
+      autumn_pumpkin: 1,
+      highland_apple: 1,
+      wild_honey: 1,
     },
     reserveTargets: {
       rough_stone: 16,
@@ -429,6 +477,9 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       smoked_salmon: 8,
       herbal_poultice: 8,
       crystal_elixir: 4,
+      autumn_pumpkin: 8,
+      highland_apple: 8,
+      wild_honey: 6,
     },
     production: [
       { itemId: 'rough_stone', amount: 6 },
@@ -491,6 +542,9 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       fish_chowder: 1,
       smoked_salmon: 1,
       healing_salve: 2,
+      golden_pear: 1,
+      sun_melon: 1,
+      wild_honey: 2,
     },
     reserveTargets: {
       wild_hide: 14,
@@ -509,6 +563,9 @@ const CITY_ECONOMY_TEMPLATES: Record<CityId, CityEconomyTemplate> = {
       fish_chowder: 8,
       smoked_salmon: 6,
       healing_salve: 8,
+      golden_pear: 6,
+      sun_melon: 6,
+      wild_honey: 6,
     },
     production: [
       { itemId: 'wild_hide', amount: 5 },

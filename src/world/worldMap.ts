@@ -30,10 +30,15 @@ import { isBanditLootChestId, type StorageChest, type StorageManager } from '../
 import type { VillagerManager } from '../sim/villagers';
 import {
   generateWorldBlueprint,
+  sampleElevationAt,
   sampleProceduralWaterAt,
+  WORLD_SIZE_PRESETS,
   type FortressGateSpec,
   type GeneratedWorldBlueprint,
+  type TilePoint,
 } from '../sim/worldGen';
+import { isPropSpotClear, PROP_SPACING_RADIUS } from '../sim/worldgen/spacing';
+import { WorldNavGrid, type NavObstacleCircle, type NavPathOptions } from '../sim/pathfinding';
 import type { WorldMapState } from '../sim/worldMapState';
 import type { ShadowLightState } from './environment';
 import type { WalkableWorld } from './interiorScene';
@@ -89,10 +94,10 @@ import {
 export * from './map/types';
 
 export class WorldMap implements WalkableWorld {
-  readonly width = 180;
-  readonly height = 180;
-  readonly centerTx = 90;
-  readonly centerTy = 90;
+  width = 180;
+  height = 180;
+  centerTx = 90;
+  centerTy = 90;
   readonly tiles: MapTile[][] = [];
   readonly props: PropDef[] = [];
   /** Tracks which interactive Timber & Stone Fortress Gates are swung open */
@@ -136,6 +141,8 @@ export class WorldMap implements WalkableWorld {
   private debugHitboxLayer = new Graphics();
   private currentSeason: Season = 'summer';
   private nextSaplingId = 1;
+  readonly navGrid = new WorldNavGrid();
+  private navDirty = true;
   showDebugHitboxes = false;
 
   /** Tight player boots footprint in 2:1 logical pixels (matches 17px wide hero_se boots!) */
@@ -149,7 +156,11 @@ export class WorldMap implements WalkableWorld {
 
   constructor(atlas: RawImageAtlas, season: Season, blueprint?: GeneratedWorldBlueprint) {
     this.atlas = atlas;
-    this.blueprint = blueprint ?? generateWorldBlueprint('HIGHLAND-1001', this.width, this.height);
+    this.blueprint = blueprint ?? generateWorldBlueprint('HIGHLAND-1001', 'standard');
+    this.width = this.blueprint.width;
+    this.height = this.blueprint.height;
+    this.centerTx = this.blueprint.centerTx;
+    this.centerTy = this.blueprint.centerTy;
     this.pondTile = { tx: this.blueprint.pondTile.tx, ty: this.blueprint.pondTile.ty };
     this.objectLayer.sortableChildren = true;
     this.glowLayer.sortableChildren = true;
@@ -157,12 +168,47 @@ export class WorldMap implements WalkableWorld {
     this.placementOverlayLayer.addChild(this.placementGridGfx);
     this.placementOverlayLayer.addChild(this.placementGhostSprite);
 
+    const preset = WORLD_SIZE_PRESETS[this.blueprint.sizePreset ?? 'standard'];
     const centerScr = tileToScreen(this.centerTx, this.centerTy, 0);
-    this.terrainStreamer = new ForestTerrainStreamer(atlas, centerScr.x, centerScr.y);
+    this.terrainStreamer = new ForestTerrainStreamer(atlas, centerScr.x, centerScr.y, preset.halfSpanX, preset.halfSpanY);
     this.cameraBounds = this.terrainStreamer.config.bounds;
 
     this.generateForestClearingLayout();
     this.rebuildTextures(season);
+  }
+
+  getElevationAt(tx: number, ty: number): number {
+    return sampleElevationAt(this.blueprint.terraces, tx, ty);
+  }
+
+  /** Switches a dormant wild Waystone prop sprite & dusk glow to its glowing attuned state */
+  setWaystoneVisualActive(propId: string): void {
+    const sp = this.spawnedProps.find((p) => p.def.id === propId);
+    if (!sp || sp.def.kind === 'waystoneActive') return;
+    sp.def.kind = 'waystoneActive';
+    sp.sprite.texture = this.envTextures.waystoneActive;
+    if (!sp.glowSprite) {
+      const g = new Sprite(this.envTextures.waystoneActiveGlow);
+      g.anchor.set(sp.def.anchorX, sp.def.anchorY);
+      g.x = sp.sprite.x;
+      g.y = sp.sprite.y;
+      g.blendMode = 'add';
+      g.alpha = 0.45;
+      this.glowLayer.addChild(g);
+      sp.glowSprite = g;
+    }
+  }
+
+  countOrchardTreesNear(tx: number, ty: number, radius: number): number {
+    let n = 0;
+    for (const sp of this.spawnedProps) {
+      if (sp.removed) continue;
+      const k = sp.def.kind;
+      if (k === 'appleTree' || k === 'appleTreeEmpty' || k === 'pearTree' || k === 'pearTreeEmpty') {
+        if (Math.hypot(sp.def.tx - tx, sp.def.ty - ty) <= radius) n++;
+      }
+    }
+    return n;
   }
 
   /** Lazily streams 800x800 terrain chunks around the active viewport (+500px off-screen prefetch buffer) */
@@ -356,6 +402,7 @@ export class WorldMap implements WalkableWorld {
     // 6. Seeded Multi-Layered Highland Forest Filling the 5600x3200 World
     const centerScreen = tileToScreen(cx, cy, 0);
     const treeKinds: Array<PropDef['kind']> = ['forestOak', 'forestWoodland', 'forestPine', 'forestOak', 'cypressTree'];
+    const placedTreePositions: Array<{ tx: number; ty: number }> = [];
 
     const step = 3.75;
     let treeId = 0;
@@ -402,12 +449,48 @@ export class WorldMap implements WalkableWorld {
         if (onDirtTile) continue;
         if (rockSites.some((r) => Math.hypot(tx - r.tx, ty - r.ty) < 2.6)) continue;
 
-        const clearDist = Math.hypot((tx - (cx + 1.0)) / 12.6, (ty - (cy + 0.6)) / 10.8);
-        const roll = hash2D(Math.floor(gx * 7), Math.floor(gy * 7), 307 + seedSalt);
-        if (clearDist < 1.25 && roll < 0.25) continue;
+        const wsTree = sampleProceduralWaterAt(bp.waterBodies, tx, ty, bp.seedHash);
+        if (wsTree.inWater || wsTree.inShore || wsTree.field > 0.14) continue;
 
         const kindIdx = Math.floor(hash2D(Math.floor(gx * 11), Math.floor(gy * 11), 419 + seedSalt) * treeKinds.length);
         const kind = treeKinds[kindIdx];
+        const treeSelfR = (PROP_SPACING_RADIUS as Record<string, number>)[kind] ?? 1.25;
+
+        // Allow lush tree groves (>= 1.85 trunk-to-trunk) while strictly clearing structures, walls, roads, chests & decor!
+        if (placedTreePositions.some((pt) => Math.hypot(tx - pt.tx, ty - pt.ty) < 1.85)) continue;
+        let blockedByFeature = false;
+        for (const sp of bp.structureProps) {
+          if (Math.hypot(tx - sp.tx, ty - sp.ty) < (PROP_SPACING_RADIUS[sp.kind] ?? 1.5) + 1.3) {
+            blockedByFeature = true;
+            break;
+          }
+        }
+        if (blockedByFeature) continue;
+        for (const dp of bp.decorProps) {
+          if (Math.hypot(tx - dp.tx, ty - dp.ty) < (PROP_SPACING_RADIUS[dp.kind] ?? 1.1) + 1.1) {
+            blockedByFeature = true;
+            break;
+          }
+        }
+        if (blockedByFeature) continue;
+        for (const w of bp.wallRects) {
+          if (tx >= w.minTx - 1.5 && tx <= w.maxTx + 1.5 && ty >= w.minTy - 1.5 && ty <= w.maxTy + 1.5) {
+            blockedByFeature = true;
+            break;
+          }
+        }
+        if (blockedByFeature) continue;
+        for (const ch of bp.lootChests) {
+          if (Math.hypot(tx - ch.tx, ty - ch.ty) < 2.0) {
+            blockedByFeature = true;
+            break;
+          }
+        }
+        if (blockedByFeature) continue;
+
+        const clearDist = Math.hypot((tx - (cx + 1.0)) / 12.6, (ty - (cy + 0.6)) / 10.8);
+        const roll = hash2D(Math.floor(gx * 7), Math.floor(gy * 7), 307 + seedSalt);
+        if (clearDist < 1.25 && roll < 0.25) continue;
 
         const occludeBox =
           kind === 'forestOak'
@@ -418,6 +501,7 @@ export class WorldMap implements WalkableWorld {
                 ? { dx: -32, dy: -116, w: 64, h: 96 }
                 : { dx: -16, dy: -88, w: 32, h: 74 };
 
+        placedTreePositions.push({ tx, ty });
         this.props.push({
           id: `forest-tree-${treeId++}`,
           kind,
@@ -430,15 +514,51 @@ export class WorldMap implements WalkableWorld {
         });
 
         if (clearDist < 1.4 && roll > 0.68) {
-          this.props.push({
-            id: `edge-foliage-${treeId}`,
-            kind: roll > 0.84 ? 'berryBush' : 'fernFlowers',
-            tx: tx + (tx < cx ? 0.8 : -0.8),
-            ty: ty + (ty < cy ? 0.7 : -0.7),
-            anchorX: 0.5,
-            anchorY: 0.92,
-            depthBias: -8,
-          });
+          const fKind: PropDef['kind'] = roll > 0.84 ? 'berryBush' : 'fernFlowers';
+          const ftx = tx + (tx < cx ? 1.15 : -1.15);
+          const fty = ty + (ty < cy ? 0.95 : -0.95);
+          const ftxIdx = Math.floor(ftx);
+          const ftyIdx = Math.floor(fty);
+          const fOnRoad =
+            ftxIdx >= 0 &&
+            ftyIdx >= 0 &&
+            ftxIdx < this.width &&
+            ftyIdx < this.height &&
+            (this.tiles[ftyIdx][ftxIdx].kind === 'dirt' || this.tiles[ftyIdx][ftxIdx].kind === 'stones');
+          if (
+            !fOnRoad &&
+            isPropSpotClear({
+              tx: ftx,
+              ty: fty,
+              selfRadius: Math.max(0.95, PROP_SPACING_RADIUS[fKind] ?? 1.0),
+              width: this.width,
+              height: this.height,
+              cx,
+              cy,
+              waterBodies: bp.waterBodies,
+              seedHash: bp.seedHash,
+              wallRects: bp.wallRects,
+              structureProps: bp.structureProps,
+              decorProps: bp.decorProps,
+              lootChests: bp.lootChests,
+              caveEntrances: bp.caveEntrances,
+              neighborCities: bp.neighborCities,
+              roads: bp.roads,
+              checkRoads: true,
+              extraPad: 0.2,
+            }) &&
+            !placedTreePositions.some((pt) => Math.hypot(ftx - pt.tx, fty - pt.ty) < treeSelfR * 0.7)
+          ) {
+            this.props.push({
+              id: `edge-foliage-${treeId}`,
+              kind: fKind,
+              tx: ftx,
+              ty: fty,
+              anchorX: 0.5,
+              anchorY: 0.92,
+              depthBias: -8,
+            });
+          }
         }
       }
     }
@@ -451,7 +571,7 @@ export class WorldMap implements WalkableWorld {
 
   private getRawImageForKind(kind: PropDef['kind']): HTMLImageElement {
     if (kind === 'cypressTree') return this.atlas.treeCypress;
-    if (kind === 'granary' || kind === 'timberLonghouse') return this.atlas.smallHouse;
+    if (kind === 'tradeShip') return this.atlas.tradeShipSE;
     if (kind === 'pavedRoad') return this.atlas.constructionScaffolding;
     return this.atlas[kind];
   }
@@ -521,8 +641,10 @@ export class WorldMap implements WalkableWorld {
     const effCx = sp.def.flipX ? w - spec.cx : spec.cx;
     const topLeftX = sp.baseX - w * sp.def.anchorX;
     const topLeftY = sp.baseY - h * sp.def.anchorY;
+    const elevOffsetPx = Math.round(this.getElevationAt(sp.def.tx, sp.def.ty) * 24);
     sp.colX = topLeftX + effCx;
-    sp.colY = topLeftY + spec.cy;
+    // Keep collider centered on z=0 ground plane so resolveWorldMovement aligns 1:1 on elevated terraces
+    sp.colY = topLeftY + spec.cy + elevOffsetPx;
     sp.colRx = spec.rx;
     sp.colRy = spec.ry;
   }
@@ -602,13 +724,15 @@ export class WorldMap implements WalkableWorld {
     }
     this.droppedPackVisuals.clear();
     this.spawnedProps = [];
+    this.markNavDirty();
     this.meadowTufts = [];
     this.canopyDapples = [];
     this.groundGlows = [];
     this.doorways.length = 0;
 
-    // 1. Reset & pre-stream initial 800x800 terrain chunks (with procedural Ponds & Lakes baked seamlessly!)
+    // 1. Reset & pre-stream initial 800x800 terrain chunks (with procedural Ponds, Lakes, Biomes & Terraces baked seamlessly!)
     this.terrainStreamer.setWaterBodies(this.blueprint.waterBodies, this.blueprint.seedHash);
+    this.terrainStreamer.setBiomeAndTerraces(this.blueprint.terraces, this.centerTx, this.centerTy);
     this.terrainStreamer.clearAll();
     this.terrainChunkLayer.removeChildren();
     this.groundLayer.addChild(this.terrainChunkLayer);
@@ -638,12 +762,13 @@ export class WorldMap implements WalkableWorld {
       const spr = new Sprite(tex);
       spr.anchor.set(def.anchorX, def.anchorY);
       if (def.flipX) spr.scale.x = -1;
-      const pos = tileToScreen(def.tx, def.ty, 0);
+      const elevZ = this.getElevationAt(def.tx, def.ty);
+      const pos = tileToScreen(def.tx, def.ty, elevZ);
       const bx = Math.round(pos.x);
       const by = Math.round(pos.y);
       spr.x = bx;
       spr.y = by;
-      spr.zIndex = isoDepth(def.tx, def.ty, 0, def.depthBias ?? 0);
+      spr.zIndex = isoDepth(def.tx, def.ty, elevZ, def.depthBias ?? 0);
       this.objectLayer.addChild(spr);
 
       // Dual-layer ground shadows on dedicated shadowLayer:
@@ -680,8 +805,18 @@ export class WorldMap implements WalkableWorld {
         glowSprite = new Sprite(this.envTextures.largeTentGlow);
       } else if (def.kind === 'smallHouse') {
         glowSprite = new Sprite(this.envTextures.smallHouseGlow);
+      } else if (def.kind === 'infirmary') {
+        glowSprite = new Sprite(this.envTextures.infirmaryGlow);
+      } else if (def.kind === 'timberLonghouse') {
+        glowSprite = new Sprite(this.envTextures.timberLonghouseGlow);
+      } else if (def.kind === 'blacksmithForge') {
+        glowSprite = new Sprite(this.envTextures.blacksmithForgeGlow);
       } else if (def.kind === 'watchtower') {
         glowSprite = new Sprite(this.envTextures.watchtowerGlow);
+      } else if (def.kind === 'ancientShrine') {
+        glowSprite = new Sprite(this.envTextures.ancientShrineGlow);
+      } else if (def.kind === 'waystoneActive') {
+        glowSprite = new Sprite(this.envTextures.waystoneActiveGlow);
       }
 
       if (glowSprite) {
@@ -863,6 +998,7 @@ export class WorldMap implements WalkableWorld {
     sp.removed = true;
     this.removedPropIds.add(sp.def.id);
     this.syncPropCollider(sp);
+    this.markNavDirty();
     this.objectLayer.removeChild(sp.sprite);
     if (sp.contactShadowSprite) this.shadowLayer.removeChild(sp.contactShadowSprite);
     if (sp.castShadowSprite) this.shadowLayer.removeChild(sp.castShadowSprite);
@@ -881,9 +1017,17 @@ export class WorldMap implements WalkableWorld {
 
     for (const sp of this.spawnedProps) {
       if (sp.removed) continue;
-      if (sp.def.kind !== 'berryBush' && sp.def.kind !== 'mushrooms') continue;
-      const dist = Math.hypot(sp.baseX - pPos.x, (sp.baseY - 6 - pPos.y) * 2);
-      if (dist <= 48 && dist < bestDist) {
+      if (
+        sp.def.kind !== 'berryBush' &&
+        sp.def.kind !== 'mushrooms' &&
+        sp.def.kind !== 'appleTree' &&
+        sp.def.kind !== 'pearTree'
+      ) {
+        continue;
+      }
+      const gp = tileToScreen(sp.def.tx, sp.def.ty, 0);
+      const dist = Math.hypot(gp.x - pPos.x, (gp.y - 6 - pPos.y) * 2);
+      if (dist <= 52 && dist < bestDist) {
         bestDist = dist;
         best = sp;
       }
@@ -891,9 +1035,17 @@ export class WorldMap implements WalkableWorld {
     return best;
   }
 
-  /** Forages Wild Berries from a ripe bush (regrows over time) or harvests a Woodland Mushroom patch cleanly */
+  /** Forages Wild Berries, Woodland Mushrooms, or ripe Highland Orchard fruit (Apples/Pears) */
   forageTarget(sp: SpawnedProp): ForageResult {
-    const kind = sp.def.kind === 'berryBush' ? 'berryBush' : 'mushrooms';
+    const k = sp.def.kind;
+    const kind: ForageResult['kind'] =
+      k === 'berryBush'
+        ? 'berryBush'
+        : k === 'appleTree'
+          ? 'appleTree'
+          : k === 'pearTree'
+            ? 'pearTree'
+            : 'mushrooms';
     const hitWorldX = sp.baseX;
     const hitWorldY = sp.baseY - 12;
     const drops: Array<{ itemId: ItemId; count: number }> = [];
@@ -915,6 +1067,17 @@ export class WorldMap implements WalkableWorld {
         sp.castShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
       }
       this.attachPropGrassFringe(sp, Math.round(sp.baseX * 3 + sp.baseY));
+    } else if (kind === 'appleTree' || kind === 'pearTree') {
+      const isApple = kind === 'appleTree';
+      const fruitAmt = 2 + (Math.abs(Math.round(sp.baseX + sp.baseY)) % 2);
+      drops.push({ itemId: isApple ? 'highland_apple' : 'golden_pear', count: fruitAmt });
+      if (Math.abs(Math.round(sp.baseX * 7 + sp.baseY * 3)) % 3 === 0) {
+        drops.push({ itemId: isApple ? 'apple_sapling' : 'pear_sapling', count: 1 });
+      }
+      sp.def.kind = isApple ? 'appleTreeEmpty' : 'pearTreeEmpty';
+      sp.sprite.texture = isApple ? this.envTextures.appleTreeEmpty : this.envTextures.pearTreeEmpty;
+      sp.berryRegrowTimer = 90;
+      sp.shakeTimer = 0.26;
     } else {
       drops.push({ itemId: 'red_mushroom', count: 2 });
       this.removePropCleanly(sp);
@@ -1219,6 +1382,7 @@ export class WorldMap implements WalkableWorld {
     }
     this.playerWallRects = next;
     this.walkableDockRects = nextDocks;
+    this.markNavDirty();
   }
 
   /** Finds the nearest standing player-built gate within `[E]` interact range. */
@@ -1479,7 +1643,13 @@ export class WorldMap implements WalkableWorld {
               ? this.envTextures.cropTurnip[stage - 1]
               : plot.cropId === 'wheat'
                 ? this.envTextures.cropWheat[stage - 1]
-                : this.envTextures.cropCarrot[stage - 1];
+                : plot.cropId === 'melon'
+                  ? this.envTextures.cropMelon[stage - 1]
+                  : plot.cropId === 'pumpkin'
+                    ? this.envTextures.cropPumpkin[stage - 1]
+                    : plot.cropId === 'frostroot'
+                      ? this.envTextures.cropFrostroot[stage - 1]
+                      : this.envTextures.cropCarrot[stage - 1];
         if (!vis.cropSprite) {
           const cs = new Sprite(cropTex);
           cs.x = bx;
@@ -1660,6 +1830,55 @@ export class WorldMap implements WalkableWorld {
         sp.contactShadowSprite.pivot.set(shAsset.pivotX, shAsset.pivotY);
       }
     }
+    this.markNavDirty();
+  }
+
+  markNavDirty(): void {
+    this.navDirty = true;
+  }
+
+  private ensureNavGridFresh(): void {
+    if (!this.navDirty) return;
+    this.navDirty = false;
+    const solidCircles: NavObstacleCircle[] = [];
+    for (const sp of this.spawnedProps) {
+      if (sp.removed || sp.colRx <= 0) continue;
+      const center = screenToTile(sp.colX, sp.colY, 0);
+      const radiusTiles = Math.max(sp.colRx / 24, sp.colRy / 12) + 0.12;
+      solidCircles.push({ tx: center.x, ty: center.y, radiusTiles });
+    }
+    this.navGrid.rebuild({
+      width: this.width,
+      height: this.height,
+      tiles: this.tiles,
+      waterBodies: this.blueprint.waterBodies,
+      seedHash: this.blueprint.seedHash,
+      wallRects: this.blueprint.wallRects,
+      openGateIds: this.openGateIds,
+      playerWallRects: this.playerWallRects,
+      walkableDockRects: this.walkableDockRects,
+      solidCircles,
+    });
+  }
+
+  getNavGridVersion(): number {
+    this.ensureNavGridFresh();
+    return this.navGrid.version;
+  }
+
+  isNpcTilePassable(tx: number, ty: number, allowPlayerGates = true): boolean {
+    this.ensureNavGridFresh();
+    return this.navGrid.isPassable(tx, ty, allowPlayerGates);
+  }
+
+  hasClearNpcLineOfSight(x0: number, y0: number, x1: number, y1: number, allowPlayerGates = true): boolean {
+    this.ensureNavGridFresh();
+    return this.navGrid.hasLineOfSight(x0, y0, x1, y1, allowPlayerGates);
+  }
+
+  findNpcPath(startTx: number, startTy: number, goalTx: number, goalTy: number, opts?: NavPathOptions): TilePoint[] {
+    this.ensureNavGridFresh();
+    return this.navGrid.findPath(startTx, startTy, goalTx, goalTy, opts);
   }
 
   toggleGate(gateId: string): boolean {
@@ -1721,6 +1940,67 @@ export class WorldMap implements WalkableWorld {
   /** Helper returning the display name of a crop for HUD prompts/toasts */
   getCropDisplayName(plot: FarmPlotState): string {
     return plot.cropId ? CROP_DEFS[plot.cropId].name : 'Crop';
+  }
+
+  /** Plants an Orchard fruit tree (Apple or Pear) cleanly on open ground */
+  plantOrchardTree(centerTx: number, centerTy: number, kind: 'appleTree' | 'pearTree'): { worldX: number; worldY: number } {
+    this.clearCosmeticFoliageInFootprint(Math.floor(centerTx), Math.floor(centerTy), 1, 1);
+    const def: PropDef = {
+      id: `planted-orchard-${this.nextSaplingId++}`,
+      kind,
+      tx: centerTx,
+      ty: centerTy,
+      anchorX: 0.5,
+      anchorY: 0.92,
+      depthBias: 16,
+    };
+    this.props.push(def);
+    const spr = new Sprite(this.envTextures[kind]);
+    spr.anchor.set(def.anchorX, def.anchorY);
+    const z = this.getElevationAt(def.tx, def.ty);
+    const pos = tileToScreen(def.tx, def.ty, z);
+    const bx = Math.round(pos.x);
+    const by = Math.round(pos.y);
+    spr.x = bx;
+    spr.y = by;
+    spr.zIndex = isoDepth(def.tx, def.ty, z, def.depthBias ?? 0);
+    this.objectLayer.addChild(spr);
+
+    const sh = this.envTextures.shadows[kind];
+    const castShadowSprite = new Sprite(sh.castTexture);
+    castShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
+    castShadowSprite.x = bx;
+    castShadowSprite.y = by;
+    this.shadowLayer.addChild(castShadowSprite);
+
+    const contactShadowSprite = new Sprite(sh.contactTexture);
+    contactShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
+    contactShadowSprite.x = bx;
+    contactShadowSprite.y = by;
+    this.shadowLayer.addChild(contactShadowSprite);
+
+    const sp: SpawnedProp = {
+      def,
+      sprite: spr,
+      contactShadowSprite,
+      castShadowSprite,
+      baseX: bx,
+      baseY: by,
+      colX: bx,
+      colY: by,
+      colRx: 0,
+      colRy: 0,
+      hp: 4,
+      maxHp: 4,
+      shakeTimer: 0.22,
+      berryRegrowTimer: 0,
+      growthTimer: 0,
+      removed: false,
+    };
+    this.syncPropCollider(sp);
+    this.attachPropGrassFringe(sp, Math.round(bx * 7 + by));
+    this.spawnedProps.push(sp);
+    return { worldX: bx, worldY: by - 4 };
   }
 
   /** Plants a live Tree Sapling on the overworld that grows organically into a mature choppable tree! */
@@ -2235,21 +2515,29 @@ export class WorldMap implements WalkableWorld {
         depthBias: wantDepthBias,
         occluder: desiredKind !== 'constructionScaffolding' && desiredKind !== 'spikeTrap' && desiredKind !== 'lakeDock',
         occludeBox:
-          desiredKind === 'smallHouse' || desiredKind === 'granary' || desiredKind === 'timberLonghouse' || desiredKind === 'infirmary'
+          desiredKind === 'smallHouse' || desiredKind === 'timberLonghouse' || desiredKind === 'infirmary'
             ? { dx: -136, dy: -224, w: 272, h: 175 }
             : desiredKind === 'blacksmithForge'
-              ? { dx: -96, dy: -146, w: 192, h: 112 }
-              : desiredKind === 'watchtower'
-              ? { dx: -48, dy: -162, w: 96, h: 120 }
-              : desiredKind === 'largeTent'
-                ? { dx: -102, dy: -160, w: 204, h: 126 }
-                : desiredKind === 'campTent'
-                  ? { dx: -80, dy: -118, w: 160, h: 96 }
-                  : desiredKind === 'stoneGateClosed' || desiredKind === 'stoneGateOpen'
-                    ? { dx: -94, dy: -214, w: 188, h: 162 }
-                    : desiredKind === 'banditGateClosed' || desiredKind === 'banditGateOpen'
-                      ? { dx: -76, dy: -136, w: 152, h: 100 }
-                      : undefined,
+              ? { dx: -110, dy: -175, w: 220, h: 135 }
+              : desiredKind === 'granary'
+                ? { dx: -96, dy: -180, w: 192, h: 135 }
+                : desiredKind === 'livestockBarn'
+                  ? { dx: -115, dy: -206, w: 230, h: 155 }
+                  : desiredKind === 'horseStable'
+                    ? { dx: -120, dy: -178, w: 240, h: 130 }
+                    : desiredKind === 'chickenCoop'
+                      ? { dx: -80, dy: -130, w: 160, h: 95 }
+                      : desiredKind === 'watchtower'
+                        ? { dx: -48, dy: -162, w: 96, h: 120 }
+                        : desiredKind === 'largeTent'
+                          ? { dx: -102, dy: -160, w: 204, h: 126 }
+                          : desiredKind === 'campTent'
+                            ? { dx: -80, dy: -118, w: 160, h: 96 }
+                            : desiredKind === 'stoneGateClosed' || desiredKind === 'stoneGateOpen'
+                              ? { dx: -94, dy: -214, w: 188, h: 162 }
+                              : desiredKind === 'banditGateClosed' || desiredKind === 'banditGateOpen'
+                                ? { dx: -76, dy: -136, w: 152, h: 100 }
+                                : undefined,
       });
     }
 
@@ -2279,21 +2567,29 @@ export class WorldMap implements WalkableWorld {
       sp.def.depthBias = wantDepthBias;
       sp.def.occluder = desiredKind !== 'constructionScaffolding' && desiredKind !== 'spikeTrap' && desiredKind !== 'lakeDock';
       sp.def.occludeBox =
-        desiredKind === 'smallHouse' || desiredKind === 'granary' || desiredKind === 'timberLonghouse' || desiredKind === 'infirmary'
+        desiredKind === 'smallHouse' || desiredKind === 'timberLonghouse' || desiredKind === 'infirmary'
           ? { dx: -136, dy: -224, w: 272, h: 175 }
           : desiredKind === 'blacksmithForge'
-            ? { dx: -96, dy: -146, w: 192, h: 112 }
-            : desiredKind === 'watchtower'
-            ? { dx: -48, dy: -162, w: 96, h: 120 }
-            : desiredKind === 'largeTent'
-              ? { dx: -102, dy: -160, w: 204, h: 126 }
-              : desiredKind === 'campTent'
-                ? { dx: -80, dy: -118, w: 160, h: 96 }
-                : desiredKind === 'stoneGateClosed' || desiredKind === 'stoneGateOpen'
-                  ? { dx: -94, dy: -214, w: 188, h: 162 }
-                  : desiredKind === 'banditGateClosed' || desiredKind === 'banditGateOpen'
-                    ? { dx: -76, dy: -136, w: 152, h: 100 }
-                    : undefined;
+            ? { dx: -110, dy: -175, w: 220, h: 135 }
+            : desiredKind === 'granary'
+              ? { dx: -96, dy: -180, w: 192, h: 135 }
+              : desiredKind === 'livestockBarn'
+                ? { dx: -115, dy: -206, w: 230, h: 155 }
+                : desiredKind === 'horseStable'
+                  ? { dx: -120, dy: -178, w: 240, h: 130 }
+                  : desiredKind === 'chickenCoop'
+                    ? { dx: -80, dy: -130, w: 160, h: 95 }
+                    : desiredKind === 'watchtower'
+                      ? { dx: -48, dy: -162, w: 96, h: 120 }
+                      : desiredKind === 'largeTent'
+                        ? { dx: -102, dy: -160, w: 204, h: 126 }
+                        : desiredKind === 'campTent'
+                          ? { dx: -80, dy: -118, w: 160, h: 96 }
+                          : desiredKind === 'stoneGateClosed' || desiredKind === 'stoneGateOpen'
+                            ? { dx: -94, dy: -214, w: 188, h: 162 }
+                            : desiredKind === 'banditGateClosed' || desiredKind === 'banditGateOpen'
+                              ? { dx: -76, dy: -136, w: 152, h: 100 }
+                              : undefined;
 
       sp.sprite.texture = this.envTextures[desiredKind];
       sp.sprite.anchor.set(sp.def.anchorX, sp.def.anchorY);
@@ -2308,16 +2604,27 @@ export class WorldMap implements WalkableWorld {
         desiredKind === 'largeTent' ||
         desiredKind === 'smallHouse' ||
         desiredKind === 'infirmary' ||
-        desiredKind === 'watchtower'
+        desiredKind === 'timberLonghouse' ||
+        desiredKind === 'blacksmithForge' ||
+        desiredKind === 'watchtower' ||
+        desiredKind === 'waystoneActive'
       ) {
         const gTex =
-          desiredKind === 'smallHouse' || desiredKind === 'infirmary'
+          desiredKind === 'smallHouse'
             ? this.envTextures.smallHouseGlow
-            : desiredKind === 'watchtower'
-              ? this.envTextures.watchtowerGlow
-              : desiredKind === 'largeTent'
-                ? this.envTextures.largeTentGlow
-                : this.envTextures.campTentGlow;
+            : desiredKind === 'infirmary'
+              ? this.envTextures.infirmaryGlow
+              : desiredKind === 'timberLonghouse'
+                ? this.envTextures.timberLonghouseGlow
+                : desiredKind === 'blacksmithForge'
+                  ? this.envTextures.blacksmithForgeGlow
+                  : desiredKind === 'watchtower'
+                    ? this.envTextures.watchtowerGlow
+                    : desiredKind === 'waystoneActive'
+                      ? this.envTextures.waystoneActiveGlow
+                      : desiredKind === 'largeTent'
+                        ? this.envTextures.largeTentGlow
+                        : this.envTextures.campTentGlow;
         const g = new Sprite(gTex);
         g.anchor.set(sp.def.anchorX, sp.def.anchorY);
         g.scale.x = wantFlipX ? -1 : 1;
@@ -2364,30 +2671,13 @@ export class WorldMap implements WalkableWorld {
       sp.sprite.tint = 0xebd6c8;
       sp.sprite.alpha = 1;
     } else {
-      // TEMP: harvest-gold tint for Granary, mint-sage for Infirmary, slate-timber for Longhouse, warm tints for Coop/Barn/Stable pending dedicated sprites
-      sp.sprite.tint =
-        desiredKind === 'infirmary'
-          ? 0xe0f2e8
-          : desiredKind === 'granary'
-          ? 0xf6ecd0
-          : desiredKind === 'timberLonghouse'
-            ? 0xd8e0ea
-            : desiredKind === 'chickenCoop'
-              ? 0xf5e8c8
-              : desiredKind === 'livestockBarn'
-                ? 0xf2d4c4
-                : desiredKind === 'horseStable'
-                  ? 0xe0ccb8
-                  : desiredKind === 'marketChest'
-                    ? 0xfff0c4
-                    : desiredKind === 'tradeCart'
-                      ? 0xf0dec4
-                      : 0xffffff;
+      sp.sprite.tint = 0xffffff;
       sp.sprite.alpha = 1;
     }
 
     this.refreshBuildingDoorway(sp, isBreached);
     this.rebuildPlayerWallRects(buildings);
+    this.markNavDirty();
     return needsTerrainRebake;
   }
 
@@ -2507,10 +2797,6 @@ export class WorldMap implements WalkableWorld {
       }
     }
     return best;
-  }
-
-  getElevationAt(_tx: number, _ty: number): number {
-    return 0;
   }
 
   resolveMovement(
@@ -2691,15 +2977,25 @@ export class WorldMap implements WalkableWorld {
     for (const sp of this.spawnedProps) {
       if (sp.removed) continue;
 
-      // Berry bush organic regrowth timer (picked empty bush regrows ripe berries over ~45s)
-      if (sp.def.kind === 'berryBushEmpty' && sp.berryRegrowTimer > 0) {
+      // Berry bush & Orchard fruit tree organic regrowth timers (paused during Winter!)
+      if (
+        (sp.def.kind === 'berryBushEmpty' || sp.def.kind === 'appleTreeEmpty' || sp.def.kind === 'pearTreeEmpty') &&
+        sp.berryRegrowTimer > 0 &&
+        this.currentSeason !== 'winter'
+      ) {
         sp.berryRegrowTimer -= dt;
         if (sp.berryRegrowTimer <= 0) {
           sp.berryRegrowTimer = 0;
-          sp.def.kind = 'berryBush';
-          sp.sprite.texture = this.envTextures.berryBush;
+          const nextKind =
+            sp.def.kind === 'berryBushEmpty'
+              ? 'berryBush'
+              : sp.def.kind === 'appleTreeEmpty'
+                ? 'appleTree'
+                : 'pearTree';
+          sp.def.kind = nextKind;
+          sp.sprite.texture = this.envTextures[nextKind];
           sp.shakeTimer = 0.16;
-          const sh = this.envTextures.shadows.berryBush;
+          const sh = this.envTextures.shadows[nextKind];
           if (sp.contactShadowSprite) {
             sp.contactShadowSprite.texture = sh.contactTexture;
             sp.contactShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
@@ -2792,9 +3088,21 @@ export class WorldMap implements WalkableWorld {
         }
       }
 
+      if (sp.def.kind === 'campfire' && this.envTextures.campfireFrames.length > 0) {
+        const fIdx = Math.floor(timeSec * 7.5 + sp.def.tx * 0.7) % this.envTextures.campfireFrames.length;
+        const nextTex = this.envTextures.campfireFrames[fIdx];
+        if (sp.sprite.texture !== nextTex) sp.sprite.texture = nextTex;
+      }
+
       if (!sp.glowSprite) continue;
       if (sp.def.kind === 'campfire') {
         sp.glowSprite.alpha = Math.min(1, (0.28 + emissiveStrength * 0.72) * flicker);
+      } else if (sp.def.kind === 'blacksmithForge') {
+        // Forge hearth furnace glows steadily day & night with warm flicker
+        sp.glowSprite.alpha = Math.min(1, (0.36 + emissiveStrength * 0.64) * flicker);
+      } else if (sp.def.kind === 'waystoneActive' || sp.def.kind === 'ancientShrine') {
+        const pulse = 0.85 + Math.sin(timeSec * 2.2 + sp.baseX * 0.05) * 0.15;
+        sp.glowSprite.alpha = Math.min(1, (0.3 + emissiveStrength * 0.55) * pulse);
       } else if (sp.def.kind === 'largeTent' || sp.def.kind === 'watchtower') {
         // Hanging lantern glows gently even at dusk & warmly at night
         sp.glowSprite.alpha = Math.min(1, (0.14 + emissiveStrength * 0.86) * flicker);
@@ -2958,8 +3266,26 @@ export class WorldMap implements WalkableWorld {
     nextBlueprint?: GeneratedWorldBlueprint,
   ): void {
     if (nextBlueprint) {
+      const sizeChanged = nextBlueprint.width !== this.width || nextBlueprint.height !== this.height;
       this.blueprint = nextBlueprint;
+      this.width = nextBlueprint.width;
+      this.height = nextBlueprint.height;
+      this.centerTx = nextBlueprint.centerTx;
+      this.centerTy = nextBlueprint.centerTy;
       this.pondTile = { tx: nextBlueprint.pondTile.tx, ty: nextBlueprint.pondTile.ty };
+      if (sizeChanged) {
+        const preset = WORLD_SIZE_PRESETS[nextBlueprint.sizePreset ?? 'standard'];
+        const centerScr = tileToScreen(this.centerTx, this.centerTy, 0);
+        this.terrainStreamer.clearAll();
+        this.terrainStreamer = new ForestTerrainStreamer(
+          this.atlas,
+          centerScr.x,
+          centerScr.y,
+          preset.halfSpanX,
+          preset.halfSpanY,
+        );
+        this.cameraBounds = this.terrainStreamer.config.bounds;
+      }
     }
     // Clear existing live visual layers before regenerating base world
     for (const sp of this.spawnedProps) {
@@ -2973,6 +3299,7 @@ export class WorldMap implements WalkableWorld {
       if (sp.glowSprite) this.glowLayer.removeChild(sp.glowSprite);
     }
     this.spawnedProps = [];
+    this.markNavDirty();
 
     this.tiles.length = 0;
     this.props.length = 0;

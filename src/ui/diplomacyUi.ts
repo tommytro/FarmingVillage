@@ -39,6 +39,7 @@ export interface DiplomacyUiCallbacks {
   isInTown: () => boolean;
   isRaidActive: () => boolean;
   isCityDiscovered: (cityId: CityId) => boolean;
+  onFirstContact?: (cityId: CityId, source: 'player' | 'town_scout' | 'city_scout' | 'envoy') => void;
   onTradeExecuted: (message: string) => void;
   onGiftSent: (message: string) => void;
   onDeclareRivalry: (cityId: CityId) => void;
@@ -100,6 +101,9 @@ export class DiplomacyUi {
   private directExportItemId: ItemId | null = null;
   private directExportQty = 5;
   private selectedEscortCount = 0;
+  private barterOfferItemId: ItemId | null = null;
+  private barterWantItemId: ItemId | null = null;
+  private barterWantQty = 5;
 
   constructor(
     root: HTMLElement,
@@ -177,6 +181,7 @@ export class DiplomacyUi {
   }
 
   openForCity(cityId: CityId, caravanId?: string): void {
+    this.callbacks.onFirstContact?.(cityId, 'envoy');
     this.selectedCityId = cityId;
     this.activeCaravanId = caravanId ?? null;
     this.activeTab = 'diplomacy';
@@ -228,18 +233,36 @@ export class DiplomacyUi {
         : 0;
     const draft = livestock?.getAvailableDraftAnimals() ?? { donkeys: [], horses: [] };
     const traderCount = this.callbacks.getTraderCount?.() ?? 0;
-    const openReqs = this.diplomacy.getOpenRequests().length;
+    const discoveredSpecs = specs.filter((s) => this.callbacks.isCityDiscovered(s.id));
+    if (discoveredSpecs.length > 0 && !discoveredSpecs.some((s) => s.id === this.selectedCityId)) {
+      this.selectedCityId = discoveredSpecs[0].id;
+    }
+    if (discoveredSpecs.length > 0 && !discoveredSpecs.some((s) => s.id === this.directExportCityId)) {
+      this.directExportCityId = discoveredSpecs[0].id;
+    }
+    const visibleCaravans = this.diplomacy.caravans.filter(
+      (c) => c.direction === 'outgoing' || this.callbacks.isCityDiscovered(c.cityId),
+    );
+    const visibleLedger = this.diplomacy.tradeLedger.filter((entry) => {
+      if (discoveredSpecs.length === specs.length) return true;
+      if (entry.kind === 'inter_city' && discoveredSpecs.length === 0) return false;
+      if (entry.kind === 'inter_city') {
+        return discoveredSpecs.some((s) => entry.summary.includes(s.name));
+      }
+      return true;
+    });
+    const openReqs = this.diplomacy.getOpenRequests().filter((r) => this.callbacks.isCityDiscovered(r.requesterCityId));
 
     this.metaEl.textContent =
-      `Coins: ${coins} · Markets: ${marketsBuilt} · Carts: ${cartsIdle}/${cartsTotal} · Ships: ${shipsIdle}/${shipsTotal} (${oceanDocksBuilt} Ocean Dock${oceanDocksBuilt === 1 ? '' : 's'}) · Draft: ${draft.donkeys.length}D/${draft.horses.length}H · Traders: ${traderCount} · Active: ${this.diplomacy.caravans.length}`;
+      `Discovered: ${discoveredSpecs.length}/${specs.length} · Coins: ${coins} · Markets: ${marketsBuilt} · Carts: ${cartsIdle}/${cartsTotal} · Ships: ${shipsIdle}/${shipsTotal} (${oceanDocksBuilt} Ocean Dock${oceanDocksBuilt === 1 ? '' : 's'}) · Draft: ${draft.donkeys.length}D/${draft.horses.length}H · Traders: ${traderCount} · Active: ${visibleCaravans.length}`;
 
     // Tabs Bar
     this.tabsEl.innerHTML = '';
     const tabs: Array<{ id: DiplomacyTabId; label: string }> = [
       { id: 'market', label: 'Market Exchange' },
-      { id: 'requests', label: `City Requests (${openReqs}) & Market Chest` },
-      { id: 'ledger', label: `Trade Ledger (${this.diplomacy.tradeLedger.length})` },
-      { id: 'diplomacy', label: 'Diplomacy & Livestock' },
+      { id: 'requests', label: `City Requests (${openReqs.length}) & Market Chest` },
+      { id: 'ledger', label: `Trade Ledger (${visibleLedger.length})` },
+      { id: 'diplomacy', label: 'Diplomacy & Barter' },
     ];
     for (const t of tabs) {
       const btn = document.createElement('button');
@@ -260,14 +283,29 @@ export class DiplomacyUi {
     }
 
     if (this.activeTab === 'market') {
-      this.renderMarketExchangeTab(specs, buildings, playerStats);
+      this.renderMarketExchangeTab(discoveredSpecs, buildings, playerStats);
     } else if (this.activeTab === 'requests') {
-      this.renderRequestsAndChestTab(buildings, livestock);
+      this.renderRequestsAndChestTab(discoveredSpecs, buildings, livestock);
     } else if (this.activeTab === 'ledger') {
-      this.renderTradeLedgerTab(specs);
+      this.renderTradeLedgerTab(discoveredSpecs, visibleCaravans, visibleLedger);
     } else {
-      this.renderDiplomacyTab(specs, buildings, livestock, playerStats);
+      this.renderDiplomacyTab(discoveredSpecs, specs.length, buildings, livestock, playerStats);
     }
+  }
+
+  private renderUnchartedBanner(totalCities: number): void {
+    const box = document.createElement('div');
+    box.className = 'diplo-warning-box';
+    box.innerHTML = `
+      <strong>Uncharted Frontier (0/${totalCities} Cities Discovered)</strong>
+      <div class="diplo-city-sub" style="margin-top:4px;">
+        No trade caravans will visit your town until first contact is made! Discover neighboring cities by:<br/>
+        • Exploring outward along the frontier highways yourself<br/>
+        • Assigning a villager to <strong>Scout</strong> duty in <strong>Town [V]</strong><br/>
+        • Waiting for a <strong>City Military Scout</strong> patrolling the roads to spot your settlement
+      </div>
+    `;
+    this.contentEl.appendChild(box);
   }
 
   private renderMarketExchangeTab(
@@ -275,6 +313,10 @@ export class DiplomacyUi {
     buildings: BuildingManager | undefined,
     playerStats: PlayerStats | undefined,
   ): void {
+    if (specs.length === 0) {
+      this.renderUnchartedBanner(this.diplomacy.getCitySpecs().length);
+      return;
+    }
     const marketsBuilt = buildings ? getActiveMarketBuildings(buildings).length : 0;
     if (marketsBuilt === 0) {
       const warn = document.createElement('div');
@@ -479,9 +521,14 @@ export class DiplomacyUi {
   }
 
   private renderRequestsAndChestTab(
+    discoveredSpecs: ReturnType<DiplomacyManager['getCitySpecs']>,
     buildings: BuildingManager | undefined,
     livestock: LivestockManager | undefined,
   ): void {
+    if (discoveredSpecs.length === 0) {
+      this.renderUnchartedBanner(this.diplomacy.getCitySpecs().length);
+      return;
+    }
     const marketsBuilt = buildings ? getActiveMarketBuildings(buildings).length : 0;
     const cartsTotal = buildings ? this.diplomacy.getTotalBuiltTradeCartCount(buildings) : 0;
     const cartsIdle = buildings ? this.diplomacy.getIdleTradeCartIds(buildings).length : 0;
@@ -576,7 +623,7 @@ export class DiplomacyUi {
     }
 
     // Per-City Mixed-Cargo Bundle Bars (shown when a city has 2+ ready open requests!)
-    const openReqs = this.diplomacy.getOpenRequests();
+    const openReqs = this.diplomacy.getOpenRequests().filter((r) => this.callbacks.isCityDiscovered(r.requesterCityId));
     const byCity = new Map<CityId, typeof openReqs[number][]>();
     for (const r of openReqs) {
       const list = byCity.get(r.requesterCityId) ?? [];
@@ -752,7 +799,7 @@ export class DiplomacyUi {
 
       const dCitySel = document.createElement('select');
       dCitySel.className = 'diplo-rule-select';
-      for (const c of this.diplomacy.getCitySpecs()) {
+      for (const c of discoveredSpecs) {
         if (this.diplomacy.getStance(c.id) === 'hostile') continue;
         const op = document.createElement('option');
         op.value = c.id;
@@ -880,7 +927,15 @@ export class DiplomacyUi {
     this.contentEl.appendChild(rulesGrid);
   }
 
-  private renderTradeLedgerTab(specs: ReturnType<DiplomacyManager['getCitySpecs']>): void {
+  private renderTradeLedgerTab(
+    specs: ReturnType<DiplomacyManager['getCitySpecs']>,
+    visibleCaravans: DiplomacyManager['caravans'] = this.diplomacy.caravans,
+    visibleLedger: DiplomacyManager['tradeLedger'] = this.diplomacy.tradeLedger,
+  ): void {
+    if (specs.length === 0) {
+      this.renderUnchartedBanner(this.diplomacy.getCitySpecs().length);
+      return;
+    }
     const danger = this.callbacks.getRouteDangerSummary?.();
     if (danger) {
       const riskBox = document.createElement('div');
@@ -941,15 +996,15 @@ export class DiplomacyUi {
     // 2. Live Caravans on the Roads
     const carHead = document.createElement('div');
     carHead.className = 'inv-section-label';
-    carHead.textContent = `Live Caravans on the Roads (${this.diplomacy.caravans.length})`;
+    carHead.textContent = `Live Caravans on the Roads (${visibleCaravans.length})`;
     this.contentEl.appendChild(carHead);
 
     const carList = document.createElement('div');
     carList.className = 'diplo-trade-list';
-    if (this.diplomacy.caravans.length === 0) {
-      carList.innerHTML = `<div class="village-empty-note">No caravans are currently traveling the highways.</div>`;
+    if (visibleCaravans.length === 0) {
+      carList.innerHTML = `<div class="village-empty-note">No known caravans are currently traveling the highways.</div>`;
     } else {
-      for (const c of this.diplomacy.caravans) {
+      for (const c of visibleCaravans) {
         const destName = c.destCityId ? (this.diplomacy.getCitySpec(c.destCityId)?.name ?? c.destCityId) : 'Your Village';
         const cargoText = c.cargo.map((it) => `${it.count}× ${getItemDef(it.itemId).name}`).join(', ') || 'Returning empty';
         const mode =
@@ -996,10 +1051,10 @@ export class DiplomacyUi {
 
     const ledList = document.createElement('div');
     ledList.className = 'diplo-trade-list';
-    if (this.diplomacy.tradeLedger.length === 0) {
+    if (visibleLedger.length === 0) {
       ledList.innerHTML = `<div class="village-empty-note">No completed trades recorded yet.</div>`;
     } else {
-      for (const entry of this.diplomacy.tradeLedger) {
+      for (const entry of visibleLedger) {
         const row = document.createElement('div');
         row.className = 'diplo-trade-row';
         row.innerHTML = `
@@ -1019,10 +1074,15 @@ export class DiplomacyUi {
 
   private renderDiplomacyTab(
     specs: ReturnType<DiplomacyManager['getCitySpecs']>,
+    totalCities: number,
     buildings: BuildingManager | undefined,
     livestock: LivestockManager | undefined,
     playerStats: PlayerStats | undefined,
   ): void {
+    if (specs.length === 0) {
+      this.renderUnchartedBanner(totalCities);
+      return;
+    }
     const inTown = this.callbacks.isInTown();
     const raidActive = this.callbacks.isRaidActive();
     const discountBonus = this.callbacks.getTradeDiscountBonus?.() ?? 0;
@@ -1064,6 +1124,14 @@ export class DiplomacyUi {
         this.render();
       });
       cityListEl.appendChild(card);
+    }
+    if (specs.length < totalCities) {
+      const rem = totalCities - specs.length;
+      const hint = document.createElement('div');
+      hint.className = 'diplo-city-sub';
+      hint.style.padding = '6px';
+      hint.textContent = `+${rem} undiscovered cit${rem === 1 ? 'y' : 'ies'} veiled in Fog of War. Explore or send a Scout [V]!`;
+      cityListEl.appendChild(hint);
     }
 
     const city = this.diplomacy.getCitySpec(this.selectedCityId) ?? specs[0];
@@ -1149,6 +1217,128 @@ export class DiplomacyUi {
       btnGroup.appendChild(ambushBtn);
       cBox.appendChild(btnGroup);
       detailEl.appendChild(cBox);
+    }
+
+    // Age-of-Empires-Style Resource-for-Resource Barter (real stock conservation + Standing gain!)
+    if (stance !== 'hostile' && buildings) {
+      const marketStock = this.storage.getMarketStockCounts(buildings);
+      const offerCandidates = TRADABLE_MARKET_ITEMS.filter(
+        (id) => this.storage.getAvailableCount(id, this.inventory, inTown) > 0,
+      );
+      const wantCandidates = TRADABLE_MARKET_ITEMS.filter((id) => getCityAvailableForTrade(eco, id) > 0);
+      const barterLabel = document.createElement('div');
+      barterLabel.className = 'inv-section-label';
+      barterLabel.textContent = 'Resource Barter (Trade Surplus to Improve Standing)';
+      detailEl.appendChild(barterLabel);
+
+      const bBox = document.createElement('div');
+      bBox.className = 'diplo-caravan-box';
+      if (offerCandidates.length === 0 || wantCandidates.length === 0) {
+        bBox.innerHTML = `<div class="diplo-city-sub">${offerCandidates.length === 0 ? 'Gather tradable items in your Pack/Town Chests to barter.' : `${city.name} has no spare stock above reserve right now.`}</div>`;
+      } else {
+        if (!this.barterOfferItemId || !offerCandidates.includes(this.barterOfferItemId)) {
+          this.barterOfferItemId = offerCandidates[0];
+        }
+        if (!this.barterWantItemId || !wantCandidates.includes(this.barterWantItemId) || this.barterWantItemId === this.barterOfferItemId) {
+          this.barterWantItemId = wantCandidates.find((id) => id !== this.barterOfferItemId) ?? wantCandidates[0];
+        }
+        const availWant = getCityAvailableForTrade(eco, this.barterWantItemId);
+        const wantQty = Math.max(1, Math.min(availWant, this.barterWantQty));
+        const quote = this.diplomacy.quoteBarter(
+          city.id,
+          this.barterOfferItemId,
+          this.barterWantItemId,
+          wantQty,
+          marketStock,
+          discountBonus,
+        );
+        const haveOffer = this.storage.getAvailableCount(this.barterOfferItemId, this.inventory, inTown);
+        const nearNow = Boolean(this.activeCaravanId || this.callbacks.isPlayerNearCityOrCaravan?.(city.id));
+        const canBarter =
+          this.barterOfferItemId !== this.barterWantItemId &&
+          haveOffer >= quote.offerQtyRequired &&
+          availWant >= wantQty;
+
+        const form = document.createElement('div');
+        form.className = 'diplo-inline-form';
+        form.style.flexWrap = 'wrap';
+        form.style.gap = '6px';
+
+        const offerSel = document.createElement('select');
+        offerSel.className = 'diplo-rule-select';
+        for (const id of offerCandidates) {
+          const op = document.createElement('option');
+          op.value = id;
+          const cnt = this.storage.getAvailableCount(id, this.inventory, inTown);
+          const needTag = (eco.reserveTargets[id] ?? 0) > (eco.stock[id] ?? 0) ? ' ★Needs!' : '';
+          op.textContent = `Give: ${getItemDef(id).name} (${cnt})${needTag}`;
+          if (id === this.barterOfferItemId) op.selected = true;
+          offerSel.appendChild(op);
+        }
+        offerSel.addEventListener('change', () => {
+          this.barterOfferItemId = offerSel.value as ItemId;
+          this.render();
+        });
+
+        const wantSel = document.createElement('select');
+        wantSel.className = 'diplo-rule-select';
+        for (const id of wantCandidates) {
+          const op = document.createElement('option');
+          op.value = id;
+          op.textContent = `Get: ${getItemDef(id).name} (${getCityAvailableForTrade(eco, id)})`;
+          if (id === this.barterWantItemId) op.selected = true;
+          wantSel.appendChild(op);
+        }
+        wantSel.addEventListener('change', () => {
+          this.barterWantItemId = wantSel.value as ItemId;
+          this.render();
+        });
+
+        const qtyWrap = document.createElement('div');
+        qtyWrap.className = 'diplo-qty-controls';
+        for (const q of [1, 5, 10]) {
+          const qVal = Math.min(availWant, q);
+          const qb = document.createElement('button');
+          qb.type = 'button';
+          qb.className = `pixel-btn diplo-qty-btn${wantQty === qVal ? ' active' : ''}`;
+          qb.textContent = `${qVal}`;
+          qb.addEventListener('click', () => {
+            this.barterWantQty = qVal;
+            this.render();
+          });
+          qtyWrap.appendChild(qb);
+        }
+
+        const goBtn = document.createElement('button');
+        goBtn.type = 'button';
+        goBtn.className = `pixel-btn${canBarter ? ' bld-btn-primary ready' : ''}`;
+        goBtn.disabled = !canBarter;
+        goBtn.textContent = nearNow ? `Swap Now (+${quote.standingGain})` : `Barter & Send (+${quote.standingGain})`;
+        goBtn.addEventListener('click', () => {
+          if (!this.barterOfferItemId || !this.barterWantItemId) return;
+          const res = this.diplomacy.barterWithCity(
+            city.id,
+            this.barterOfferItemId,
+            this.barterWantItemId,
+            wantQty,
+            this.inventory,
+            this.storage,
+            buildings,
+            inTown,
+            nearNow,
+            discountBonus,
+          );
+          this.callbacks.onTradeExecuted(res.message);
+        });
+
+        form.append(offerSel, wantSel, qtyWrap, goBtn);
+        const info = document.createElement('div');
+        info.className = 'diplo-city-sub';
+        info.style.marginTop = '4px';
+        info.innerHTML = `${quote.explanation} · You have <strong>${haveOffer}</strong>/${quote.offerQtyRequired} · ${nearNow ? 'Instant Envoy/Caravan swap' : 'Dispatches Barter Caravan to Market Chest'}`;
+        bBox.append(form, info);
+      }
+      detailEl.appendChild(bBox);
     }
 
     // Diplomatic Actions

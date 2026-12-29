@@ -4,10 +4,12 @@ import type { BuildingInstance } from './buildings';
 import type { ItemStack } from './inventory';
 import type { ItemId } from './items';
 import type { DiplomacySaveState } from './diplomacy';
+import type { ExplorationSaveState } from './exploration';
 import type { FishingSaveState } from './fishing';
 import type { LivestockSaveState } from './livestock';
 import type { VillagersSaveState } from './villagers';
 import type { RaidSaveState } from './raids';
+import type { WorldSizePreset } from './worldgen/types';
 
 /**
  * Pure TypeScript Versioned Save-File Schema & Migration Pipeline (`src/sim/`).
@@ -154,6 +156,10 @@ export interface WorldSaveState {
   livestock?: LivestockSaveState;
   /** Fishing ripple spots stats, launched Rowboats & boarded boat ID */
   fishing?: FishingSaveState;
+  /** Recipe shrines, attuned fast-travel Waystones & active Beehive states */
+  exploration?: ExplorationSaveState;
+  /** World map size preset (`standard` 180×180 | `large` 240×240 | `huge` 300×300) */
+  worldSizePreset?: WorldSizePreset;
   /** Whether the primary Bandit Fortress gate is swung open (legacy boolean) */
   banditGateOpen?: boolean;
   /** IDs of all swung-open Fortress Gates (supports multiple Timber & Stone Fortresses) */
@@ -555,6 +561,11 @@ export function migrateSaveData(raw: unknown): SaveGameData | null {
       diplomacy: isRecord(raw.world.diplomacy) ? (raw.world.diplomacy as unknown as DiplomacySaveState) : undefined,
       livestock: isRecord(raw.world.livestock) ? (raw.world.livestock as unknown as LivestockSaveState) : undefined,
       fishing: isRecord(raw.world.fishing) ? (raw.world.fishing as unknown as FishingSaveState) : undefined,
+      exploration: isRecord(raw.world.exploration) ? (raw.world.exploration as unknown as ExplorationSaveState) : undefined,
+      worldSizePreset:
+        raw.world.worldSizePreset === 'large' || raw.world.worldSizePreset === 'huge' || raw.world.worldSizePreset === 'standard'
+          ? raw.world.worldSizePreset
+          : undefined,
       banditGateOpen: Boolean(raw.world.banditGateOpen),
       openGateIds: Array.isArray(raw.world.openGateIds)
         ? raw.world.openGateIds.filter((id): id is string => typeof id === 'string')

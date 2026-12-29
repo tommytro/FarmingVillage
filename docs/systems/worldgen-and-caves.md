@@ -3,7 +3,7 @@
 > Part of *FarmingVillage* docs. See [game-design.md](../game-design.md) & [architecture.md](../architecture.md).
 
 ## 1. Seeded Procedural World Generation (`src/sim/worldGen.ts` + `src/sim/worldgen/*`)
-- **Deterministic Open Map**: Every new world starts from a shareable random or custom **`worldSeed`** + `WORLD_GEN_VERSION = 5` across **`180 × 180` tiles** (`5600 × 3200` world px, viewport-streamed `800 × 800` chunks). Pure TypeScript (zero PixiJS/DOM), deterministic PRNG (`SeededRng`) + 2D value noise.
+- **Deterministic Open Map**: Every new world starts from a shareable random or custom **`worldSeed`** + `WORLD_GEN_VERSION = 8` across selectable **Map Size Presets** (`Standard 180×180`, `Large 240×240`, `Huge 300×300`, viewport-streamed `800 × 800` chunks). Pure TypeScript (zero PixiJS/DOM), deterministic PRNG (`SeededRng`) + 2D value noise. Dynamic `TOWN_CENTER_TX`/`TY` (`setTownCenter`) and `OceanCoastSpec.worldCenterTx/Ty` scale cleanly across all 3 presets.
 - **Distance-Ring & Guarantee Architecture**:
   1. **Center Safe Hub**: Forest Clearing Camp (Tent, Campfire, Bench, Supplies, Town Task Board, flat buildable meadow, and spring-fed Camp Pond) with guaranteed safe radius free of hostile spawns.
   2. **Procedural Water Bodies (`WaterBodySpec[]`)**: Variable multi-lobe organic shapes/sizes — guaranteed reachable Camp Pond plus outer woodland ponds and sprawling **Highland Lakes** (shallow bank + deep boat-ready basin) baked via `forest_water.png` + `forest_water_shore.png` swatches in `ForestTerrainStreamer`.
@@ -15,6 +15,11 @@
   5. **Resource Outcrops & Wildlife**: Limestone boulder clusters, hematite **Iron Ore Ridges**, **Wild Boar** glades, and **Highland Wolf** pine thickets in outer rings.
   6. **Dynamic `M` World Map POIs**: Every generated pond/lake, cave, camp, fortress, ridge, and territory emits a dynamic `WorldPoiDef` into `WorldMapState` (zero static hardcoded coordinates).
 - **World-Gen Plug-In Checklist (Mandatory)**: Register every new overworld feature as a pure-TS rule/template with spacing & safety exclusions, integrate terrain/roads, emit dynamic POIs/spawns, and guard `worldGenVersion`.
+- **Asset Spacing & Navigation (`WORLD_GEN_VERSION = 7`, `src/sim/worldgen/spacing.ts`, `src/sim/pathfinding.ts`)**:
+  - `PROP_SPACING_RADIUS` + `isPropSpotClear` enforce non-overlapping placement across all structures (plus starter `camp-tent` doorway apron), walls, chests, cave entrances/exits, city envoys, water/shores, roads, and decor (while still permitting lush tree groves `>= 1.85` trunk-to-trunk outside structures/roads/water).
+  - Macro-anchor separation via `registerAnchor`/`getAnchorClearance` and upgraded `placeInSector` (120 sector + 80 full-ring + deterministic 6-tile grid-sweep maximizing clearance) prevents overlapping camps, fortresses, caves, lakes, pastures, and both inland and **coastal cities (`Oakhaven`, `Saltmere` + docks)**.
+  - Caravan routes (`buildCaravanRouteFromRoad`) trace carved `roadSegs` back to town instead of separate sine arcs.
+  - Pure-TS `WorldNavGrid` (`Uint8Array` grid + monotonic-stamp zero-alloc binary min-heap 8-dir A* with octile heuristic, strict corner-cutting prevention, road preference, player-gate awareness, and LOS string-pulling) powers live dynamic rerouting when buildings/walls/gates change.
 
 ## 2. Mountain-Backed Enterable Procedural Caves (`src/sim/caveGen.ts` + `src/world/caveScene.ts`)
 - **Placement (`3–5` per world seed)**: Mixed tiers (`cave-1` guaranteed small `mossy_grotto`; `cave-2` guaranteed expansive `crystal_cavern` or `abyssal_depths`).
@@ -29,7 +34,7 @@
   - **Rare Ores, Crafting & Monsters**: Iron, **Silver**, **Gold**, and **Highland Crystal** veins, smelting recipes, **`Silver-Edged Highland Sword`** (`20 ATK`), and **Cave Slimes / Cave Goblins / Cavern Spiders** *(Goblin & Spider currently honest Guardrail-#5 `TEMP` placeholders pending image-gen 429 quota reset)*.
   - **Permanent Infinite Ore Seams**: Guaranteed `>= 1` per world seed. Claim with **`[E]`** (amber `!` → emerald diamond/aura) so villagers assigned **`Cave Mining`** physically travel to the cave, mine underground, and haul rare ores back to Town Storage Chests. Manual Pickaxe hits have a `6s` cooldown.
 
-## 3. Neighboring Frontier Cities & Coastal Ports (`src/sim/worldgen/cities.ts`, `WORLD_GEN_VERSION = 6`)
+## 3. Neighboring Frontier Cities & Coastal Ports (`src/sim/worldgen/cities.ts`, `WORLD_GEN_VERSION = 7`)
 - Places **4 non-overlapping Highland cities**:
   - **Oakhaven** (*Coastal Timber & Grain Port*, Envoy **Alderman Corwin**) & **Saltmere** (*Coastal Sea-Port & Shipyard City*, Envoy **Harbor Master Callum**) along opposite stretches of the procedural **Highland Ocean** coastline with built-in walkable **Harbor Piers** (`city-*-harbor-dock`) and curved deep-water **Ocean Sea Lanes**.
   - **Ironhold** (*Highland Quarry & Smithy Town*, Envoy **Warden Astrid**) & **Thornwatch** (*Border Keep & Ranger Town*, Envoy **Captain Torin**) safely inland.
@@ -41,5 +46,14 @@
   - **Highland Grazing Vale**: `2` wild Cows + `1` wild Sheep
   - **Wild Steed Steppe**: `2` wild Highland Horses + `2` wild Pack Donkeys
 
-## 4. Planned World-Gen Plug-Ins
-- Boats & Highland Lake docks, multi-biome regions & `12px`/`24px` elevation terraces, additional rescuable unique-trait villagers, rare/exotic tameable farm animals, hidden recipe shrines, and outer-ring faction strongholds.
+## 4. Multi-Biome Regions, Elevation Terraces & Exploration POIs (`WORLD_GEN_VERSION = 8`, `src/sim/worldgen/biomes.ts`, `src/sim/worldgen/exploration.ts`, `src/sim/exploration.ts`)
+- **4 Contiguous Biomes (`sampleBiomeAt`)**: **Highland Meadow** (safe center), **Ancient Woods** (old-growth canopy tint, wild orchards, shrines), **Moorland Fen** (olive-peat lowlands), and **Alpine Crags** (weathered limestone ridges & stone mesas). Purely visual/exploration regions with zero positive or negative stat modifiers; rendered with biome tints in `ForestTerrainStreamer`, `M` World Map washes, and a live HUD subtitle Biome badge.
+- **Stone-Cliff Elevation Terraces (`generateElevationTerraces`, `sampleElevationAt`)**: Non-overlapping `12px` (`0.5`) / `24px` (`1.0`) isometric limestone plateaus (`3` Standard, `5` Large, `7` Huge) with hand-painted stone cliff skirts, upper-left sunlight shading, cliff-edge `wallRects`, and open walkable **`SE`/`SW` stone stair ramps** (`terrace_ramp_se`/`sw`). Player, props, and enemies lift smoothly onto `z = getElevationAt(tx, ty)` with teal `F3` wireframe contours.
+- **4 Ancient Recipe Shrines**: Moss-draped rune monoliths (`ancient_shrine`, preferring scenic terraces) unlocking lost recipes when discovered (`[E]`, `+75 XP`): **Frostroot Elixir** (`frostroot_elixir`), **Honey-Glazed Feast** (`honey_glazed_feast`), **Wayfarer Crystal Refinement** (`waystone_crystal_charm`), and **Runic Highland Blade** (`runic_highland_blade`).
+- **Fast-Travel Waystone Network**: `3–5` dormant **Ancient Wild Waystones** (`waystone_dormant` → glowing teal `waystone_active` on `[E]` attunement, `+40 XP`) plus player-buildable **Highland Waystones** (`waystone`, auto-attuned). Click any glowing attuned Waystone on **`M` World Map** while standing near a Waystone (or in peaceful Town with a Village Waystone) to Fast Travel!
+- **2 Extra Rescuable Unique Captives**: **Bram** (male, `sturdy_mason`, Mason Captive Camp) and **Freya** (female, `stalwart_heart` w/ `rustic_sword`, Warden Captive Camp) join **Elara**.
+- **Outer-Ring Ironfang Stronghold & World Boss**: Stone-walled bastion guarded by Knights, Crossbowmen, and the horned battleaxe **`Ironfang Warlord`** boss (`dread_warlord`, `260 HP`, `26 ATK`, `320 XP`), protecting the **Ironfang Reliquary Chest** (`knight_plate_armor`, rare seeds, orchard saplings, gold, crystals & honey).
+- **Wild Orchard Glades**: `2–4` sunlit fruit groves (plus starter camp-rim trees) bearing harvestable **Highland Apples** & **Golden Pears** (`[E]`, regrows `90s` paused in Winter, boosted by nearby beehives).
+
+## 5. Planned World-Gen Plug-Ins
+- Additional outer-ring faction strongholds, underground biomes/boss chambers, and seasonal world events.

@@ -21,11 +21,15 @@ export interface HudCallbacks {
   onDebugTriggerRaid?: () => void;
   onDebugEndRaid?: () => void;
   onDebugSpawnCaravan?: () => void;
+  onDebugSpawnCityScout?: () => void;
   onDebugSpawnHerd?: () => void;
   onDebugSpawnFishing?: () => void;
   onDebugGoCoast?: () => void;
   onDebugTriggerSickness?: () => void;
   onDebugSpawnFamily?: () => void;
+  onDebugWarpTerrace?: () => void;
+  onDebugWarpShrine?: () => void;
+  onDebugWarpStronghold?: () => void;
 }
 
 export class PrototypeHud {
@@ -58,6 +62,7 @@ export class PrototypeHud {
   private readonly clockEl: HTMLElement;
   private readonly posEl: HTMLElement;
   private locationLabel = 'Forest Camp';
+  private biomeLabel = 'Highland Meadow';
   private settlementTierLabel = '';
   private lastW = 480;
   private lastH = 270;
@@ -209,10 +214,19 @@ export class PrototypeHud {
     caravanBtn.type = 'button';
     caravanBtn.className = 'pixel-btn hud-dbg-btn';
     caravanBtn.textContent = 'Spawn Caravan';
-    caravanBtn.title = 'F3 Debug: Dispatch a neighboring city Trade Caravan immediately';
+    caravanBtn.title = 'F3 Debug: Dispatch a Trade Caravan from a discovered city';
     caravanBtn.addEventListener('click', () => {
       caravanBtn.blur();
       callbacks.onDebugSpawnCaravan?.();
+    });
+    const scoutBtn = document.createElement('button');
+    scoutBtn.type = 'button';
+    scoutBtn.className = 'pixel-btn hud-dbg-btn';
+    scoutBtn.textContent = '+City Scout';
+    scoutBtn.title = 'F3 Debug: Dispatch a Military Scout from an undiscovered city to establish first contact';
+    scoutBtn.addEventListener('click', () => {
+      scoutBtn.blur();
+      callbacks.onDebugSpawnCityScout?.();
     });
     const xpBtn = document.createElement('button');
     xpBtn.type = 'button';
@@ -268,7 +282,50 @@ export class PrototypeHud {
       familyBtn.blur();
       callbacks.onDebugSpawnFamily?.();
     });
-    this.debugHpStripEl.append(dmg25, faintBtn, xpBtn, raidTestBtn, raidEndBtn, caravanBtn, herdBtn, fishBtn, coastBtn, sickBtn, familyBtn);
+    const terraceBtn = document.createElement('button');
+    terraceBtn.type = 'button';
+    terraceBtn.className = 'pixel-btn hud-dbg-btn';
+    terraceBtn.textContent = 'TP Terrace';
+    terraceBtn.title = 'F3 Debug: Warp to the base of an Elevation Terrace ramp';
+    terraceBtn.addEventListener('click', () => {
+      terraceBtn.blur();
+      callbacks.onDebugWarpTerrace?.();
+    });
+    const shrineBtn = document.createElement('button');
+    shrineBtn.type = 'button';
+    shrineBtn.className = 'pixel-btn hud-dbg-btn';
+    shrineBtn.textContent = 'TP Shrine';
+    shrineBtn.title = 'F3 Debug: Warp beside an Ancient Recipe Shrine';
+    shrineBtn.addEventListener('click', () => {
+      shrineBtn.blur();
+      callbacks.onDebugWarpShrine?.();
+    });
+    const strongBtn = document.createElement('button');
+    strongBtn.type = 'button';
+    strongBtn.className = 'pixel-btn hud-dbg-btn';
+    strongBtn.textContent = 'TP Stronghold';
+    strongBtn.title = 'F3 Debug: Warp outside the Ironfang Stronghold & Warlord Boss';
+    strongBtn.addEventListener('click', () => {
+      strongBtn.blur();
+      callbacks.onDebugWarpStronghold?.();
+    });
+    this.debugHpStripEl.append(
+      dmg25,
+      faintBtn,
+      xpBtn,
+      raidTestBtn,
+      raidEndBtn,
+      caravanBtn,
+      scoutBtn,
+      herdBtn,
+      fishBtn,
+      coastBtn,
+      sickBtn,
+      familyBtn,
+      terraceBtn,
+      shrineBtn,
+      strongBtn,
+    );
     this.hpBarPanelEl.appendChild(this.debugHpStripEl);
 
     // Compact RPG Level & XP Bar right beneath HP Bar
@@ -479,7 +536,13 @@ export class PrototypeHud {
       this.locationLabel === 'Forest Camp' && this.settlementTierLabel
         ? this.settlementTierLabel
         : this.locationLabel;
-    this.subtitleEl.textContent = `${loc} · ${this.lastW}×${this.lastH} · 48×24 Iso`;
+    this.subtitleEl.textContent = `${loc} · ${this.biomeLabel} · ${this.lastW}×${this.lastH}`;
+  }
+
+  setBiomeLabel(name: string): void {
+    if (this.biomeLabel === name) return;
+    this.biomeLabel = name;
+    this.refreshSubtitle();
   }
 
   setLocation(name: string): void {

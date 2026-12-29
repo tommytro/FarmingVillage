@@ -38,7 +38,9 @@ export type BuildingDefId =
   | 'lake_dock'
   | 'chicken_coop'
   | 'livestock_barn'
-  | 'horse_stable';
+  | 'horse_stable'
+  | 'beehive'
+  | 'waystone';
 export type BuildingLifecycleState = 'active' | 'supplying' | 'building' | 'damaged';
 /** 2 front-facing isometric doorway orientations (always clearly visible in 2:1 isometric view!) */
 export type BuildingFacing = 'SE' | 'SW';
@@ -80,7 +82,9 @@ export interface BuildingTierDef {
     | 'lakeDock'
     | 'chickenCoop'
     | 'livestockBarn'
-    | 'horseStable';
+    | 'horseStable'
+    | 'beehive'
+    | 'waystoneActive';
   readonly interiorId?: 'camp-tent' | 'large-tent' | 'small-house';
   readonly perks: readonly string[];
   /** Materials needed to construct / upgrade INTO this tier */
@@ -931,6 +935,74 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
           'Shelters up to 4 Highland Chickens',
           'Boosts egg production & enables hatching',
           'Press E to open the Barn & Livestock Manager [L]',
+        ],
+      },
+    ],
+  },
+  beehive: {
+    id: 'beehive',
+    category: 'livestock',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: 'Wooden Beehive Plan',
+        description: 'Staked spot for a Highland apiary hive box.',
+        footprintTiles: { w: 1, h: 1 },
+        exteriorPropKind: 'beehive',
+        perks: ['Produces Wild Highland Honey & boosts nearby crop/orchard growth +20%!'],
+      },
+      {
+        tier: 1,
+        name: 'Wooden Beehive',
+        description: 'Rustic gable-roofed apiary producing golden Wild Highland Honey and pollinating crops & orchards within 6.5 tiles (+20% growth, stacks to +40%).',
+        footprintTiles: { w: 1, h: 1 },
+        exteriorPropKind: 'beehive',
+        maxHp: 110,
+        upgradeCost: [
+          { itemId: 'timber_log', count: 6 },
+          { itemId: 'wheat', count: 2 },
+          { itemId: 'wild_berries', count: 1 },
+        ],
+        buildWorkRequired: 4,
+        perks: [
+          'Produces Wild Highland Honey (holds up to 3 jars; hibernates in Winter)',
+          'Boosts nearby crop & orchard regrowth +20% per hive (max +40%)',
+          'Press [E] to harvest ready golden honey!',
+        ],
+      },
+    ],
+  },
+  waystone: {
+    id: 'waystone',
+    category: 'infrastructure',
+    placeableOnGrid: true,
+    tiers: [
+      {
+        tier: 0,
+        name: 'Highland Waystone Plan',
+        description: 'Marked stone plinth for a fast-travel Waystone obelisk.',
+        footprintTiles: { w: 2, h: 2 },
+        exteriorPropKind: 'waystoneActive',
+        perks: ['Links your village directly to every attuned Wild Waystone!'],
+      },
+      {
+        tier: 1,
+        name: 'Highland Waystone',
+        description: 'Runic slate obelisk linked to the ancient Highland Waystone network. Lets you fast-travel directly from the World Map [M]!',
+        footprintTiles: { w: 2, h: 2 },
+        exteriorPropKind: 'waystoneActive',
+        maxHp: 260,
+        upgradeCost: [
+          { itemId: 'rough_stone', count: 12 },
+          { itemId: 'highland_crystal', count: 2 },
+          { itemId: 'silver_ingot', count: 1 },
+        ],
+        buildWorkRequired: 10,
+        perks: [
+          'Automatically attuned on completion',
+          'Enables Fast Travel to any attuned Wild Waystone via Map [M]',
+          'Sturdy 260 HP landmark beacon',
         ],
       },
     ],

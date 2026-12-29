@@ -90,7 +90,17 @@ export interface PropDef {
     | 'plantedSapling'
     | 'youngTree'
     | 'fernFlowers'
-    | 'mushrooms';
+    | 'mushrooms'
+    | 'ancientShrine'
+    | 'waystoneDormant'
+    | 'waystoneActive'
+    | 'beehive'
+    | 'terraceRampSE'
+    | 'terraceRampSW'
+    | 'appleTree'
+    | 'appleTreeEmpty'
+    | 'pearTree'
+    | 'pearTreeEmpty';
   tx: number;
   ty: number;
   anchorX: number;
@@ -140,6 +150,14 @@ export const SPRITE_COLLIDERS: Partial<Record<PropDef['kind'], RawColliderSpec>>
   forestPine: { cx: 37, cy: 118, rx: 10, ry: 5 },
   cypressTree: { cx: 14, cy: 89, rx: 6.5, ry: 3.5 },
   youngTree: { cx: 26, cy: 52, rx: 7, ry: 3.5 },
+  ancientShrine: { cx: 48, cy: 96, rx: 32, ry: 15 },
+  waystoneDormant: { cx: 32, cy: 88, rx: 18, ry: 9 },
+  waystoneActive: { cx: 32, cy: 88, rx: 18, ry: 9 },
+  beehive: { cx: 24, cy: 48, rx: 14, ry: 7 },
+  appleTree: { cx: 54, cy: 118, rx: 12, ry: 6 },
+  appleTreeEmpty: { cx: 54, cy: 118, rx: 12, ry: 6 },
+  pearTree: { cx: 51, cy: 116, rx: 11, ry: 5.5 },
+  pearTreeEmpty: { cx: 51, cy: 116, rx: 11, ry: 5.5 },
 };
 
 /** Exact flame pixel socket measured inside public/assets/sprites/campfire.png (43x58) */
@@ -206,7 +224,7 @@ export interface ChopResult {
 }
 
 export interface ForageResult {
-  kind: 'berryBush' | 'mushrooms';
+  kind: 'berryBush' | 'mushrooms' | 'appleTree' | 'pearTree';
   hitWorldX: number;
   hitWorldY: number;
   drops: Array<{ itemId: ItemId; count: number }>;

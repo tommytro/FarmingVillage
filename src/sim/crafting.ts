@@ -24,6 +24,8 @@ export interface CraftingRecipe {
   readonly summary: string;
   /** Special instant-apply upgrade recipe (e.g. Leather Travel Satchel unlocks Backpack Row 3/4!) */
   readonly specialAction?: 'upgrade_backpack';
+  /** Optional Ancient Recipe Shrine unlock ID required before crafting */
+  readonly requiredUnlockId?: string;
 }
 
 export const CRAFTING_RECIPES: readonly CraftingRecipe[] = [
@@ -626,6 +628,72 @@ export const CRAFTING_RECIPES: readonly CraftingRecipe[] = [
     ],
     summary: 'Masterwork tonic brewed from deep-cave spoils (+90 HP · cures Tier 3 Highland Blight).',
   },
+  // Expanded Orchard, Beehive & Shrine-Unlocked Recipes
+  {
+    id: 'cook_spiced_cider',
+    station: 'campfire',
+    outputItemId: 'spiced_cider',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'highland_apple', count: 2 },
+      { itemId: 'wild_honey', count: 1 },
+    ],
+    summary: 'Warm spiced orchard apple cider sweetened with hive honey (+48 HP).',
+  },
+  {
+    id: 'cook_honey_feast',
+    station: 'campfire',
+    outputItemId: 'honey_feast',
+    outputCount: 1,
+    requiredUnlockId: 'honey_glazed_feast',
+    ingredients: [
+      { itemId: 'autumn_pumpkin', count: 1 },
+      { itemId: 'highland_apple', count: 1 },
+      { itemId: 'wild_honey', count: 1 },
+      { itemId: 'roasted_meat', count: 1 },
+    ],
+    summary: 'Ancient Harvest Shrine banquet (+110 HP when eaten!).',
+  },
+  {
+    id: 'brew_frostroot_elixir',
+    station: 'infirmary',
+    outputItemId: 'frostroot_elixir',
+    outputCount: 1,
+    requiredUnlockId: 'frostroot_elixir',
+    ingredients: [
+      { itemId: 'winter_frostroot', count: 2 },
+      { itemId: 'wild_honey', count: 1 },
+      { itemId: 'highland_crystal', count: 1 },
+    ],
+    summary: 'Ancient Frostroot Shrine tonic (+100 HP · Tier 3 panacea cures any sickness!).',
+  },
+  {
+    id: 'refine_waystone_crystal',
+    station: 'workbench',
+    outputItemId: 'highland_crystal',
+    outputCount: 2,
+    requiredUnlockId: 'waystone_crystal_charm',
+    ingredients: [
+      { itemId: 'gold_ore', count: 2 },
+      { itemId: 'silver_ore', count: 2 },
+      { itemId: 'rough_stone', count: 2 },
+    ],
+    summary: 'Wayfarer Shrine rite: refines gold & silver ore into 2× Highland Crystals for Waystones.',
+  },
+  {
+    id: 'forge_runic_blade',
+    station: 'forge',
+    outputItemId: 'runic_blade',
+    outputCount: 1,
+    requiredUnlockId: 'runic_highland_blade',
+    ingredients: [
+      { itemId: 'silver_ingot', count: 2 },
+      { itemId: 'gold_ingot', count: 2 },
+      { itemId: 'highland_crystal', count: 2 },
+      { itemId: 'iron_ingot', count: 2 },
+    ],
+    summary: 'Runeblade Monolith greatsword humming with ancient power (28 ATK!).',
+  },
 ];
 
 export function getRecipesForStation(station: CraftingStationKind): CraftingRecipe[] {
@@ -637,7 +705,11 @@ export function canCraftRecipe(
   inventory: PlayerInventory,
   storage: StorageManager,
   inTown: boolean,
-): { ok: boolean; reason?: string } {
+  unlockedRecipeIds?: ReadonlySet<string>,
+): { ok: boolean; reason?: string; locked?: boolean } {
+  if (recipe.requiredUnlockId && (!unlockedRecipeIds || !unlockedRecipeIds.has(recipe.requiredUnlockId))) {
+    return { ok: false, locked: true, reason: 'Discover at an Ancient Shrine' };
+  }
   if (recipe.specialAction === 'upgrade_backpack' && inventory.unlockedBackpackRows >= MAX_BACKPACK_ROWS) {
     return { ok: false, reason: 'Backpack already at maximum capacity!' };
   }
@@ -655,8 +727,9 @@ export function executeCraftRecipe(
   inventory: PlayerInventory,
   storage: StorageManager,
   inTown: boolean,
+  unlockedRecipeIds?: ReadonlySet<string>,
 ): { crafted: boolean; message: string } {
-  const check = canCraftRecipe(recipe, inventory, storage, inTown);
+  const check = canCraftRecipe(recipe, inventory, storage, inTown, unlockedRecipeIds);
   if (!check.ok) {
     return { crafted: false, message: check.reason ?? 'Missing ingredients.' };
   }

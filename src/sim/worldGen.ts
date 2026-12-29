@@ -1,12 +1,14 @@
 import type { CaveEntranceSpec } from './caveGen';
 import type { WorldPoiDef } from './worldMapState';
 import { generateBanditCampsAndFortresses } from './worldgen/banditCamps';
+import { generateElevationTerraces } from './worldgen/biomes';
 import {
   generateCavesAndMountainRidges,
   generateDecorAndSanitizeSpawns,
   generateResourceAndWildlifeZones,
 } from './worldgen/cavesAndDecor';
 import { generateNeighboringCities } from './worldgen/cities';
+import { generateExplorationFeatures } from './worldgen/exploration';
 import { generateWildLivestockGlades } from './worldgen/livestock';
 import {
   buildCurvedRoad,
@@ -25,8 +27,11 @@ import {
   DEFAULT_WORLD_HEIGHT,
   DEFAULT_WORLD_WIDTH,
   WORLD_GEN_VERSION,
+  WORLD_SIZE_PRESETS,
   type BlueprintPropSpec,
+  type CaptiveSpawnSpec,
   type ClearingPadSpec,
+  type ElevationTerraceSpec,
   type EnemySpawnSpec,
   type ExclusionBox,
   type ExclusionCircle,
@@ -36,14 +41,18 @@ import {
   type LootChestSpec,
   type MeadowGladeSpec,
   type NeighborCitySpec,
+  type RecipeShrineSpec,
   type RectPadSpec,
   type WallColliderRect,
   type WaterBodySpec,
+  type WildWaystoneSpec,
   type WorldGenContext,
   type WorldRoadSegment,
+  type WorldSizePreset,
 } from './worldgen/types';
 
 export * from './worldgen/types';
+export { BIOME_DEFS, sampleBiomeAt, sampleElevationAt } from './worldgen/biomes';
 export {
   createRandomWorldSeed,
   normalizeWorldSeed,
@@ -54,14 +63,25 @@ export {
 
 /**
  * Deterministically builds a complete, playable, non-overlapping `GeneratedWorldBlueprint`
- * for any seed string! Orchestrates pure-TS submodules under `src/sim/worldgen/` in exact
- * RNG call order so world seeds remain 100% reproducible across sessions and multiplayer.
+ * for any seed string and size preset (`standard`, `large`, `huge`)!
  */
 export function generateWorldBlueprint(
   seedInput: string,
-  width = DEFAULT_WORLD_WIDTH,
-  height = DEFAULT_WORLD_HEIGHT,
+  widthOrPreset: number | WorldSizePreset = DEFAULT_WORLD_WIDTH,
+  heightArg = DEFAULT_WORLD_HEIGHT,
 ): GeneratedWorldBlueprint {
+  const sizePreset: WorldSizePreset =
+    typeof widthOrPreset === 'string'
+      ? widthOrPreset
+      : widthOrPreset >= 280
+        ? 'huge'
+        : widthOrPreset >= 220
+          ? 'large'
+          : 'standard';
+  const presetCfg = WORLD_SIZE_PRESETS[sizePreset];
+  const width = typeof widthOrPreset === 'string' ? presetCfg.width : widthOrPreset;
+  const height = typeof widthOrPreset === 'string' ? presetCfg.height : heightArg;
+
   const seed = normalizeWorldSeed(seedInput);
   const seedHash = hashSeedString(seed);
   const rng = new SeededRng(seedHash);
@@ -82,7 +102,7 @@ export function generateWorldBlueprint(
   waterBodies.push(campPond);
 
   // 1b. Procedural Highland Ocean Coastline bordering one outer edge of the valley
-  const oceanBody = makeOceanWaterBody(rng, cx, cy, seedHash);
+  const oceanBody = makeOceanWaterBody(rng, cx, cy, seedHash, presetCfg.halfSpanX, presetCfg.halfSpanY);
   const ocean = oceanBody.ocean!;
   waterBodies.push(oceanBody);
 
@@ -96,16 +116,45 @@ export function generateWorldBlueprint(
   };
 
   const placedAnchors: Array<{ tx: number; ty: number; radius: number }> = [
-    { tx: cx, ty: cy, radius: 19.5 },
-    { tx: campPond.centerTx, ty: campPond.centerTy, radius: campPond.boundRadius + 3.0 },
-    { tx: ocean.villageCoveTx, ty: ocean.villageCoveTy, radius: 8.5 },
+    { tx: cx, ty: cy, radius: 20.5 },
+    { tx: campPond.centerTx, ty: campPond.centerTy, radius: campPond.boundRadius + 4.0 },
+    { tx: ocean.villageCoveTx, ty: ocean.villageCoveTy, radius: 9.5 },
   ];
 
-  const isInsidePlayableScreen = (tx: number, ty: number, marginX = 1980, marginY = 1010): boolean => {
+  const registerAnchor = (tx: number, ty: number, radius: number): void => {
+    placedAnchors.push({ tx, ty, radius });
+  };
+
+  const getAnchorClearance = (tx: number, ty: number, selfRadius: number): number => {
+    let minClear = Infinity;
+    for (const a of placedAnchors) {
+      const c = Math.hypot(tx - a.tx, ty - a.ty) - (a.radius + selfRadius);
+      if (c < minClear) minClear = c;
+    }
+    return minClear;
+  };
+
+  const defMarginX = presetCfg.maxRxScr + 80;
+  const defMarginY = presetCfg.maxRyScr + 40;
+  const isInsidePlayableScreen = (
+    tx: number,
+    ty: number,
+    marginX = defMarginX,
+    marginY = defMarginY,
+    oceanPadPx = 185,
+  ): boolean => {
     if (tx < 18 || ty < 18 || tx > width - 18 || ty > height - 18) return false;
     const { dxScr, dyScr } = tileToScreenOffset(cx, cy, tx, ty);
     if (Math.abs(dxScr) > marginX || Math.abs(dyScr) > marginY) return false;
-    return isSafeFromOcean(tx, ty, 115);
+    return isSafeFromOcean(tx, ty, oceanPadPx);
+  };
+
+  const isDryFromWaterBodies = (tx: number, ty: number, pad = 2.0): boolean => {
+    for (const wb of waterBodies) {
+      if (wb.kind === 'ocean') continue;
+      if (Math.hypot(tx - wb.centerTx, ty - wb.centerTy) < wb.boundRadius + pad) return false;
+    }
+    return true;
   };
 
   const placeInSector = (
@@ -116,39 +165,58 @@ export function generateWorldBlueprint(
     selfRadius: number,
     snapInt = false,
   ): { tx: number; ty: number; dxScr: number; dyScr: number } => {
-    const maxRxScr = 1900;
-    const maxRyScr = 970;
-    for (let attempt = 0; attempt < 95; attempt++) {
-      const spread = attempt < 50 ? angleSpread : Math.PI;
-      const angle = angleCenter + rng.range(-spread, spread);
+    const maxRxScr = presetCfg.maxRxScr;
+    const maxRyScr = presetCfg.maxRyScr;
+    // Pass 1: strict sector angle, water-free, full anchor clearance
+    for (let attempt = 0; attempt < 120; attempt++) {
+      const angle = angleCenter + rng.range(-angleSpread, angleSpread);
       const rNorm = rng.range(minNormR, maxNormR);
       const raw = screenOffsetToTile(cx, cy, Math.cos(angle) * maxRxScr * rNorm, Math.sin(angle) * maxRyScr * rNorm);
       const tx = snapInt ? Math.round(raw.tx) : roundHalf(raw.tx);
       const ty = snapInt ? Math.round(raw.ty) : roundHalf(raw.ty);
-      if (!isInsidePlayableScreen(tx, ty)) continue;
+      if (!isInsidePlayableScreen(tx, ty, defMarginX, defMarginY, 140 + selfRadius * 12)) continue;
+      if (!isDryFromWaterBodies(tx, ty, selfRadius * 0.35 + 1.5)) continue;
       if (placedAnchors.some((a) => Math.hypot(tx - a.tx, ty - a.ty) < a.radius + selfRadius)) continue;
       placedAnchors.push({ tx, ty, radius: selfRadius });
       const scr = tileToScreenOffset(cx, cy, tx, ty);
       return { tx, ty, dxScr: scr.dxScr, dyScr: scr.dyScr };
     }
-    const rNorm = (minNormR + maxNormR) * 0.5;
-    for (let fallback = 0; fallback < 12; fallback++) {
-      const a = angleCenter + (fallback * Math.PI * 2) / 12;
-      const raw = screenOffsetToTile(cx, cy, Math.cos(a) * 1400 * rNorm, Math.sin(a) * 760 * rNorm);
+    // Pass 2: full 360-degree ring with slight radial slack
+    for (let attempt = 0; attempt < 80; attempt++) {
+      const angle = angleCenter + rng.range(-Math.PI, Math.PI);
+      const rNorm = rng.range(Math.max(0.32, minNormR * 0.9), 0.9);
+      const raw = screenOffsetToTile(cx, cy, Math.cos(angle) * maxRxScr * rNorm, Math.sin(angle) * maxRyScr * rNorm);
       const tx = snapInt ? Math.round(raw.tx) : roundHalf(raw.tx);
       const ty = snapInt ? Math.round(raw.ty) : roundHalf(raw.ty);
-      if (isSafeFromOcean(tx, ty, 115)) {
-        placedAnchors.push({ tx, ty, radius: selfRadius });
-        const scr = tileToScreenOffset(cx, cy, tx, ty);
-        return { tx, ty, dxScr: scr.dxScr, dyScr: scr.dyScr };
+      if (!isInsidePlayableScreen(tx, ty, defMarginX, defMarginY, 140 + selfRadius * 12)) continue;
+      if (!isDryFromWaterBodies(tx, ty, 2.0)) continue;
+      if (placedAnchors.some((a) => Math.hypot(tx - a.tx, ty - a.ty) < a.radius + selfRadius * 0.9)) continue;
+      placedAnchors.push({ tx, ty, radius: selfRadius });
+      const scr = tileToScreenOffset(cx, cy, tx, ty);
+      return { tx, ty, dxScr: scr.dxScr, dyScr: scr.dyScr };
+    }
+    // Final deterministic grid-sweep maximizing minimum clearance across all anchors
+    let bestTx = cx + 32;
+    let bestTy = cy - 22;
+    let bestClear = -Infinity;
+    for (let gy = 20; gy <= height - 20; gy += 6) {
+      for (let gx = 20; gx <= width - 20; gx += 6) {
+        const tx = snapInt ? Math.round(gx) : roundHalf(gx);
+        const ty = snapInt ? Math.round(gy) : roundHalf(gy);
+        if (!isInsidePlayableScreen(tx, ty, defMarginX, defMarginY, 140 + selfRadius * 12)) continue;
+        if (!isDryFromWaterBodies(tx, ty, 2.0)) continue;
+        if (Math.hypot(tx - cx, ty - cy) < 20.5 + selfRadius) continue;
+        const clear = getAnchorClearance(tx, ty, selfRadius);
+        if (clear > bestClear) {
+          bestClear = clear;
+          bestTx = tx;
+          bestTy = ty;
+        }
       }
     }
-    const raw = screenOffsetToTile(cx, cy, 0, ocean.side === 'south' ? -520 : 0);
-    const tx = snapInt ? Math.round(raw.tx) : roundHalf(raw.tx);
-    const ty = snapInt ? Math.round(raw.ty) : roundHalf(raw.ty);
-    placedAnchors.push({ tx, ty, radius: selfRadius });
-    const scr = tileToScreenOffset(cx, cy, tx, ty);
-    return { tx, ty, dxScr: scr.dxScr, dyScr: scr.dyScr };
+    placedAnchors.push({ tx: bestTx, ty: bestTy, radius: selfRadius });
+    const scr = tileToScreenOffset(cx, cy, bestTx, bestTy);
+    return { tx: bestTx, ty: bestTy, dxScr: scr.dxScr, dyScr: scr.dyScr };
   };
 
   // 2. Outer-World Procedural Ponds & Highland Lakes
@@ -198,6 +266,9 @@ export function generateWorldBlueprint(
     const wName = isLake ? `${dir} Highland Lake` : `${dir} Woodland Pond`;
     const body = makeWaterBody(rng, `water-${wi + 1}`, wName, isLake ? 'lake' : 'pond', loc.tx, loc.ty, wScale);
     waterBodies.push(body);
+    if (body.boundRadius + 3.5 > estR + 2.5) {
+      registerAnchor(body.centerTx, body.centerTy, body.boundRadius + 3.5);
+    }
     pois.push({
       id: `poi-water-${wi + 1}`,
       name: wName,
@@ -254,8 +325,12 @@ export function generateWorldBlueprint(
   const enemySpawns: EnemySpawnSpec[] = [];
   const wildAnimalSpawns: import('./worldgen/types').WildAnimalSpawnSpec[] = [];
   const lootChests: LootChestSpec[] = [];
+  const captiveSpawns: CaptiveSpawnSpec[] = [];
   const caveEntrances: CaveEntranceSpec[] = [];
   const neighborCities: NeighborCitySpec[] = [];
+  const terraces: ElevationTerraceSpec[] = [];
+  const shrines: RecipeShrineSpec[] = [];
+  const wildWaystones: WildWaystoneSpec[] = [];
 
   const ctx: WorldGenContext = {
     seed,
@@ -264,6 +339,7 @@ export function generateWorldBlueprint(
     height,
     cx,
     cy,
+    sizePreset,
     rng,
     baseRotation,
     waterBodies,
@@ -283,10 +359,16 @@ export function generateWorldBlueprint(
     enemySpawns,
     wildAnimalSpawns,
     lootChests,
+    captiveSpawns,
     caveEntrances,
     neighborCities,
+    terraces,
+    shrines,
+    wildWaystones,
     isInsidePlayableScreen,
     placeInSector,
+    registerAnchor,
+    getAnchorClearance,
   };
 
   // Sections 3, 4, 4B, 5, 6 in exact deterministic RNG order!
@@ -301,6 +383,8 @@ export function generateWorldBlueprint(
   const zones = generateResourceAndWildlifeZones(ctx, ironRidge, timberGlade);
   generateCavesAndMountainRidges(ctx);
   generateWildLivestockGlades(ctx);
+  generateElevationTerraces(ctx);
+  generateExplorationFeatures(ctx);
   const { sanitizedEnemySpawns, safeCaptive } = generateDecorAndSanitizeSpawns(
     ctx,
     ironRidge,
@@ -309,11 +393,21 @@ export function generateWorldBlueprint(
     captiveTx,
     captiveTy,
   );
+  const elaraSpec: CaptiveSpawnSpec = {
+    id: 'villager-elara',
+    name: 'Elara',
+    tx: safeCaptive.tx,
+    ty: safeCaptive.ty,
+    gender: 'female',
+    traitId: 'green_thumb',
+  };
+  const allCaptives: CaptiveSpawnSpec[] = [elaraSpec, ...captiveSpawns];
 
   return {
     seed,
     seedHash,
     genVersion: WORLD_GEN_VERSION,
+    sizePreset,
     width,
     height,
     centerTx: cx,
@@ -338,9 +432,13 @@ export function generateWorldBlueprint(
     enemySpawns: sanitizedEnemySpawns,
     wildAnimalSpawns,
     lootChests,
-    captiveSpawn: { id: 'villager-elara', name: 'Elara', tx: safeCaptive.tx, ty: safeCaptive.ty },
+    captiveSpawn: elaraSpec,
+    captiveSpawns: allCaptives,
     caveEntrances,
     neighborCities,
+    terraces,
+    shrines,
+    wildWaystones,
     pois,
   };
 }

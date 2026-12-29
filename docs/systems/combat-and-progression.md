@@ -36,7 +36,9 @@
 ## 4. Farming & Crops (`src/sim/farming.ts`)
 - **Garden Hoe**: Freeform tilling on open grass/moss into 2:1 isometric soil beds (reversible when empty; blocks building placement until cleared).
 - **Watering Can**: Refillable at any procedural pond/lake shore (`12` charges); wet soil grows `~2.2×` faster. **Rain weather** auto-waters every farm tile.
-- **Starter Crops & Winter Dormancy**: **Highland Turnip**, **Golden Wheat**, **Wild Carrot** — `4` growth stages (`Seeded → Sprout → Growing → Mature`). Pressing **`E`** harvests produce + `1–2` replacement seeds. Crops safely **pause growth in Winter** instead of dying.
+- **Starter & Seasonal Crops (`src/sim/farming.ts`)**: **Highland Turnip** (`Spring +25%`), **Golden Wheat** (`Summer +25%`), **Wild Carrot** (`Autumn +25%`), **Highland Sun Melon** (`Summer +45%`), **Autumn Pumpkin** (`Autumn +50%`), and winter-hardy **Winter Frostroot** (`Winter +40%`, **grows right through Winter!**) — `4` growth stages (`Seeded → Sprout → Growing → Mature`). Pressing **`E`** harvests produce + `1–2` replacement seeds. Standard crops safely pause in Winter; per-plot growth scales with nearby **Wooden Beehive** pollination (`+20%` per hive, max `+40%`).
+- **Orchards & Beekeeping (`src/sim/exploration.ts`)**: Harvest **Highland Apples** & **Golden Pears** from wild or planted (`apple_sapling`/`pear_sapling`) orchard trees (`[E]`, `90s` regrowth, paused in Winter). Build **Wooden Beehives** (`beehive`, `1×1`) to collect **Wild Highland Honey** (up to `3` jars, hibernates in Winter) and pollinate nearby crops/orchards.
+- **Expanded Boss & Shrine Gear**: **Ironfang Warlord** (`dread_warlord`, `260 HP`, `26 ATK`, `320 XP`), **Runic Highland Blade** (`runic_blade`, `28 ATK`, Forge recipe unlocked at Runeblade Monolith), **Frostroot Elixir** (`+100 HP` / T3 panacea), **Honey-Glazed Feast** (`+110 HP`), and **Spiced Apple Cider** (`+48 HP`).
 
 ## 5. Interactive World Map (`src/sim/worldMapState.ts`, `src/ui/mapUi.ts`)
 - **`M` World Map Modal** (clean main HUD, no permanent corner minimap), screen-aligned isometric directions (`W/A/S/D`).

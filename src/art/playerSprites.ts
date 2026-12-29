@@ -4,7 +4,7 @@ import { RgbaGrid } from './rgbaGrid.ts';
 import type { RawImageAtlas } from './spriteLoader.ts';
 
 export type FacingDir = 'SE' | 'SW' | 'NE' | 'NW';
-export type PlayerAnimState = 'idle' | 'walk' | 'run' | 'attack' | 'tool' | 'dodge';
+export type PlayerAnimState = 'idle' | 'walk' | 'run' | 'attack' | 'tool' | 'dodge' | 'parry' | 'fish' | 'ride' | 'row';
 
 export const PLAYER_CELL_SIZE = 80;
 export const PLAYER_ANCHOR_X = 40 / 80;
@@ -18,6 +18,10 @@ export interface PlayerTextureSet {
   attack: Record<FacingDir, Texture[]>;
   tool: Record<FacingDir, Texture[]>;
   dodge: Record<FacingDir, Texture[]>;
+  parry: Record<FacingDir, Texture[]>;
+  fish: Record<FacingDir, Texture[]>;
+  ride: Record<FacingDir, Texture[]>;
+  row: Record<FacingDir, Texture[]>;
 }
 
 export interface WarpPose {
@@ -42,7 +46,26 @@ export interface WarpPose {
   /** Hide resting hip sword during active weapon/tool swings */
   hideHipSword?: boolean;
   /** Action VFX overlay */
-  action?: 'none' | 'sword_0' | 'sword_1' | 'sword_2' | 'sword_3' | 'tool_0' | 'tool_1' | 'tool_2' | 'tool_3' | 'dodge_1' | 'dodge_2';
+  action?:
+    | 'none'
+    | 'sword_0'
+    | 'sword_1'
+    | 'sword_2'
+    | 'sword_3'
+    | 'tool_0'
+    | 'tool_1'
+    | 'tool_2'
+    | 'tool_3'
+    | 'dodge_1'
+    | 'dodge_2'
+    | 'parry_0'
+    | 'parry_1'
+    | 'fish_0'
+    | 'fish_1'
+    | 'fish_2'
+    | 'fish_3'
+    | 'row_0'
+    | 'row_1';
   shadowRx?: number;
   shadowAlpha?: number;
 }
@@ -210,6 +233,41 @@ export function warpRealHeroGrid(
     } else {
       drawAxe(handX, handY + 1, handX + 10, handY + 6, 1, 1);
     }
+  } else if (pose.action === 'parry_0' || pose.action === 'parry_1') {
+    // Braced defensive cross-chest sword guard
+    const lift = pose.action === 'parry_1' ? -1 : 0;
+    const gx = handX - 2;
+    const gy = handY - 2 + lift;
+    const tx = handX - 11;
+    const ty = handY - 19 + lift;
+    body.line(gx, gy - 1, tx, ty - 1, PALETTE.ink);
+    body.line(gx, gy + 1, tx, ty + 1, PALETTE.ink);
+    body.line(gx - 1, gy, tx - 1, ty, PALETTE.ink);
+    body.line(gx + 1, gy, tx + 1, ty, PALETTE.ink);
+    body.line(gx, gy, tx, ty, pose.action === 'parry_1' ? PALETTE.ivory : PALETTE.plasterLight);
+    body.rect(gx - 3, gy - 1, 6, 3, PALETTE.amberBase);
+  } else if (pose.action && pose.action.startsWith('fish_')) {
+    // Carved ash fishing rod extending out with gentle tip flex
+    const ff = parseInt(pose.action.slice(5), 10);
+    const flexY = ff === 1 ? -1 : ff === 2 ? 1.5 : ff === 3 ? 0.5 : 0;
+    const rx0 = handX - 1;
+    const ry0 = handY;
+    const rx1 = handX + 20;
+    const ry1 = handY - 16 + Math.round(flexY * 2);
+    body.line(rx0, ry0 - 1, rx1, ry1 - 1, PALETTE.ink);
+    body.line(rx0, ry0 + 1, rx1, ry1 + 1, PALETTE.ink);
+    body.line(rx0, ry0, rx1, ry1, PALETTE.woodLight);
+    body.px(rx1, ry1, PALETTE.amberBase);
+  } else if (pose.action === 'row_0' || pose.action === 'row_1') {
+    // Seated wooden oar handle sweeping rhythmically
+    const sweep = pose.action === 'row_0' ? -4 : 5;
+    const ox0 = handX - 2;
+    const oy0 = handY + 1;
+    const ox1 = handX + 10 + sweep;
+    const oy1 = handY + 10;
+    body.line(ox0, oy0 - 1, ox1, oy1 - 1, PALETTE.ink);
+    body.line(ox0, oy0 + 1, ox1, oy1 + 1, PALETTE.ink);
+    body.line(ox0, oy0, ox1, oy1, PALETTE.woodLight);
   }
 
   // Compose final 80x80 frame: grounded shadow + cohesive warped hero + translucent slash/dodge VFX!
@@ -306,6 +364,36 @@ export const REAL_HERO_POSES = {
     wp({ shiftX: 4, bobY: 1, torsoSquash: 1, leanX: 3, leftFootX: -4, leftFootY: -1, rightFootX: 4, rightFootY: -1, shadowRx: 11.5, shadowAlpha: 0.28, action: 'dodge_2' }),
     wp({ shiftX: 1, bobY: 1, leanX: 1, leftFootX: -2, rightFootX: 2, shadowRx: 12.5 }),
   ],
+
+  // 2-frame braced sword parry stance
+  parry: [
+    wp({ bobY: 1, torsoSquash: 1, leanX: -1, leftFootX: -2, rightFootX: 2, hideHipSword: true, action: 'parry_0' }),
+    wp({ bobY: 1, torsoSquash: 1, leanX: -1.5, leftFootX: -2, rightFootX: 2, hideHipSword: true, action: 'parry_1' }),
+  ],
+
+  // 4-frame planted fishing rod stance
+  fish: [
+    wp({ bobY: 0, hideHipSword: true, action: 'fish_0' }),
+    wp({ bobY: 0, torsoSquash: 1, hideHipSword: true, action: 'fish_1' }),
+    wp({ bobY: 1, torsoSquash: 1, leanX: 0.5, hideHipSword: true, action: 'fish_2' }),
+    wp({ bobY: 0, hideHipSword: true, action: 'fish_3' }),
+  ],
+
+  // 4-frame astride-saddle riding posture
+  ride: [
+    wp({ bobY: 2, torsoSquash: 1, leftFootX: -3.5, leftFootY: -4, rightFootX: 3.5, rightFootY: -4, shadowAlpha: 0.14 }),
+    wp({ bobY: 1, torsoSquash: 1, leanX: 1, leftFootX: -3.5, leftFootY: -4, rightFootX: 3.5, rightFootY: -4, shadowAlpha: 0.14 }),
+    wp({ bobY: 2.5, torsoSquash: 1, leanX: 0.5, leftFootX: -3.5, leftFootY: -4, rightFootX: 3.5, rightFootY: -4, shadowAlpha: 0.14 }),
+    wp({ bobY: 1, torsoSquash: 1, leftFootX: -3.5, leftFootY: -4, rightFootX: 3.5, rightFootY: -4, shadowAlpha: 0.14 }),
+  ],
+
+  // 4-frame seated rowboat rowing cadence
+  row: [
+    wp({ bobY: 3, torsoSquash: 1, leanX: -1, leftFootX: -2, leftFootY: -6, rightFootX: 2, rightFootY: -6, shadowAlpha: 0.08, action: 'row_0' }),
+    wp({ bobY: 3, torsoSquash: 1, leanX: 1.5, leftFootX: -2, leftFootY: -6, rightFootX: 2, rightFootY: -6, shadowAlpha: 0.08, action: 'row_1' }),
+    wp({ bobY: 3.5, torsoSquash: 1, leanX: 0.5, leftFootX: -2, leftFootY: -6, rightFootX: 2, rightFootY: -6, shadowAlpha: 0.08, action: 'row_1' }),
+    wp({ bobY: 3, torsoSquash: 1, leanX: -0.5, leftFootX: -2, leftFootY: -6, rightFootX: 2, rightFootY: -6, shadowAlpha: 0.08, action: 'row_0' }),
+  ],
 };
 
 function imageToRgba(img: HTMLImageElement): Uint8ClampedArray {
@@ -331,6 +419,10 @@ export function buildPlayerTextures(atlas: RawImageAtlas): PlayerTextureSet {
     attack: REAL_HERO_POSES.attack.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
     tool: REAL_HERO_POSES.tool.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
     dodge: REAL_HERO_POSES.dodge.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
+    parry: REAL_HERO_POSES.parry.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
+    fish: REAL_HERO_POSES.fish.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
+    ride: REAL_HERO_POSES.ride.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
+    row: REAL_HERO_POSES.row.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
   });
 
   const se = buildDir(seData, atlas.heroSE.width, atlas.heroSE.height, 'SE', false);
@@ -346,5 +438,9 @@ export function buildPlayerTextures(atlas: RawImageAtlas): PlayerTextureSet {
     attack: { SE: se.attack, SW: sw.attack, NE: ne.attack, NW: nw.attack },
     tool: { SE: se.tool, SW: sw.tool, NE: ne.tool, NW: nw.tool },
     dodge: { SE: se.dodge, SW: sw.dodge, NE: ne.dodge, NW: nw.dodge },
+    parry: { SE: se.parry, SW: sw.parry, NE: ne.parry, NW: nw.parry },
+    fish: { SE: se.fish, SW: sw.fish, NE: ne.fish, NW: nw.fish },
+    ride: { SE: se.ride, SW: sw.ride, NE: ne.ride, NW: nw.ride },
+    row: { SE: se.row, SW: sw.row, NE: ne.row, NW: nw.row },
   };
 }

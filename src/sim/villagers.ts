@@ -14,6 +14,7 @@ import {
 } from './buildings';
 import type { DiplomacyManager, EscortVillagerInfo } from './diplomacy';
 import type { EnemyInstance, EnemyManager } from './enemies';
+import type { NavPathOptions } from './pathfinding';
 import { getCropStage, type FarmManager } from './farming';
 import {
   CHILD_MENTORSHIP_XP_AMOUNT,
@@ -61,9 +62,9 @@ import { TOWN_CENTER_TX, TOWN_CENTER_TY } from './storage';
 export type VillagerGender = 'female' | 'male';
 export type VillagerLifeStage = 'baby' | 'child' | 'teenager' | 'adult';
 export type VillagerTraitId = 'sturdy_mason' | 'green_thumb' | 'keen_forester' | 'gentle_hands' | 'stalwart_heart';
-export type TownTaskCategory = 'build' | 'heal' | 'farm' | 'livestock' | 'trade' | 'fish' | 'gather' | 'mine' | 'guard';
+export type TownTaskCategory = 'build' | 'heal' | 'farm' | 'livestock' | 'trade' | 'fish' | 'gather' | 'mine' | 'scout' | 'guard';
 export type VillagerRoleId = Exclude<TownTaskCategory, 'heal'> | 'healer';
-export type VillagerDuty = 'civilian' | 'healer' | 'rancher' | 'trader' | 'fisher' | 'guard' | 'soldier';
+export type VillagerDuty = 'civilian' | 'scout' | 'healer' | 'rancher' | 'trader' | 'fisher' | 'guard' | 'soldier';
 export type TaskPriority = 'high' | 'normal' | 'off';
 export type VillagerStatus = 'captive' | 'visiting' | 'resident';
 
@@ -122,6 +123,11 @@ export const VILLAGER_DUTY_META: Record<VillagerDuty, VillagerDutyDef> = {
     label: 'Civilian',
     description: 'Works Town Task Board chores (Build, Farm, Livestock, Gather, Mine). Stats come from traits, experience & equipped gear.',
   },
+  scout: {
+    id: 'scout',
+    label: 'Scout',
+    description: 'Explores uncharted Fog of War along frontier highways, revealing landmarks, caves & neighboring cities for trade.',
+  },
   healer: {
     id: 'healer',
     label: 'Healer',
@@ -178,6 +184,8 @@ export type VillagerActivityKind =
   | 'trade_escort'
   | 'gather_work'
   | 'gather_return'
+  | 'scout_explore'
+  | 'scout_return'
   | 'cave_travel_to'
   | 'cave_mine_inside'
   | 'cave_return'
@@ -297,6 +305,12 @@ export const TOWN_TASK_LIST: readonly TownTaskMeta[] = [
     description: 'Travel to claimed Permanent Cave Ore Seams, mine rare ores, and haul them back to Town Chests.',
   },
   {
+    id: 'scout',
+    name: 'Frontier Scouting',
+    shortName: 'Scout',
+    description: 'Explore uncharted Fog of War to uncover caves, lakes & neighboring cities so trade routes can open.',
+  },
+  {
     id: 'guard',
     name: 'Village Guard',
     shortName: 'Guard',
@@ -306,6 +320,25 @@ export const TOWN_TASK_LIST: readonly TownTaskMeta[] = [
 
 export const ROLE_RANK_NAMES = ['Novice', 'Apprentice', 'Journeyman', 'Master'] as const;
 export const ROLE_XP_THRESHOLDS = [0, 30, 80, 160] as const;
+
+export interface ScoutPerks {
+  level: number;
+  rankName: string;
+  speedMult: number;
+  visionRadius: number;
+}
+
+/** Computes live Town Scout perks from `roleSkills.scout` XP (`Novice → Master`). */
+export function getScoutPerks(scoutXp: number): ScoutPerks {
+  const { level, rankName } = getRoleLevel(scoutXp);
+  const rankBonus = Math.max(0, Math.min(3, level - 1));
+  return {
+    level,
+    rankName,
+    speedMult: 1.08 + rankBonus * 0.08,
+    visionRadius: 6.8 + rankBonus * 1.2,
+  };
+}
 
 export interface TraderPerks {
   level: number;
@@ -359,6 +392,7 @@ export interface VillagerRoleSkills {
   fish: number;
   gather: number;
   mine: number;
+  scout: number;
   guard: number;
   healer: number;
 }
@@ -409,6 +443,8 @@ export interface VillagerRecord {
   immunityTimerSec: number;
   // Transient runtime AI fields
   mentorshipTimerSec: number;
+  scoutRevealTimerSec?: number;
+  scoutLegCount?: number;
   activity: VillagerActivityKind;
   taskLabel: string;
   targetTx: number;
@@ -432,6 +468,16 @@ export interface VillagerRecord {
   walkPhase: number;
   hitFlashTimer: number;
   attackCooldown: number;
+  // Transient A* navigation state
+  navPath: Array<{ tx: number; ty: number }> | null;
+  navGoalTx: number;
+  navGoalTy: number;
+  navVersion: number;
+  navAgeSec: number;
+  stuckTimerSec: number;
+  lastCheckTx: number;
+  lastCheckTy: number;
+  steerSide: number;
   /** Temporary Allied Vanguard reinforcements (excluded from housing beds & saves) */
   temporaryAllyTimer?: number;
 }
@@ -530,6 +576,11 @@ export interface VillagerSettlementPerks {
   playerTx?: number;
   playerTy?: number;
   playerOnOverworld?: boolean;
+  findPath?: (startTx: number, startTy: number, goalTx: number, goalTy: number, opts?: NavPathOptions) => Array<{ tx: number; ty: number }>;
+  hasLineOfSight?: (x0: number, y0: number, x1: number, y1: number, allowPlayerGates?: boolean) => boolean;
+  getNavVersion?: () => number;
+  pickUnexploredScoutTarget?: (fromTx: number, fromTy: number) => { tx: number; ty: number } | null;
+  onScoutReveal?: (tx: number, ty: number, radius: number, scoutName: string) => number;
   findNearestFishingSpot?: (
     fromTx: number,
     fromTy: number,
@@ -634,6 +685,7 @@ export class VillagerManager {
     fish: 'normal',
     gather: 'normal',
     mine: 'high',
+    scout: 'off',
     guard: 'normal',
   };
   private claimedCaveSeams: ClaimedCaveSeam[] = [];
@@ -646,9 +698,23 @@ export class VillagerManager {
   private contagionTimerSec = 24;
   private gatherSpotCursor = 0;
   private listeners = new Set<() => void>();
+  private activeNav: {
+    findPath?: VillagerSettlementPerks['findPath'];
+    hasLineOfSight?: VillagerSettlementPerks['hasLineOfSight'];
+    getNavVersion?: VillagerSettlementPerks['getNavVersion'];
+  } = {};
 
   private captiveSpawnTx = CAPTIVE_CAMP_TX;
   private captiveSpawnTy = CAPTIVE_CAMP_TY;
+  private extraCaptiveSpawns: Array<{
+    id: string;
+    name: string;
+    tx: number;
+    ty: number;
+    gender?: 'male' | 'female';
+    traitId?: string;
+    starterWeapon?: ItemId;
+  }> = [];
 
   constructor(captiveSpawn?: { tx: number; ty: number }) {
     if (captiveSpawn) {
@@ -670,6 +736,74 @@ export class VillagerManager {
   setCaptiveSpawn(tx: number, ty: number): void {
     this.captiveSpawnTx = tx;
     this.captiveSpawnTy = ty;
+  }
+
+  setCaptiveSpawns(
+    spawns: ReadonlyArray<{
+      id: string;
+      name: string;
+      tx: number;
+      ty: number;
+      gender?: 'male' | 'female';
+      traitId?: string;
+      starterWeapon?: ItemId;
+    }>,
+  ): void {
+    const elara = spawns.find((s) => s.id === 'villager-elara');
+    if (elara) {
+      this.captiveSpawnTx = elara.tx;
+      this.captiveSpawnTy = elara.ty;
+    }
+    this.extraCaptiveSpawns = spawns.filter((s) => s.id !== 'villager-elara').map((s) => ({ ...s }));
+  }
+
+  /** Adds any newly generated world captives (Bram/Freya) missing from a legacy save */
+  ensureWorldCaptivesPresent(): void {
+    for (const c of this.extraCaptiveSpawns) {
+      if (this.villagers.some((v) => v.id === c.id)) continue;
+      this.villagers.push(this.buildExtraCaptiveRecord(c));
+    }
+    this.emit();
+  }
+
+  private buildExtraCaptiveRecord(c: {
+    id: string;
+    name: string;
+    tx: number;
+    ty: number;
+    gender?: 'male' | 'female';
+    traitId?: string;
+    starterWeapon?: ItemId;
+  }): VillagerRecord {
+    const isFreya = c.id === 'villager-freya';
+    const trait =
+      c.traitId && c.traitId in VILLAGER_TRAITS
+        ? (c.traitId as VillagerTraitId)
+        : isFreya
+          ? 'stalwart_heart'
+          : 'sturdy_mason';
+    return this.createRecord({
+      id: c.id,
+      name: c.name,
+      gender: c.gender ?? (isFreya ? 'female' : 'male'),
+      lifeStage: 'adult',
+      trait,
+      status: 'captive',
+      homeBuildingId: null,
+      tx: c.tx,
+      ty: c.ty,
+      facing: 'SW',
+      hp: VILLAGER_BASE_MAX_HP,
+      maxHp: VILLAGER_BASE_MAX_HP,
+      friendship: 12,
+      giftsReceived: 0,
+      rescuedFromWild: true,
+      tintHex: isFreya ? 0xf2deda : 0xe4ecd8,
+      equipment: { weapon: c.starterWeapon ?? null, armor: null },
+      roleSkills: isFreya
+        ? { build: 0, farm: 0, livestock: 0, trade: 0, fish: 0, gather: 5, mine: 0, scout: 20, guard: 25, healer: 0 }
+        : { build: 25, farm: 20, livestock: 5, trade: 0, fish: 0, gather: 10, mine: 10, scout: 0, guard: 0, healer: 0 },
+    });
   }
 
   registerClaimedCaveSeam(seam: ClaimedCaveSeam): boolean {
@@ -700,6 +834,7 @@ export class VillagerManager {
       fish: 'normal',
       gather: 'normal',
       mine: 'high',
+      scout: 'off',
       guard: 'normal',
     };
     this.nextRecruitIndex = 0;
@@ -731,9 +866,12 @@ export class VillagerManager {
         rescuedFromWild: true,
         tintHex: 0xffffff,
         equipment: { weapon: null, armor: null },
-        roleSkills: { build: 0, farm: 10, livestock: 10, trade: 0, fish: 0, gather: 5, mine: 0, guard: 0, healer: 35 },
+        roleSkills: { build: 0, farm: 10, livestock: 10, trade: 0, fish: 0, gather: 5, mine: 0, scout: 0, guard: 0, healer: 35 },
       }),
     );
+    for (const c of this.extraCaptiveSpawns) {
+      this.villagers.push(this.buildExtraCaptiveRecord(c));
+    }
     this.emit();
   }
 
@@ -744,7 +882,8 @@ export class VillagerManager {
       s.duty === 'rancher' ||
       s.duty === 'trader' ||
       s.duty === 'fisher' ||
-      s.duty === 'healer'
+      s.duty === 'healer' ||
+      s.duty === 'scout'
         ? s.duty
         : 'civilian';
     const equipment: VillagerEquipment = {
@@ -759,6 +898,7 @@ export class VillagerManager {
       fish: s.roleSkills?.fish ?? 0,
       gather: s.roleSkills?.gather ?? 0,
       mine: s.roleSkills?.mine ?? 0,
+      scout: s.roleSkills?.scout ?? 0,
       guard: s.roleSkills?.guard ?? 0,
       healer: s.roleSkills?.healer ?? 0,
     };
@@ -806,7 +946,9 @@ export class VillagerManager {
                       ? 'Market & Caravan Duty'
                       : duty === 'fisher'
                         ? 'Fishing at the Water'
-                        : 'Resting at Camp',
+                        : duty === 'scout'
+                          ? 'Scouting the Frontier'
+                          : 'Resting at Camp',
       targetTx: s.tx,
       targetTy: s.ty,
       targetBuildingId: null,
@@ -828,6 +970,15 @@ export class VillagerManager {
       walkPhase: 0,
       hitFlashTimer: 0,
       attackCooldown: 0,
+      navPath: null,
+      navGoalTx: s.tx,
+      navGoalTy: s.ty,
+      navVersion: -1,
+      navAgeSec: 0,
+      stuckTimerSec: 0,
+      lastCheckTx: s.tx,
+      lastCheckTy: s.ty,
+      steerSide: 1,
     };
   }
 
@@ -967,6 +1118,7 @@ export class VillagerManager {
 
   getDutyCounts(): {
     civilians: number;
+    scouts: number;
     healers: number;
     ranchers: number;
     traders: number;
@@ -975,6 +1127,7 @@ export class VillagerManager {
     soldiers: number;
   } {
     let civilians = 0;
+    let scouts = 0;
     let healers = 0;
     let ranchers = 0;
     let traders = 0;
@@ -988,9 +1141,10 @@ export class VillagerManager {
       else if (v.duty === 'rancher') ranchers++;
       else if (v.duty === 'trader') traders++;
       else if (v.duty === 'fisher') fishers++;
+      else if (v.duty === 'scout') scouts++;
       else civilians++;
     }
-    return { civilians, healers, ranchers, traders, fishers, guards, soldiers };
+    return { civilians, scouts, healers, ranchers, traders, fishers, guards, soldiers };
   }
 
   getSickOrWoundedResidents(): VillagerRecord[] {
@@ -1123,6 +1277,11 @@ export class VillagerManager {
     } else if (duty === 'fisher') {
       v.activity = 'idle';
       v.taskLabel = 'Heading to Fish';
+      v.idleTimer = 0.2;
+    } else if (duty === 'scout') {
+      v.activity = 'idle';
+      v.scoutLegCount = 0;
+      v.taskLabel = 'Preparing to Scout';
       v.idleTimer = 0.2;
     } else if (v.activity === 'idle') {
       v.taskLabel = 'Resting at Camp';
@@ -1496,7 +1655,7 @@ export class VillagerManager {
       parentIds: [LOCAL_PLAYER_SPOUSE_ID, spouse.id],
       mentorshipFocus: defaultFocus,
       ageSec: 0,
-      roleSkills: { build: 0, farm: 0, livestock: 0, trade: 0, fish: 0, gather: 0, mine: 0, guard: 0, healer: 0 },
+      roleSkills: { build: 0, farm: 0, livestock: 0, trade: 0, fish: 0, gather: 0, mine: 0, scout: 0, guard: 0, healer: 0 },
     });
     child.taskLabel = 'Infant at Home';
     this.villagers.push(child);
@@ -1698,7 +1857,7 @@ export class VillagerManager {
       spouseId: null,
       parentIds: [a.id, b.id],
       ageSec: 0,
-      roleSkills: { build: 0, farm: 0, livestock: 0, trade: 0, fish: 0, gather: 0, mine: 0, guard: 0, healer: 0 },
+      roleSkills: { build: 0, farm: 0, livestock: 0, trade: 0, fish: 0, gather: 0, mine: 0, scout: 0, guard: 0, healer: 0 },
     });
     child.taskLabel = 'Infant at Home';
     this.villagers.push(child);
@@ -1968,27 +2127,125 @@ export class VillagerManager {
     resolveMove: (x: number, y: number, fromX?: number, fromY?: number) => { x: number; y: number },
     isOnRoad?: (tx: number, ty: number) => boolean,
   ): boolean {
-    const dx = tx - v.tx;
-    const dy = ty - v.ty;
-    const dist = Math.hypot(dx, dy);
-    if (dist <= 0.16) {
+    const dxGoal = tx - v.tx;
+    const dyGoal = ty - v.ty;
+    const distGoal = Math.hypot(dxGoal, dyGoal);
+    if (distGoal <= 0.22) {
+      v.navPath = null;
+      v.stuckTimerSec = 0;
       return true;
     }
+
     const roadMult = isOnRoad?.(v.tx, v.ty) ? 1.3 : 1.0;
     const ailmentSpd = v.ailment ? AILMENT_DEFS[v.ailment.kind].moveSpeedMult : 1.0;
-    const step = Math.min(dist, speed * roadMult * ailmentSpd * dt);
-    const nx = v.tx + (dx / dist) * step;
-    const ny = v.ty + (dy / dist) * step;
+    const effSpeed = speed * roadMult * ailmentSpd;
+
+    let stepTargetTx = tx;
+    let stepTargetTy = ty;
+
+    const { findPath, hasLineOfSight, getNavVersion } = this.activeNav;
+    const needPath =
+      Boolean(findPath) &&
+      (distGoal >= 1.8 || (hasLineOfSight ? !hasLineOfSight(v.tx, v.ty, tx, ty, true) : false));
+
+    if (needPath && findPath) {
+      const curVer = getNavVersion?.() ?? 0;
+      v.navAgeSec += dt;
+      const goalMoved = Math.hypot(tx - v.navGoalTx, ty - v.navGoalTy) > 1.0;
+      if (
+        !v.navPath ||
+        v.navPath.length === 0 ||
+        goalMoved ||
+        v.navVersion !== curVer ||
+        v.navAgeSec > 3.5
+      ) {
+        const computed = findPath(v.tx, v.ty, tx, ty, {
+          allowPlayerGates: true,
+          preferRoads: distGoal > 12,
+          maxNodes: 2400,
+        });
+        v.navPath = computed.length > 0 ? computed : null;
+        v.navGoalTx = tx;
+        v.navGoalTy = ty;
+        v.navVersion = curVer;
+        v.navAgeSec = 0;
+      }
+
+      if (v.navPath && v.navPath.length > 0) {
+        while (
+          v.navPath.length > 1 &&
+          Math.hypot(v.navPath[0].tx - v.tx, v.navPath[0].ty - v.ty) <= 0.48
+        ) {
+          v.navPath.shift();
+        }
+        const wp = v.navPath[0];
+        if (wp) {
+          stepTargetTx = wp.tx;
+          stepTargetTy = wp.ty;
+        }
+      }
+    } else if (v.navPath) {
+      v.navPath = null;
+    }
+
+    const dx = stepTargetTx - v.tx;
+    const dy = stepTargetTy - v.ty;
+    const dist = Math.hypot(dx, dy);
+    if (dist <= 0.001) return distGoal <= 0.35;
+
+    const dirX = dx / dist;
+    const dirY = dy / dist;
+    const step = Math.min(dist, effSpeed * dt);
+    const nx = v.tx + dirX * step;
+    const ny = v.ty + dirY * step;
     const resolved = resolveMove(nx, ny, v.tx, v.ty);
-    v.tx = resolved.x;
-    v.ty = resolved.y;
+    const movedDist = Math.hypot(resolved.x - v.tx, resolved.y - v.ty);
+
+    // If blocked against an obstacle mid-step, gently steer along the tangent & trigger repath next tick!
+    if (step > 0.004 && movedDist < step * 0.42 && distGoal > 0.85) {
+      const tangX = -dirY * v.steerSide;
+      const tangY = dirX * v.steerSide;
+      const slideRes = resolveMove(v.tx + tangX * step, v.ty + tangY * step, v.tx, v.ty);
+      if (Math.hypot(slideRes.x - v.tx, slideRes.y - v.ty) > movedDist + 0.002) {
+        v.tx = slideRes.x;
+        v.ty = slideRes.y;
+      } else {
+        v.steerSide *= -1;
+        v.tx = resolved.x;
+        v.ty = resolved.y;
+      }
+      v.navPath = null;
+    } else {
+      v.tx = resolved.x;
+      v.ty = resolved.y;
+    }
+
+    // Periodic progress check catches subtle back-and-forth stalls
+    v.stuckTimerSec += dt;
+    if (v.stuckTimerSec >= 0.4) {
+      const progress = Math.hypot(v.tx - v.lastCheckTx, v.ty - v.lastCheckTy);
+      v.lastCheckTx = v.tx;
+      v.lastCheckTy = v.ty;
+      v.stuckTimerSec = 0;
+      if (progress < 0.12 && distGoal > 0.9) {
+        v.navPath = null;
+        v.steerSide *= -1;
+      }
+    }
+
     v.walkPhase += dt * 9.5;
     v.facing = facingFromDelta(dx, dy);
-    // If blocked by an obstacle very close to target, treat as reached so villagers never get permanently stuck
-    if (Math.hypot(resolved.x - nx, resolved.y - ny) > 0.08 && dist < 1.35) {
+
+    // Arrival forgiveness only when very close to the actual goal collider itself
+    if (Math.hypot(resolved.x - nx, resolved.y - ny) > 0.08 && distGoal < 0.85) {
+      v.navPath = null;
       return true;
     }
-    return dist <= 0.28;
+    if (distGoal <= 0.28) {
+      v.navPath = null;
+      return true;
+    }
+    return false;
   }
 
   /** Applies lethal raid damage to a resident villager (permanent death at 0 HP; mitigated by equipped armor defense). */
@@ -2065,7 +2322,7 @@ export class VillagerManager {
         tintHex: bannerTintHex,
         duty: 'soldier',
         equipment: { weapon: 'iron_sword', armor: 'soldier_iron_armor' },
-        roleSkills: { build: 0, farm: 0, livestock: 0, trade: 0, fish: 0, gather: 0, mine: 0, guard: 120, healer: 0 },
+        roleSkills: { build: 0, farm: 0, livestock: 0, trade: 0, fish: 0, gather: 0, mine: 0, scout: 0, guard: 120, healer: 0 },
       });
       guard.temporaryAllyTimer = 95;
       guard.taskLabel = `Allied Vanguard (${cityName})`;
@@ -2119,6 +2376,11 @@ export class VillagerManager {
     const donkeyHaulBonus = livestock?.getTownHaulBonus() ?? 0;
     const infirmaries = getActiveInfirmaryBuildings(buildings);
     const infStats = getInfirmaryStats(buildings);
+    this.activeNav = {
+      findPath: settlementPerks?.findPath,
+      hasLineOfSight: settlementPerks?.hasLineOfSight,
+      getNavVersion: settlementPerks?.getNavVersion,
+    };
     const moveOnRoad = (
       v: VillagerRecord,
       tx: number,
@@ -2321,6 +2583,7 @@ export class VillagerManager {
             fish: 0,
             gather: tpl.trait === 'keen_forester' ? 20 : 0,
             mine: 0,
+            scout: 0,
             guard: tpl.trait === 'stalwart_heart' ? 20 : 0,
             healer: tpl.trait === 'gentle_hands' ? 20 : 0,
           },
@@ -3102,6 +3365,61 @@ export class VillagerManager {
           break;
         }
 
+        case 'scout_explore': {
+          const perks = getScoutPerks(v.roleSkills.scout);
+          // Safety retreat if wounded near enemies without sturdy weapons
+          const danger = enemies.enemies.find(
+            (e) => e.state !== 'dead' && Math.hypot(e.tx - v.tx, e.ty - v.ty) <= 6.0,
+          );
+          if (danger && (v.hp < v.maxHp * 0.6 || !v.equipment.weapon)) {
+            v.activity = 'scout_return';
+            v.targetTx = TOWN_CENTER_TX;
+            v.targetTy = TOWN_CENTER_TY;
+            v.taskLabel = 'Retreating to Camp';
+            v.navPath = null;
+            break;
+          }
+          v.scoutRevealTimerSec = (v.scoutRevealTimerSec ?? 0) + dt;
+          if (v.scoutRevealTimerSec >= 0.65) {
+            v.scoutRevealTimerSec = 0;
+            const found = settlementPerks?.onScoutReveal?.(v.tx, v.ty, perks.visionRadius, v.name) ?? 0;
+            if (found > 0) {
+              v.roleSkills.scout += 18 * found;
+            }
+          }
+          const arrived = moveOnRoad(v, v.targetTx, v.targetTy, 2.25 * perks.speedMult);
+          if (arrived) {
+            const found = settlementPerks?.onScoutReveal?.(v.tx, v.ty, perks.visionRadius, v.name) ?? 0;
+            v.roleSkills.scout += 5 + 18 * found;
+            v.scoutLegCount = (v.scoutLegCount ?? 0) + 1;
+            const nextTarget =
+              v.scoutLegCount < 3 ? settlementPerks?.pickUnexploredScoutTarget?.(v.tx, v.ty) : null;
+            if (nextTarget) {
+              v.targetTx = nextTarget.tx;
+              v.targetTy = nextTarget.ty;
+              v.taskLabel = 'Scouting the Frontier';
+            } else {
+              v.scoutLegCount = 0;
+              v.activity = 'scout_return';
+              v.targetTx = TOWN_CENTER_TX;
+              v.targetTy = TOWN_CENTER_TY;
+              v.taskLabel = 'Returning with Maps';
+            }
+          }
+          break;
+        }
+
+        case 'scout_return': {
+          const perks = getScoutPerks(v.roleSkills.scout);
+          const arrived = moveOnRoad(v, v.targetTx, v.targetTy, 2.25 * perks.speedMult);
+          if (arrived) {
+            v.activity = 'idle';
+            v.idleTimer = 2.0;
+            v.taskLabel = 'Sharing Scout Maps';
+          }
+          break;
+        }
+
         case 'fish_return': {
           const arrived = moveOnRoad(v, v.targetTx, v.targetTy, 2.0);
           if (arrived) {
@@ -3774,6 +4092,9 @@ export class VillagerManager {
             if (v.duty === 'trader' && diplomacy && this.assignTradeTask(v, buildings, storage, diplomacy, livestock)) {
               break;
             }
+            if (v.duty === 'scout' && this.assignScoutTask(v, settlementPerks?.pickUnexploredScoutTarget)) {
+              break;
+            }
             if (v.duty === 'fisher' && this.assignFishTask(v, settlementPerks?.findNearestFishingSpot)) {
               break;
             }
@@ -3788,6 +4109,7 @@ export class VillagerManager {
               livestock,
               diplomacy,
               settlementPerks?.findNearestFishingSpot,
+              settlementPerks?.pickUnexploredScoutTarget,
             );
             if (!assigned) {
               // Pick a cozy stroll spot around camp
@@ -4020,6 +4342,22 @@ export class VillagerManager {
     return true;
   }
 
+  private assignScoutTask(
+    v: VillagerRecord,
+    pickTarget?: VillagerSettlementPerks['pickUnexploredScoutTarget'],
+  ): boolean {
+    if (!pickTarget) return false;
+    const target = pickTarget(v.tx, v.ty);
+    if (!target) return false;
+    v.activity = 'scout_explore';
+    v.targetTx = target.tx;
+    v.targetTy = target.ty;
+    v.scoutRevealTimerSec = 0;
+    v.navPath = null;
+    v.taskLabel = 'Scouting the Frontier';
+    return true;
+  }
+
   private pickNextTaskForVillager(
     v: VillagerRecord,
     buildings: BuildingManager,
@@ -4031,13 +4369,18 @@ export class VillagerManager {
     livestock?: LivestockManager,
     diplomacy?: DiplomacyManager,
     findFishingSpot?: VillagerSettlementPerks['findNearestFishingSpot'],
+    pickUnexploredScoutTarget?: VillagerSettlementPerks['pickUnexploredScoutTarget'],
   ): boolean {
     const tiers: TaskPriority[] = ['high', 'normal'];
     for (const tier of tiers) {
-      for (const cat of ['guard', 'heal', 'build', 'trade', 'mine', 'livestock', 'fish', 'farm', 'gather'] as TownTaskCategory[]) {
+      for (const cat of ['guard', 'heal', 'build', 'trade', 'mine', 'livestock', 'fish', 'scout', 'farm', 'gather'] as TownTaskCategory[]) {
         if (this.taskPriorities[cat] !== tier) continue;
         if (cat === 'heal') {
           if (this.assignHealTask(v, buildings, storage, perkWorkMult, false)) {
+            return true;
+          }
+        } else if (cat === 'scout') {
+          if (this.assignScoutTask(v, pickUnexploredScoutTarget)) {
             return true;
           }
         } else if (cat === 'fish') {
@@ -4293,6 +4636,7 @@ export class VillagerManager {
       fish: saved.taskPriorities?.fish ?? 'normal',
       gather: saved.taskPriorities?.gather ?? 'normal',
       mine: saved.taskPriorities?.mine ?? 'high',
+      scout: saved.taskPriorities?.scout ?? 'off',
       guard: saved.taskPriorities?.guard ?? 'normal',
     };
     this.claimedCaveSeams = Array.isArray(saved.claimedCaveSeams) ? saved.claimedCaveSeams.map((s) => ({ ...s })) : [];

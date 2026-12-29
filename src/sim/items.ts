@@ -93,7 +93,22 @@ export type ItemId =
   | 'herbal_poultice'
   | 'healing_salve'
   | 'crystal_elixir'
-  | 'wedding_ring';
+  | 'wedding_ring'
+  | 'melon_seed'
+  | 'sun_melon'
+  | 'pumpkin_seed'
+  | 'autumn_pumpkin'
+  | 'frostroot_seed'
+  | 'winter_frostroot'
+  | 'apple_sapling'
+  | 'highland_apple'
+  | 'pear_sapling'
+  | 'golden_pear'
+  | 'wild_honey'
+  | 'spiced_cider'
+  | 'honey_feast'
+  | 'frostroot_elixir'
+  | 'runic_blade';
 
 export const ITEM_DEFS: Record<ItemId, ItemDef> = {
   hand_axe: {
@@ -219,7 +234,7 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     name: 'Guard Leather Jerkin',
     category: 'armor',
     maxStack: 1,
-    iconPath: '/assets/icons/icon_wild_hide.png', // TEMP: pending image-generator quota reset
+    iconPath: '/assets/icons/icon_guard_leather_armor.png',
     description: 'Quilted walnut leather armor with brass buckles. Light protection for Village Guards.',
     bonusMaxHp: 20,
     defense: 15,
@@ -229,7 +244,7 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     name: 'Soldier Iron Mail',
     category: 'armor',
     maxStack: 1,
-    iconPath: '/assets/icons/icon_iron_ingot.png', // TEMP: pending image-generator quota reset
+    iconPath: '/assets/icons/icon_soldier_iron_armor.png',
     description: 'Sturdy slate iron chainmail with shoulder pauldrons. Reliable frontline armor for Soldiers.',
     bonusMaxHp: 45,
     defense: 30,
@@ -239,7 +254,7 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     name: 'Highland Plate Armor',
     category: 'armor',
     maxStack: 1,
-    iconPath: '/assets/icons/icon_silver_ingot.png', // TEMP: pending image-generator quota reset
+    iconPath: '/assets/icons/icon_knight_plate_armor.png',
     description: 'Masterwork silver-steel cuirass trimmed with gold rivets and cobalt tabard. Heavy battlefield protection.',
     bonusMaxHp: 70,
     defense: 42,
@@ -472,7 +487,7 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     name: 'Animal Feed',
     category: 'resource',
     maxStack: 99,
-    iconPath: '/assets/icons/icon_wheat.png', // TEMP: pending image-generator quota reset
+    iconPath: '/assets/icons/icon_animal_feed.png',
     description: 'Balanced highland grain & root mix for feeding or taming any farm animal.',
   },
   fresh_egg: {
@@ -480,7 +495,7 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     name: 'Fresh Farm Egg',
     category: 'consumable',
     maxStack: 50,
-    iconPath: '/assets/icons/icon_turnip.png', // TEMP: pending image-generator quota reset
+    iconPath: '/assets/icons/icon_fresh_egg.png',
     description: 'Warm speckled egg gathered from a Highland Chicken. Cook over the campfire into a Highland Omelet.',
     healAmount: 10,
   },
@@ -489,7 +504,7 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     name: 'Highland Wool Fleece',
     category: 'resource',
     maxStack: 50,
-    iconPath: '/assets/icons/icon_spider_silk.png', // TEMP: pending image-generator quota reset
+    iconPath: '/assets/icons/icon_wool_fleece.png',
     description: 'Soft, thick sheep fleece prized by weavers, neighboring cities, and satchel makers.',
   },
   fresh_milk: {
@@ -497,7 +512,7 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     name: 'Fresh Highland Milk',
     category: 'consumable',
     maxStack: 30,
-    iconPath: '/assets/icons/icon_slime_gel.png', // TEMP: pending image-generator quota reset
+    iconPath: '/assets/icons/icon_fresh_milk.png',
     description: 'Rich, creamy milk from a Highland Cow. Simmer over a campfire to make Highland Cheese.',
     healAmount: 20,
   },
@@ -506,7 +521,7 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     name: 'Highland Cheese',
     category: 'consumable',
     maxStack: 30,
-    iconPath: '/assets/icons/icon_berry_tart.png', // TEMP: pending image-generator quota reset
+    iconPath: '/assets/icons/icon_highland_cheese.png',
     description: 'Aged golden wheel of rich farmstead cheese. High trade value & restores generous health.',
     healAmount: 55,
   },
@@ -515,7 +530,7 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     name: 'Highland Omelet',
     category: 'consumable',
     maxStack: 30,
-    iconPath: '/assets/icons/icon_root_stew.png', // TEMP: pending image-generator quota reset
+    iconPath: '/assets/icons/icon_highland_omelet.png',
     description: 'Fluffy folded farm eggs cooked with woodland mushrooms over oak embers.',
     healAmount: 40,
   },
@@ -611,7 +626,7 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     name: 'Highland Ocean Cod',
     category: 'resource',
     maxStack: 30,
-    iconPath: '/assets/icons/icon_silver_pike.png', // TEMP: pending image-generator quota reset
+    iconPath: '/assets/icons/icon_highland_cod.png',
     description: 'Plump cold-water ocean cod landed along the Highland coast or from deep-sea boats.',
   },
   sea_bass: {
@@ -619,7 +634,7 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     name: 'Silver Sea Bass',
     category: 'resource',
     maxStack: 25,
-    iconPath: '/assets/icons/icon_highland_salmon.png', // TEMP: pending image-generator quota reset
+    iconPath: '/assets/icons/icon_sea_bass.png',
     description: 'Gleaming saltwater bass prized by coastal port cities like Saltmere and Oakhaven.',
   },
   salted_cod: {
@@ -627,7 +642,7 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     name: 'Salted Ocean Cod',
     category: 'consumable',
     maxStack: 25,
-    iconPath: '/assets/icons/icon_grilled_fish.png', // TEMP: pending image-generator quota reset
+    iconPath: '/assets/icons/icon_salted_cod.png',
     description: 'Cured and grilled ocean cod fillet built for long voyages (+50 HP).',
     healAmount: 50,
   },
@@ -636,7 +651,7 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     name: 'Highland Herbal Poultice',
     category: 'consumable',
     maxStack: 25,
-    iconPath: '/assets/icons/icon_berries.png', // TEMP: pending 429 quota reset
+    iconPath: '/assets/icons/icon_herbal_poultice.png',
     description: 'Warm crushed berry and mushroom wrap. Restores +35 HP and cures Battle Wounds or Highland Fever (Tier 1).',
     healAmount: 35,
     villagerHealAmount: 45,
@@ -647,7 +662,7 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     name: 'Apothecary Healing Salve',
     category: 'consumable',
     maxStack: 25,
-    iconPath: '/assets/icons/icon_slime_gel.png', // TEMP: pending 429 quota reset
+    iconPath: '/assets/icons/icon_healing_salve.png',
     description: 'Soothing medicinal balm brewed at the Infirmary. Restores +55 HP and cures up to Highland Chills (Tier 2).',
     healAmount: 55,
     villagerHealAmount: 75,
@@ -658,7 +673,7 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     name: 'Highland Crystal Panacea',
     category: 'consumable',
     maxStack: 15,
-    iconPath: '/assets/icons/icon_highland_crystal.png', // TEMP: pending 429 quota reset
+    iconPath: '/assets/icons/icon_crystal_elixir.png',
     description: 'Radiant cavern crystal tonic crafted at the Infirmary. Restores +90 HP and cures even Highland Blight (Tier 3).',
     healAmount: 90,
     villagerHealAmount: 150,
@@ -669,9 +684,140 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     name: 'Highland Promise Ring',
     category: 'upgrade',
     maxStack: 5,
-    iconPath: '/assets/icons/icon_gold_ingot.png', // TEMP: pending image-generator quota reset
+    iconPath: '/assets/icons/icon_wedding_ring.png',
     description:
       'A gleaming braided gold-and-silver band. Propose marriage to an unmarried adult resident with 4+ Hearts and a private Family Home!',
+  },
+  melon_seed: {
+    id: 'melon_seed',
+    name: 'Sun Melon Seeds',
+    category: 'seed',
+    maxStack: 50,
+    iconPath: '/assets/icons/icon_melon_seed.png',
+    description: 'Plant in tilled soil. Thrives in Summer (+45% growth) and yields plump Sun Melons.',
+  },
+  sun_melon: {
+    id: 'sun_melon',
+    name: 'Highland Sun Melon',
+    category: 'consumable',
+    maxStack: 30,
+    iconPath: '/assets/icons/icon_sun_melon.png',
+    description: 'Sweet striped summer melon packed with cool juice (+32 HP).',
+    healAmount: 32,
+  },
+  pumpkin_seed: {
+    id: 'pumpkin_seed',
+    name: 'Autumn Pumpkin Seeds',
+    category: 'seed',
+    maxStack: 50,
+    iconPath: '/assets/icons/icon_pumpkin_seed.png',
+    description: 'Plant in tilled soil. Thrives in Autumn (+50% growth) for hearty harvest gourds.',
+  },
+  autumn_pumpkin: {
+    id: 'autumn_pumpkin',
+    name: 'Autumn Pumpkin',
+    category: 'resource',
+    maxStack: 30,
+    iconPath: '/assets/icons/icon_autumn_pumpkin.png',
+    description: 'Plump ribbed harvest pumpkin prized for feasts and autumn trade.',
+  },
+  frostroot_seed: {
+    id: 'frostroot_seed',
+    name: 'Frostroot Seeds',
+    category: 'seed',
+    maxStack: 50,
+    iconPath: '/assets/icons/icon_frostroot_seed.png',
+    description: 'Winter-hardy Highland herb seeds. Grows straight through Winter (+40% faster in snow!).',
+  },
+  winter_frostroot: {
+    id: 'winter_frostroot',
+    name: 'Winter Frostroot',
+    category: 'resource',
+    maxStack: 30,
+    iconPath: '/assets/icons/icon_winter_frostroot.png',
+    description: 'Luminous pale ice-teal herb brewed into potent elixirs and winter tonics.',
+  },
+  apple_sapling: {
+    id: 'apple_sapling',
+    name: 'Apple Tree Sapling',
+    category: 'placeable',
+    maxStack: 20,
+    iconPath: '/assets/icons/icon_apple_sapling.png',
+    description: 'Plant on open meadow grass to grow a permanent harvestable Highland Apple Tree.',
+  },
+  highland_apple: {
+    id: 'highland_apple',
+    name: 'Highland Apple',
+    category: 'consumable',
+    maxStack: 30,
+    iconPath: '/assets/icons/icon_highland_apple.png',
+    description: 'Crisp crimson orchard apple (+22 HP). Brews into warm Spiced Cider with honey.',
+    healAmount: 22,
+  },
+  pear_sapling: {
+    id: 'pear_sapling',
+    name: 'Pear Tree Sapling',
+    category: 'placeable',
+    maxStack: 20,
+    iconPath: '/assets/icons/icon_pear_sapling.png',
+    description: 'Plant on open meadow grass to grow a permanent harvestable Golden Pear Tree.',
+  },
+  golden_pear: {
+    id: 'golden_pear',
+    name: 'Golden Pear',
+    category: 'consumable',
+    maxStack: 30,
+    iconPath: '/assets/icons/icon_golden_pear.png',
+    description: 'Fragrant golden-amber orchard pear (+26 HP). High value at frontier markets.',
+    healAmount: 26,
+  },
+  wild_honey: {
+    id: 'wild_honey',
+    name: 'Wild Highland Honey',
+    category: 'consumable',
+    maxStack: 30,
+    iconPath: '/assets/icons/icon_wild_honey.png',
+    description: 'Raw golden honey harvested from Wooden Beehives (+28 HP). Key to feasts & elixirs.',
+    healAmount: 28,
+  },
+  spiced_cider: {
+    id: 'spiced_cider',
+    name: 'Spiced Apple Cider',
+    category: 'consumable',
+    maxStack: 20,
+    iconPath: '/assets/icons/icon_spiced_cider.png',
+    description: 'Steaming tankard of honey-spiced orchard cider (+48 HP).',
+    healAmount: 48,
+  },
+  honey_feast: {
+    id: 'honey_feast',
+    name: 'Honey-Glazed Feast',
+    category: 'consumable',
+    maxStack: 10,
+    iconPath: '/assets/icons/icon_honey_feast.png',
+    description: 'Legendary shrine banquet of roast, pumpkin, apple & honey (+110 HP!).',
+    healAmount: 110,
+  },
+  frostroot_elixir: {
+    id: 'frostroot_elixir',
+    name: 'Frostroot Elixir',
+    category: 'consumable',
+    maxStack: 15,
+    iconPath: '/assets/icons/icon_frostroot_elixir.png',
+    description: 'Ancient shrine tonic distilled from Winter Frostroot (+100 HP · Tier 3 panacea cures any ailment!).',
+    healAmount: 100,
+    villagerHealAmount: 140,
+    medicineTier: 3,
+  },
+  runic_blade: {
+    id: 'runic_blade',
+    name: 'Runic Highland Blade',
+    category: 'weapon',
+    toolKind: 'sword',
+    maxStack: 1,
+    iconPath: '/assets/icons/icon_runic_blade.png',
+    description: 'Masterwork shrine-inscribed greatsword humming with pale Highland runes (28 ATK!).',
+    attackPower: 28,
   },
 };
 
@@ -691,7 +837,7 @@ export function isArmorItem(id: ItemId): boolean {
   return isVillagerArmor(id);
 }
 
-export const MEDICINE_ITEM_IDS: readonly ItemId[] = ['crystal_elixir', 'healing_salve', 'herbal_poultice'];
+export const MEDICINE_ITEM_IDS: readonly ItemId[] = ['crystal_elixir', 'frostroot_elixir', 'healing_salve', 'herbal_poultice'];
 
 export function isMedicineItem(id: ItemId): boolean {
   return Boolean(ITEM_DEFS[id]?.medicineTier);

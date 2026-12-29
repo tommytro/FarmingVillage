@@ -17,6 +17,7 @@ import {
   AGE_TEEN_SEC,
   getFriendshipHearts,
   getRoleLevel,
+  getScoutPerks,
   getTraderPerks,
   getVillagerCombatStats,
   TOWN_TASK_LIST,
@@ -368,7 +369,7 @@ export class VillageUi {
     const herd = this.callbacks.getLivestockSummary?.();
     const raidsNote = this.raids ? ` · Defenses: ${wallCount} · Raids Repelled: ${this.raids.raidsDefended}` : '';
     const sickNote = sickCount > 0 ? ` · ⚠ ${sickCount} Sick!` : '';
-    const dutyNote = ` · Healers: ${duties.healers} · Ranchers: ${duties.ranchers} · Traders: ${duties.traders} · Fishers: ${duties.fishers} · Guards: ${duties.guards} · Soldiers: ${duties.soldiers}`;
+    const dutyNote = ` · Scouts: ${duties.scouts} · Healers: ${duties.healers} · Ranchers: ${duties.ranchers} · Traders: ${duties.traders} · Fishers: ${duties.fishers} · Guards: ${duties.guards} · Soldiers: ${duties.soldiers}`;
     const herdNote = herd ? ` · Herd: ${herd.owned} (${herd.sheltered}/${herd.capacity} sheltered${herd.haulBonus > 0 ? `, +${herd.haulBonus} haul` : ''})` : '';
     const bedsDetail = `Beds: ${housing.totalBeds} (Homes ${housing.familyHomeBeds} · Dwellings ${housing.groupDwellingBeds} · Shops ${housing.shopQuartersBeds}${housing.bonusBeds > 0 ? ` · +${housing.bonusBeds}` : ''}) · Free Homes: ${housing.availableFamilyHomes}`;
     this.boardMetaEl.textContent = `Residents: ${residents.length} · ${bedsDetail}${dutyNote}${sickNote}${herdNote}${raidsNote}${visitors.length > 0 ? ` · ${visitors.length} Visitor Waiting!` : ''}`;
@@ -498,12 +499,13 @@ export class VillageUi {
                 ${v.duty === 'trader' || v.roleSkills.trade > 0 ? `<span>Trader: ${tLvl.rankName}</span>` : ''}
                 ${v.duty === 'fisher' || v.roleSkills.fish > 0 ? `<span>Fisher: ${getRoleLevel(v.roleSkills.fish).rankName}</span>` : ''}
                 ${v.duty === 'healer' || v.roleSkills.healer > 0 ? `<span>Healer: ${getRoleLevel(v.roleSkills.healer).rankName}</span>` : ''}
+                ${v.duty === 'scout' || v.roleSkills.scout > 0 ? `<span>Scout: ${getRoleLevel(v.roleSkills.scout).rankName}</span>` : ''}
                 <span>Guard: ${grdLvl.rankName}</span>
               </div>
               ${
                 v.status === 'resident' && v.temporaryAllyTimer === undefined && v.lifeStage === 'adult'
                   ? `<div class="village-duty-bar" data-vid="${v.id}">
-                      ${(['civilian', 'healer', 'rancher', 'trader', 'fisher', 'guard', 'soldier'] as VillagerDuty[])
+                      ${(['civilian', 'scout', 'healer', 'rancher', 'trader', 'fisher', 'guard', 'soldier'] as VillagerDuty[])
                         .map(
                           (d) =>
                             `<button type="button" class="village-duty-btn duty-${d}${v.duty === d ? ' active' : ''}" data-duty="${d}" title="${VILLAGER_DUTY_META[d].description}">${VILLAGER_DUTY_META[d].label}</button>`,
@@ -709,7 +711,7 @@ export class VillageUi {
             v.status === 'resident' && v.temporaryAllyTimer === undefined
               ? v.lifeStage === 'adult'
                 ? `<div class="village-duty-bar talk-duty-bar">
-                    ${(['civilian', 'healer', 'rancher', 'trader', 'fisher', 'guard', 'soldier'] as VillagerDuty[])
+                    ${(['civilian', 'scout', 'healer', 'rancher', 'trader', 'fisher', 'guard', 'soldier'] as VillagerDuty[])
                       .map(
                         (d) =>
                           `<button type="button" class="village-duty-btn duty-${d}${v.duty === d ? ' active' : ''}" data-duty="${d}" title="${VILLAGER_DUTY_META[d].description}">${VILLAGER_DUTY_META[d].label}</button>`,
@@ -824,6 +826,14 @@ export class VillageUi {
               })
               .join('')}
           </div>
+          ${
+            v.duty === 'scout' || v.roleSkills.scout >= 30
+              ? (() => {
+                  const sPerks = getScoutPerks(v.roleSkills.scout);
+                  return `<div class="bld-prog-hint">Scout Perks (${sPerks.rankName}): ${Math.round(sPerks.speedMult * 100)}% Travel Speed · ${sPerks.visionRadius.toFixed(1)}t Fog Reveal Radius</div>`;
+                })()
+              : ''
+          }
           ${
             v.duty === 'trader' || tPerks.level >= 2
               ? `<div class="bld-prog-hint">Trader Perks (${tPerks.rankName}): ${tPerks.handPushCapacity} Hand-Push Cap · ${Math.round(tPerks.loadSpeedMult * 100)}% Load Speed · +${Math.round(tPerks.negotiationBonus * 100)}% Payout · +${tPerks.bonusStanding} Standing</div>`

@@ -53,13 +53,17 @@ export class PickupSystem {
     this.textures.slime_gel = buildSpriteTextureFromImage(atlas.pickupSlimeGel, { shadow });
     this.textures.spider_silk = buildSpriteTextureFromImage(atlas.pickupSpiderSilk, { shadow });
     this.textures.silver_sword = buildSpriteTextureFromImage(atlas.pickupSilverSword, { shadow });
-    // TEMP: livestock product pickups reuse existing icon textures pending 429 quota reset
-    this.textures.animal_feed = buildSpriteTextureFromImage(atlas.pickupWheat, { shadow });
-    this.textures.fresh_egg = buildSpriteTextureFromImage(atlas.pickupTurnip, { shadow });
-    this.textures.wool_fleece = buildSpriteTextureFromImage(atlas.pickupSpiderSilk, { shadow });
-    this.textures.fresh_milk = buildSpriteTextureFromImage(atlas.pickupSlimeGel, { shadow });
-    this.textures.highland_cheese = buildSpriteTextureFromImage(atlas.pickupWheat, { shadow });
-    this.textures.highland_omelet = buildSpriteTextureFromImage(atlas.pickupMushroom, { shadow });
+    // Livestock products, armor & promise ring (Palette-Locked Clear-Sky Highland 40)
+    this.textures.animal_feed = buildSpriteTextureFromImage(atlas.pickupAnimalFeed, { shadow });
+    this.textures.fresh_egg = buildSpriteTextureFromImage(atlas.pickupFreshEgg, { shadow });
+    this.textures.wool_fleece = buildSpriteTextureFromImage(atlas.pickupWoolFleece, { shadow });
+    this.textures.fresh_milk = buildSpriteTextureFromImage(atlas.pickupFreshMilk, { shadow });
+    this.textures.highland_cheese = buildSpriteTextureFromImage(atlas.pickupHighlandCheese, { shadow });
+    this.textures.highland_omelet = buildSpriteTextureFromImage(atlas.pickupHighlandOmelet, { shadow });
+    this.textures.guard_leather_armor = buildSpriteTextureFromImage(atlas.pickupGuardLeatherArmor, { shadow });
+    this.textures.soldier_iron_armor = buildSpriteTextureFromImage(atlas.pickupSoldierIronArmor, { shadow });
+    this.textures.knight_plate_armor = buildSpriteTextureFromImage(atlas.pickupKnightPlateArmor, { shadow });
+    this.textures.wedding_ring = buildSpriteTextureFromImage(atlas.pickupWeddingRing, { shadow });
     // Fishing rods, rowboats & catches (Palette-Locked Clear-Sky Highland 40)
     this.textures.wooden_fishing_rod = buildSpriteTextureFromImage(atlas.pickupFishingRod, { shadow });
     this.textures.highland_fishing_rod = buildSpriteTextureFromImage(atlas.pickupFishingRod, { shadow });
@@ -71,14 +75,30 @@ export class PickupSystem {
     this.textures.grilled_fish = buildSpriteTextureFromImage(atlas.pickupGrilledFish, { shadow });
     this.textures.smoked_salmon = buildSpriteTextureFromImage(atlas.pickupSmokedSalmon, { shadow });
     this.textures.fish_chowder = buildSpriteTextureFromImage(atlas.pickupFishChowder, { shadow });
-    // TEMP: saltwater fish pickups reuse existing palette-locked fish icons pending 429 quota reset
-    this.textures.highland_cod = buildSpriteTextureFromImage(atlas.pickupSilverPike, { shadow });
-    this.textures.sea_bass = buildSpriteTextureFromImage(atlas.pickupHighlandSalmon, { shadow });
-    this.textures.salted_cod = buildSpriteTextureFromImage(atlas.pickupGrilledFish, { shadow });
-    // TEMP: medicine pickups reuse existing palette-locked icons pending 429 quota reset
-    this.textures.herbal_poultice = buildSpriteTextureFromImage(atlas.pickupBerries, { shadow });
-    this.textures.healing_salve = buildSpriteTextureFromImage(atlas.pickupSlimeGel, { shadow });
-    this.textures.crystal_elixir = buildSpriteTextureFromImage(atlas.pickupHighlandCrystal, { shadow });
+    // Saltwater fish pickups (Palette-Locked Clear-Sky Highland 40)
+    this.textures.highland_cod = buildSpriteTextureFromImage(atlas.pickupHighlandCod, { shadow });
+    this.textures.sea_bass = buildSpriteTextureFromImage(atlas.pickupSeaBass, { shadow });
+    this.textures.salted_cod = buildSpriteTextureFromImage(atlas.pickupSaltedCod, { shadow });
+    // Herbal medicine pickups (Palette-Locked Clear-Sky Highland 40)
+    this.textures.herbal_poultice = buildSpriteTextureFromImage(atlas.pickupHerbalPoultice, { shadow });
+    this.textures.healing_salve = buildSpriteTextureFromImage(atlas.pickupHealingSalve, { shadow });
+    this.textures.crystal_elixir = buildSpriteTextureFromImage(atlas.pickupCrystalElixir, { shadow });
+    // Biomes, orchards, seasonal crops, beehives & shrine loot (Clear-Sky Highland 40)
+    this.textures.melon_seed = buildSpriteTextureFromImage(atlas.pickupMelonSeed, { shadow });
+    this.textures.sun_melon = buildSpriteTextureFromImage(atlas.pickupSunMelon, { shadow });
+    this.textures.pumpkin_seed = buildSpriteTextureFromImage(atlas.pickupPumpkinSeed, { shadow });
+    this.textures.autumn_pumpkin = buildSpriteTextureFromImage(atlas.pickupAutumnPumpkin, { shadow });
+    this.textures.frostroot_seed = buildSpriteTextureFromImage(atlas.pickupFrostrootSeed, { shadow });
+    this.textures.winter_frostroot = buildSpriteTextureFromImage(atlas.pickupWinterFrostroot, { shadow });
+    this.textures.apple_sapling = buildSpriteTextureFromImage(atlas.pickupAppleSapling, { shadow });
+    this.textures.highland_apple = buildSpriteTextureFromImage(atlas.pickupHighlandApple, { shadow });
+    this.textures.pear_sapling = buildSpriteTextureFromImage(atlas.pickupPearSapling, { shadow });
+    this.textures.golden_pear = buildSpriteTextureFromImage(atlas.pickupGoldenPear, { shadow });
+    this.textures.wild_honey = buildSpriteTextureFromImage(atlas.pickupWildHoney, { shadow });
+    this.textures.spiced_cider = buildSpriteTextureFromImage(atlas.pickupSpicedCider, { shadow });
+    this.textures.honey_feast = buildSpriteTextureFromImage(atlas.pickupHoneyFeast, { shadow });
+    this.textures.frostroot_elixir = buildSpriteTextureFromImage(atlas.pickupFrostrootElixir, { shadow });
+    this.textures.runic_blade = buildSpriteTextureFromImage(atlas.pickupRunicBlade, { shadow });
   }
 
   spawnDrop(itemId: ItemId, count: number, originTx: number, originTy: number): void {

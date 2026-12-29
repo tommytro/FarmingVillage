@@ -14,6 +14,7 @@ export interface CraftingUiCallbacks {
   onCrafted: (message: string) => void;
   onOpenInfirmaryCabinet?: (buildingId: string) => void;
   onOpenInfirmaryUpgrade?: (buildingId: string) => void;
+  getUnlockedRecipes?: () => ReadonlySet<string>;
 }
 
 /**
@@ -148,14 +149,15 @@ export class CraftingUi {
       : 'Outside Town Boundary · Using items carried in your Pack only';
 
     const recipes = getRecipesForStation(this.activeStation);
+    const unlocked = this.callbacks.getUnlockedRecipes?.();
     this.listEl.innerHTML = '';
 
     for (const recipe of recipes) {
       const outDef = getItemDef(recipe.outputItemId);
-      const check = canCraftRecipe(recipe, this.inventory, this.storage, inTown);
+      const check = canCraftRecipe(recipe, this.inventory, this.storage, inTown, unlocked);
 
       const row = document.createElement('div');
-      row.className = `craft-recipe-row${check.ok ? ' craftable' : ''}`;
+      row.className = `craft-recipe-row${check.ok ? ' craftable' : ''}${check.locked ? ' is-locked' : ''}`;
 
       const iconWrap = document.createElement('div');
       iconWrap.className = 'craft-out-icon';
@@ -168,7 +170,7 @@ export class CraftingUi {
       head.className = 'craft-recipe-head';
       head.innerHTML = `
         <strong>${outDef.name}${recipe.outputCount > 1 ? ` ×${recipe.outputCount}` : ''}</strong>
-        <span class="inv-cat-tag">${outDef.category}</span>
+        <span class="inv-cat-tag">${check.locked ? 'Shrine Locked' : outDef.category}</span>
       `;
 
       const desc = document.createElement('div');
@@ -193,8 +195,9 @@ export class CraftingUi {
       craftBtn.type = 'button';
       craftBtn.className = `pixel-btn bld-btn-primary craft-action-btn${check.ok ? ' ready' : ''}`;
       craftBtn.disabled = !check.ok;
-      craftBtn.textContent =
-        recipe.specialAction === 'upgrade_backpack'
+      craftBtn.textContent = check.locked
+        ? 'Shrine Locked'
+        : recipe.specialAction === 'upgrade_backpack'
           ? check.ok
             ? 'Unlock Row'
             : check.reason === 'Backpack already at maximum capacity!'
@@ -210,7 +213,7 @@ export class CraftingUi {
                   : 'Craft'
             : 'Need Mats';
       craftBtn.addEventListener('click', () => {
-        const res = executeCraftRecipe(recipe, this.inventory, this.storage, inTown);
+        const res = executeCraftRecipe(recipe, this.inventory, this.storage, inTown, unlocked);
         this.callbacks.onCrafted(res.message);
         this.render();
       });

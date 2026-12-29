@@ -4,11 +4,117 @@ import type { ItemId } from '../items';
 import type { WorldPoiDef } from '../worldMapState';
 import type { SeededRng } from './math';
 
-export const WORLD_GEN_VERSION = 6;
+export const WORLD_GEN_VERSION = 8;
+export type WorldSizePreset = 'standard' | 'large' | 'huge';
+
+export interface WorldSizePresetConfig {
+  readonly id: WorldSizePreset;
+  readonly label: string;
+  readonly width: number;
+  readonly height: number;
+  readonly halfSpanX: number;
+  readonly halfSpanY: number;
+  readonly maxRxScr: number;
+  readonly maxRyScr: number;
+  readonly scaleMult: number;
+  readonly terraceCount: number;
+  readonly waystoneCount: number;
+  readonly orchardCount: number;
+}
+
+export const WORLD_SIZE_PRESETS: Record<WorldSizePreset, WorldSizePresetConfig> = {
+  standard: {
+    id: 'standard',
+    label: 'Standard (180×180)',
+    width: 180,
+    height: 180,
+    halfSpanX: 2800,
+    halfSpanY: 1600,
+    maxRxScr: 1900,
+    maxRyScr: 970,
+    scaleMult: 1.0,
+    terraceCount: 3,
+    waystoneCount: 3,
+    orchardCount: 2,
+  },
+  large: {
+    id: 'large',
+    label: 'Large (240×240)',
+    width: 240,
+    height: 240,
+    halfSpanX: 3600,
+    halfSpanY: 2080,
+    maxRxScr: 2550,
+    maxRyScr: 1320,
+    scaleMult: 1.34,
+    terraceCount: 5,
+    waystoneCount: 4,
+    orchardCount: 3,
+  },
+  huge: {
+    id: 'huge',
+    label: 'Huge (300×300)',
+    width: 300,
+    height: 300,
+    halfSpanX: 4400,
+    halfSpanY: 2560,
+    maxRxScr: 3200,
+    maxRyScr: 1660,
+    scaleMult: 1.68,
+    terraceCount: 7,
+    waystoneCount: 5,
+    orchardCount: 4,
+  },
+};
+
 export const DEFAULT_WORLD_WIDTH = 180;
 export const DEFAULT_WORLD_HEIGHT = 180;
 export const DEFAULT_WORLD_CENTER_TX = 90;
 export const DEFAULT_WORLD_CENTER_TY = 90;
+
+export type BiomeId = 'highland_meadow' | 'ancient_woods' | 'moorland_fen' | 'alpine_peaks';
+
+export interface ElevationTerraceSpec {
+  readonly id: string;
+  readonly name: string;
+  readonly minTx: number;
+  readonly maxTx: number;
+  readonly minTy: number;
+  readonly maxTy: number;
+  /** `0.5` = 12px half-step terrace, `1.0` = 24px full stone-cliff terrace */
+  readonly elevation: 0.5 | 1.0;
+  readonly rampSide: 'se' | 'sw';
+  /** Walkable ramp opening along the edge perpendicular to the cliff (`tx` for `se`, `ty` for `sw`) */
+  readonly rampStart: number;
+  readonly rampEnd: number;
+  readonly biome: BiomeId;
+}
+
+export type LostRecipeId =
+  | 'frostroot_elixir'
+  | 'honey_glazed_feast'
+  | 'waystone_crystal_charm'
+  | 'runic_highland_blade';
+
+export interface RecipeShrineSpec {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly tx: number;
+  readonly ty: number;
+  readonly recipeId: LostRecipeId;
+  readonly biome: BiomeId;
+  readonly terraceId?: string;
+}
+
+export interface WildWaystoneSpec {
+  readonly id: string;
+  readonly name: string;
+  readonly tx: number;
+  readonly ty: number;
+  readonly biome: BiomeId;
+  readonly terraceId?: string;
+}
 
 export interface TilePoint {
   readonly tx: number;
@@ -39,6 +145,9 @@ export interface OceanCoastSpec {
   /** Safe dry beach tile directly accessible from our starting village via dirt trail */
   readonly villageCoveTx: number;
   readonly villageCoveTy: number;
+  /** Active map center tiles so `sampleProceduralWaterAt` scales properly on Large/Huge maps */
+  readonly worldCenterTx?: number;
+  readonly worldCenterTy?: number;
 }
 
 export interface WaterBodySpec {
@@ -161,7 +270,17 @@ export type WorldPropKind =
   | 'plantedSapling'
   | 'youngTree'
   | 'fernFlowers'
-  | 'mushrooms';
+  | 'mushrooms'
+  | 'ancientShrine'
+  | 'waystoneDormant'
+  | 'waystoneActive'
+  | 'beehive'
+  | 'terraceRampSE'
+  | 'terraceRampSW'
+  | 'appleTree'
+  | 'appleTreeEmpty'
+  | 'pearTree'
+  | 'pearTreeEmpty';
 
 export interface BlueprintPropSpec {
   readonly id: string;
@@ -205,6 +324,9 @@ export interface CaptiveSpawnSpec {
   readonly name: string;
   readonly tx: number;
   readonly ty: number;
+  readonly gender?: 'male' | 'female';
+  readonly traitId?: string;
+  readonly starterWeapon?: ItemId;
 }
 
 export interface ExclusionCircle {
@@ -263,6 +385,7 @@ export interface GeneratedWorldBlueprint {
   readonly seed: string;
   readonly seedHash: number;
   readonly genVersion: number;
+  readonly sizePreset: WorldSizePreset;
   readonly width: number;
   readonly height: number;
   readonly centerTx: number;
@@ -288,8 +411,12 @@ export interface GeneratedWorldBlueprint {
   readonly wildAnimalSpawns: readonly WildAnimalSpawnSpec[];
   readonly lootChests: readonly LootChestSpec[];
   readonly captiveSpawn: CaptiveSpawnSpec;
+  readonly captiveSpawns: readonly CaptiveSpawnSpec[];
   readonly caveEntrances: readonly CaveEntranceSpec[];
   readonly neighborCities: readonly NeighborCitySpec[];
+  readonly terraces: readonly ElevationTerraceSpec[];
+  readonly shrines: readonly RecipeShrineSpec[];
+  readonly wildWaystones: readonly WildWaystoneSpec[];
   readonly pois: readonly WorldPoiDef[];
 }
 
@@ -308,6 +435,7 @@ export interface WorldGenContext {
   readonly height: number;
   readonly cx: number;
   readonly cy: number;
+  readonly sizePreset: WorldSizePreset;
   readonly rng: SeededRng;
   readonly baseRotation: number;
   readonly waterBodies: WaterBodySpec[];
@@ -327,8 +455,12 @@ export interface WorldGenContext {
   readonly enemySpawns: EnemySpawnSpec[];
   readonly wildAnimalSpawns: WildAnimalSpawnSpec[];
   readonly lootChests: LootChestSpec[];
+  readonly captiveSpawns: CaptiveSpawnSpec[];
   readonly caveEntrances: CaveEntranceSpec[];
   readonly neighborCities: NeighborCitySpec[];
+  readonly terraces: ElevationTerraceSpec[];
+  readonly shrines: RecipeShrineSpec[];
+  readonly wildWaystones: WildWaystoneSpec[];
   readonly isInsidePlayableScreen: (tx: number, ty: number, marginX?: number, marginY?: number) => boolean;
   readonly placeInSector: (
     angleCenter: number,
@@ -338,4 +470,6 @@ export interface WorldGenContext {
     selfRadius: number,
     snapInt?: boolean,
   ) => PlacedSectorPoint;
+  readonly registerAnchor: (tx: number, ty: number, radius: number) => void;
+  readonly getAnchorClearance: (tx: number, ty: number, selfRadius: number) => number;
 }

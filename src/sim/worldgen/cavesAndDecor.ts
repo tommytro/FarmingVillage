@@ -1,5 +1,6 @@
 import type { CaveTier } from '../caveGen';
 import { buildCurvedRoad, compassLabelFromScreen, sampleProceduralWaterAt } from './math';
+import { isPropSpotClear, PROP_SPACING_RADIUS } from './spacing';
 import type { EnemySpawnSpec, PlacedSectorPoint, WorldGenContext, WorldPropKind } from './types';
 
 export interface WildlifeZones {
@@ -20,10 +21,10 @@ export function generateResourceAndWildlifeZones(
   const { rng, baseRotation, placeInSector, meadowGlades, treeExclusionCircles, enemySpawns, pois } = ctx;
   void rng;
 
-  const boarHollow = placeInSector(baseRotation + Math.PI * 0.28, 0.36, 0.42, 0.68, 7.5, false);
-  const wolfThicketA = placeInSector(baseRotation + Math.PI * 0.82, 0.36, 0.44, 0.68, 7.5, false);
-  const wolfThicketB = placeInSector(baseRotation + Math.PI * 1.28, 0.36, 0.42, 0.66, 7.5, false);
-  const boarGladeB = placeInSector(baseRotation + Math.PI * 1.78, 0.36, 0.42, 0.66, 7.5, false);
+  const boarHollow = placeInSector(baseRotation + Math.PI * 0.28, 0.36, 0.42, 0.68, 8.5, false);
+  const wolfThicketA = placeInSector(baseRotation + Math.PI * 0.82, 0.36, 0.44, 0.68, 8.5, false);
+  const wolfThicketB = placeInSector(baseRotation + Math.PI * 1.28, 0.36, 0.42, 0.66, 8.5, false);
+  const boarGladeB = placeInSector(baseRotation + Math.PI * 1.78, 0.36, 0.42, 0.66, 8.5, false);
 
   meadowGlades.push(
     { cx: timberGlade.tx, cy: timberGlade.ty, rx: 7.5, ry: 6.5 },
@@ -151,9 +152,9 @@ export function generateCavesAndMountainRidges(ctx: WorldGenContext): void {
     const loc = placeInSector(
       caveAngle,
       0.42,
-      isStarterGrotto ? 0.28 : 0.52,
-      isStarterGrotto ? 0.44 : 0.84,
-      9.8,
+      isStarterGrotto ? 0.34 : 0.52,
+      isStarterGrotto ? 0.5 : 0.84,
+      11.5,
       false,
     );
     const caveId = `cave-${ci + 1}`;
@@ -311,40 +312,41 @@ export function generateDecorAndSanitizeSpawns(
   } = ctx;
 
   let decorCounter = 0;
-  const occupiedDecor: Array<{ tx: number; ty: number }> = [
-    { tx: cx - 2.6, ty: cy - 2.6 },
-    { tx: cx + 0.6, ty: cy - 0.6 },
-    { tx: cx - 5.0, ty: cy - 1.2 },
-    { tx: cx - 2.2, ty: cy + 1.8 },
-    { tx: cx + 1.4, ty: cy - 3.0 },
-    { tx: cx - 0.8, ty: cy + 0.2 },
-  ];
 
-  const tryAddDecor = (kind: WorldPropKind, tx: number, ty: number, minGap = 2.1): boolean => {
-    if (tx < 12 || ty < 12 || tx > width - 12 || ty > height - 12) return false;
-    const r = kind === 'fallenLog' || kind === 'boulderCluster' || kind === 'ironOreNode' ? 2.15 : 1.55;
-    const d = r * 0.72;
-    const shoreOffsets: readonly [number, number][] = [
-      [0, 0],
-      [r, 0],
-      [-r, 0],
-      [0, r],
-      [0, -r],
-      [d, -d],
-      [-d, d],
-      [d, d],
-      [-d, -d],
-      [d * 0.55, -d * 0.55],
-      [-d * 0.55, d * 0.55],
-    ];
-    for (const [ox, oy] of shoreOffsets) {
-      const wSample = sampleProceduralWaterAt(waterBodies, tx + ox, ty + oy, seedHash);
-      if (wSample.inWater || wSample.inShore || wSample.field > 0.14) return false;
+  const tryAddDecor = (
+    kind: WorldPropKind,
+    tx: number,
+    ty: number,
+    extraPad = 0.2,
+    checkRoads = true,
+    ignoreStructurePrefix?: string,
+  ): boolean => {
+    const selfRadius = PROP_SPACING_RADIUS[kind] ?? 1.2;
+    if (
+      !isPropSpotClear({
+        tx,
+        ty,
+        selfRadius,
+        width,
+        height,
+        cx,
+        cy,
+        waterBodies,
+        seedHash,
+        wallRects,
+        structureProps,
+        decorProps,
+        lootChests: ctx.lootChests,
+        caveEntrances,
+        neighborCities: ctx.neighborCities,
+        roads: ctx.roads,
+        extraPad,
+        checkRoads,
+        ignoreStructurePrefix,
+      })
+    ) {
+      return false;
     }
-    for (const o of occupiedDecor) {
-      if (Math.hypot(tx - o.tx, ty - o.ty) < minGap) return false;
-    }
-    occupiedDecor.push({ tx, ty });
     decorProps.push({
       id: `decor-${decorCounter++}`,
       kind,
@@ -359,33 +361,33 @@ export function generateDecorAndSanitizeSpawns(
 
   for (const c of caveEntrances) {
     const boulderOffsets: ReadonlyArray<readonly [number, number]> = [
-      [-2.9, 0.55],
-      [0.65, -2.9],
-      [-1.45, 0.95],
+      [-3.1, 0.75],
+      [0.85, -3.1],
+      [-1.7, 1.25],
     ];
     for (const [ox, oy] of boulderOffsets) {
       const bx = c.tx + ox;
       const by = c.ty + oy;
-      if (Math.hypot(bx - c.exitReturnTx, by - c.exitReturnTy) < 2.2) continue;
-      tryAddDecor('boulderCluster', bx, by, 1.35);
+      if (Math.hypot(bx - c.exitReturnTx, by - c.exitReturnTy) < 2.6) continue;
+      tryAddDecor('boulderCluster', bx, by, 0.05, true, c.id);
     }
     const pineOffsets: ReadonlyArray<readonly [number, number, WorldPropKind]> = [
-      [-3.6, -1.1, 'forestPine'],
-      [-1.0, -3.7, 'forestPine'],
-      [-3.1, -3.2, 'cypressTree'],
+      [-4.1, -1.2, 'forestPine'],
+      [-1.1, -4.1, 'forestPine'],
+      [-3.5, -3.5, 'cypressTree'],
     ];
     for (const [ox, oy, pKind] of pineOffsets) {
-      tryAddDecor(pKind, c.tx + ox, c.ty + oy, 1.6);
+      tryAddDecor(pKind, c.tx + ox, c.ty + oy, 0.05, true, c.id);
     }
     const floraOffsets: ReadonlyArray<readonly [number, number, WorldPropKind]> = [
-      [-2.0, 1.35, 'fernFlowers'],
-      [1.35, -1.75, 'fernFlowers'],
-      [-3.5, 0.2, 'mushrooms'],
-      [0.2, -3.4, 'mushrooms'],
+      [-2.2, 1.55, 'fernFlowers'],
+      [1.55, -1.95, 'fernFlowers'],
+      [-3.8, 0.35, 'mushrooms'],
+      [0.35, -3.7, 'mushrooms'],
     ];
     for (const [ox, oy, fKind] of floraOffsets) {
-      if (Math.hypot(c.tx + ox - c.exitReturnTx, c.ty + oy - c.exitReturnTy) < 1.8) continue;
-      tryAddDecor(fKind, c.tx + ox, c.ty + oy, 1.1);
+      if (Math.hypot(c.tx + ox - c.exitReturnTx, c.ty + oy - c.exitReturnTy) < 2.0) continue;
+      tryAddDecor(fKind, c.tx + ox, c.ty + oy, 0.0, false, c.id);
     }
   }
 
@@ -413,34 +415,34 @@ export function generateDecorAndSanitizeSpawns(
   for (let i = 0; i < shuffledRim.length; i++) {
     const kind = shuffledRim[i];
     const baseAngle = (i / shuffledRim.length) * Math.PI * 2 + rng.range(-0.22, 0.22);
-    for (let tries = 0; tries < 12; tries++) {
-      const a = baseAngle + tries * 0.35;
-      const r = rng.range(5.6, 11.2);
-      if (tryAddDecor(kind, cx + Math.cos(a) * r, cy + Math.sin(a) * r, kind === 'fernFlowers' ? 1.6 : 2.3)) {
+    for (let tries = 0; tries < 24; tries++) {
+      const a = baseAngle + tries * 0.28;
+      const r = rng.range(6.5, 11.8);
+      if (tryAddDecor(kind, cx + Math.cos(a) * r, cy + Math.sin(a) * r, 0.25, true)) {
         break;
       }
     }
   }
 
   for (const kind of ['ironOreNode', 'ironOreNode', 'ironOreNode', 'boulderCluster', 'boulderCluster'] as WorldPropKind[]) {
-    for (let tries = 0; tries < 12; tries++) {
+    for (let tries = 0; tries < 18; tries++) {
       const a = rng.range(0, Math.PI * 2);
-      const r = rng.range(1.5, 4.6);
-      if (tryAddDecor(kind, ironRidge.tx + Math.cos(a) * r, ironRidge.ty + Math.sin(a) * r, 2.3)) break;
+      const r = rng.range(1.6, 5.2);
+      if (tryAddDecor(kind, ironRidge.tx + Math.cos(a) * r, ironRidge.ty + Math.sin(a) * r, 0.2, true)) break;
     }
   }
   for (const kind of ['fallenLog', 'treeStump', 'berryBush', 'berryBush', 'mushrooms', 'fernFlowers'] as WorldPropKind[]) {
-    for (let tries = 0; tries < 12; tries++) {
+    for (let tries = 0; tries < 18; tries++) {
       const a = rng.range(0, Math.PI * 2);
-      const r = rng.range(1.4, 4.2);
-      if (tryAddDecor(kind, timberGlade.tx + Math.cos(a) * r, timberGlade.ty + Math.sin(a) * r, 2.0)) break;
+      const r = rng.range(1.5, 4.8);
+      if (tryAddDecor(kind, timberGlade.tx + Math.cos(a) * r, timberGlade.ty + Math.sin(a) * r, 0.2, true)) break;
     }
   }
   for (const zone of [zones.boarHollow, zones.wolfThicketA, zones.wolfThicketB, zones.boarGladeB]) {
-    tryAddDecor('boulderCluster', zone.tx + rng.range(-2.6, 2.6), zone.ty + rng.range(-2.6, 2.6), 2.2);
-    tryAddDecor('ironOreNode', zone.tx + rng.range(-3.0, 3.0), zone.ty + rng.range(-3.0, 3.0), 2.2);
-    tryAddDecor('berryBush', zone.tx + rng.range(-3.2, 3.2), zone.ty + rng.range(-3.2, 3.2), 2.0);
-    tryAddDecor('mushrooms', zone.tx + rng.range(-3.2, 3.2), zone.ty + rng.range(-3.2, 3.2), 1.8);
+    tryAddDecor('boulderCluster', zone.tx + rng.range(-2.6, 2.6), zone.ty + rng.range(-2.6, 2.6), 0.2, true);
+    tryAddDecor('ironOreNode', zone.tx + rng.range(-3.0, 3.0), zone.ty + rng.range(-3.0, 3.0), 0.2, true);
+    tryAddDecor('berryBush', zone.tx + rng.range(-3.2, 3.2), zone.ty + rng.range(-3.2, 3.2), 0.15, true);
+    tryAddDecor('mushrooms', zone.tx + rng.range(-3.2, 3.2), zone.ty + rng.range(-3.2, 3.2), 0.1, true);
   }
 
   let shorePropIdx = 0;

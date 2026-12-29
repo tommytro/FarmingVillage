@@ -1,4 +1,4 @@
-import './style.css';
+﻿import './style.css';
 import { Application, Container, TextureSource } from 'pixi.js';
 import { loadAllSpriteImages } from './art/spriteLoader';
 import { PixelCamera, type ZoomTier } from './engine/camera';
@@ -27,6 +27,7 @@ import {
 import { DefenseCombatSystem } from './sim/defenseCombat';
 import { DiplomacyManager } from './sim/diplomacy';
 import { EnemyManager, type RaidCombatContext } from './sim/enemies';
+import { ExplorationManager } from './sim/exploration';
 import { FarmManager, isCropSeedItem, WATERING_CAN_MAX_CHARGES } from './sim/farming';
 import { HEARTH_BLESSING_HP_REGEN_PER_SEC } from './sim/family';
 import { FISH_SPECIES, FishingManager } from './sim/fishing';
@@ -40,12 +41,20 @@ import {
   isBanditLootChestId,
   isInsideTownBoundary,
   setTownBoundaryRadius,
+  setTownCenter,
   StorageManager,
   TOWN_CENTER_TX,
   TOWN_CENTER_TY,
 } from './sim/storage';
 import { VILLAGER_TRAITS, VillagerManager } from './sim/villagers';
-import { createRandomWorldSeed, generateWorldBlueprint, type GeneratedWorldBlueprint } from './sim/worldGen';
+import {
+  BIOME_DEFS,
+  createRandomWorldSeed,
+  generateWorldBlueprint,
+  sampleBiomeAt,
+  type GeneratedWorldBlueprint,
+  type WorldSizePreset,
+} from './sim/worldGen';
 import { WorldMapState } from './sim/worldMapState';
 import { createCombatController } from './game/combatAndDeath';
 import { createInteractionController } from './game/interactions';
@@ -117,11 +126,11 @@ async function bootstrap(): Promise<void> {
 
   // Scene hierarchy (strictly ordered for post-multiply additive emissive lighting!):
   // 1. worldContainer (moves with camera)
-  //      ├── groundLayer (organic terrain, diorama skirt, retaining walls, stone stairs)
-  //      ├── decalLayer (pond water ripples)
-  //      ├── objectLayer (y-sorted real PNG buildings, trees, props, player)
-  //      ├── player.vfxLayer (crisp 1x slash sparks, dust & dash afterimages)
-  //      └── worldEffectsLayer (chimney smoke, ground rain splashes)
+  //      â”œâ”€â”€ groundLayer (organic terrain, diorama skirt, retaining walls, stone stairs)
+  //      â”œâ”€â”€ decalLayer (pond water ripples)
+  //      â”œâ”€â”€ objectLayer (y-sorted real PNG buildings, trees, props, player)
+  //      â”œâ”€â”€ player.vfxLayer (crisp 1x slash sparks, dust & dash afterimages)
+  //      â””â”€â”€ worldEffectsLayer (chimney smoke, ground rain splashes)
   // 2. lightingLayer (screen-space day/night multiply grade)
   // 3. worldGlowContainer (synced to camera; additive window/lantern glows & warm ground light pools!)
   // 4. weatherLayer (screen-space 1x rain/snow clipped over village island)
@@ -133,6 +142,7 @@ async function bootstrap(): Promise<void> {
 
   let currentSeason: Season = 'summer'; // Core Clear-Sky Highland 40 anchor!
   let currentBlueprint: GeneratedWorldBlueprint = generateWorldBlueprint(createRandomWorldSeed());
+  setTownCenter(currentBlueprint.centerTx, currentBlueprint.centerTy);
   const world = new WorldMap(atlas, currentSeason, currentBlueprint);
   const interiors = new Map<string, InteriorScene>([
     ['camp-tent', new InteriorScene(atlas, TENT_INTERIOR_DEF)],
@@ -146,6 +156,8 @@ async function bootstrap(): Promise<void> {
   const enemies = new EnemyManager(currentBlueprint.enemySpawns);
   const enemyRenderer = new EnemyRenderer(atlas, world.objectLayer);
   const villagers = new VillagerManager(currentBlueprint.captiveSpawn);
+  villagers.setCaptiveSpawns(currentBlueprint.captiveSpawns);
+  villagers.ensureWorldCaptivesPresent();
   const villagerRenderer = new VillagerRenderer(atlas, world.objectLayer);
   const diplomacy = new DiplomacyManager(currentBlueprint.neighborCities, currentBlueprint.ocean);
   const diplomacyRenderer = new DiplomacyRenderer(atlas, world.objectLayer);
@@ -153,6 +165,7 @@ async function bootstrap(): Promise<void> {
   const livestockRenderer = new LivestockRenderer(atlas, world.objectLayer);
   const fishing = new FishingManager(currentBlueprint.waterBodies, currentBlueprint.seedHash);
   const fishingRenderer = new FishingRenderer(atlas, world.objectLayer);
+  const exploration = new ExplorationManager();
   const raids = new RaidManager();
   const defenseCombat = new DefenseCombatSystem();
   let droppedPacks: DroppedPackRecord[] = [];
@@ -248,12 +261,12 @@ async function bootstrap(): Promise<void> {
   let saveWorldToSlotRef: (slotId: import('./sim/saveSchema').SaveSlotId, toastMsg?: string) => boolean = () => false;
   let applyLoadedSaveRef: (data: import('./sim/saveSchema').SaveGameData, toastMsg?: string) => void = () => {};
   let slotDisplayNameRef: (slotId: import('./sim/saveSchema').SaveSlotId) => string = (s) => s;
-  let resetToNewWorldRef: (customSeed?: string) => void = () => {};
+  let resetToNewWorldRef: (customSeed?: string, sizePreset?: WorldSizePreset) => void = () => {};
   let runSceneFadeRef: (onSwap: () => void) => void = (cb) => cb();
   const saveWorldToSlot = (slotId: import('./sim/saveSchema').SaveSlotId, toastMsg?: string) => saveWorldToSlotRef(slotId, toastMsg);
   const applyLoadedSave = (data: import('./sim/saveSchema').SaveGameData, toastMsg?: string) => applyLoadedSaveRef(data, toastMsg);
   const slotDisplayName = (slotId: import('./sim/saveSchema').SaveSlotId) => slotDisplayNameRef(slotId);
-  const resetToNewWorld = (customSeed?: string) => resetToNewWorldRef(customSeed);
+  const resetToNewWorld = (customSeed?: string, sizePreset?: WorldSizePreset) => resetToNewWorldRef(customSeed, sizePreset);
   const runSceneFade = (onSwap: () => void) => runSceneFadeRef(onSwap);
   const applyPlayerDamage = (amt: number, bypassInvuln = false) => applyPlayerDamageRef(amt, bypassInvuln);
   const eatItemFromSlot = (slotIdx: number) => eatItemFromSlotRef(slotIdx);
@@ -358,7 +371,7 @@ async function bootstrap(): Promise<void> {
       if (lvl.leveledUp) {
         player.triggerLevelUpFeedback(lvl.newLevel);
         inventoryUi.showToast(
-          `Level Up! Reached Level ${lvl.newLevel} (+${lvl.levelsGained} SP — press T for Skill Tree)!`,
+          `Level Up! Reached Level ${lvl.newLevel} (+${lvl.levelsGained} SP â€” press T for Skill Tree)!`,
         );
       } else {
         inventoryUi.showToast('Granted +100 XP (F3 Debug).');
@@ -384,12 +397,25 @@ async function bootstrap(): Promise<void> {
       inventoryUi.showToast('Cleared active raid wave.');
     },
     onDebugSpawnCaravan: () => {
+      if (diplomacy.getDiscoveredCities().length === 0) {
+        inventoryUi.showToast('No cities discovered yet! Explore, assign a Town Scout [V], or click +City Scout first.');
+        return;
+      }
       const c = diplomacy.spawnCaravanNow();
       inventoryUi.showToast(
         c
           ? `Dispatched ${c.cityName} Trade Caravan along the highway! Check World Map [M].`
-          : 'No non-hostile cities available to send a caravan.',
+          : 'No discovered non-hostile cities with vast surplus ready to send a caravan.',
       );
+    },
+    onDebugSpawnCityScout: () => {
+      const scout = diplomacy.spawnCityScoutNow();
+      if (!scout) {
+        inventoryUi.showToast('All neighboring cities are already discovered or have active scouts patrolling.');
+        return;
+      }
+      saveWorldToSlot('autosave');
+      inventoryUi.showToast(`${scout.cityName} dispatched a Military Scout along the frontier road!`);
     },
     onDebugSpawnHerd: () => {
       const spawned = livestock.spawnDebugHerd(buildings, storage, player.tx, player.ty);
@@ -424,6 +450,46 @@ async function bootstrap(): Promise<void> {
       saveWorldToSlot('autosave');
       inventoryUi.showToast('Arrived at the Ocean Cove beach! Build a Lake Dock & Merchant Ship to sail sea routes.');
     },
+    onDebugWarpTerrace: () => {
+      const tr = currentBlueprint.terraces[0];
+      if (!tr) {
+        inventoryUi.showToast('No Elevation Terraces in this world.');
+        return;
+      }
+      const rtx = tr.rampSide === 'se' ? tr.maxTx + 2.4 : (tr.rampStart + tr.rampEnd) * 0.5;
+      const rty = tr.rampSide === 'se' ? (tr.rampStart + tr.rampEnd) * 0.5 : tr.maxTy + 2.4;
+      scenes.showOverworldImmediate();
+      player.teleportTo(rtx, rty, tr.rampSide === 'se' ? 'NW' : 'NE');
+      player.z = world.getElevationAt(player.tx, player.ty);
+      camera.follow(player.screenPos.x, player.screenPos.y - 10, 1, true);
+      inventoryUi.showToast(`Warped to ${tr.name} ramp base (${tr.rampSide.toUpperCase()} stairs)!`);
+    },
+    onDebugWarpShrine: () => {
+      const sh = currentBlueprint.shrines[0];
+      if (!sh) {
+        inventoryUi.showToast('No Ancient Shrines in this world.');
+        return;
+      }
+      scenes.showOverworldImmediate();
+      const safe = world.findSafeSpawnPosition(sh.tx + 1.2, sh.ty + 1.6, 5);
+      player.teleportTo(safe.tx, safe.ty, 'NW');
+      player.z = world.getElevationAt(player.tx, player.ty);
+      camera.follow(player.screenPos.x, player.screenPos.y - 10, 1, true);
+      inventoryUi.showToast(`Warped beside ${sh.name}! Press [E] to discover its lost recipe.`);
+    },
+    onDebugWarpStronghold: () => {
+      const gate = currentBlueprint.gates.find((g) => g.id === 'ironfang-stronghold-gate');
+      if (!gate) {
+        inventoryUi.showToast('No Ironfang Stronghold in this world.');
+        return;
+      }
+      scenes.showOverworldImmediate();
+      const safe = world.findSafeSpawnPosition(gate.tx, gate.ty + 2.8, 5);
+      player.teleportTo(safe.tx, safe.ty, 'NE');
+      player.z = world.getElevationAt(player.tx, player.ty);
+      camera.follow(player.screenPos.x, player.screenPos.y - 10, 1, true);
+      inventoryUi.showToast('Warped outside Ironfang Stronghold! Open the gate to challenge the Ironfang Warlord.');
+    },
     onDebugTriggerSickness: () => {
       let res = villagers.getResidents();
       if (res.length === 0) {
@@ -446,7 +512,7 @@ async function bootstrap(): Promise<void> {
       inventory.addItem('healing_salve', 1);
       saveWorldToSlot('autosave');
       inventoryUi.showToast(
-        `${victim.name} caught Highland Fever (35%)! Granted 2× Herbal Poultice & 1× Healing Salve to test treatment.`,
+        `${victim.name} caught Highland Fever (35%)! Granted 2Ã— Herbal Poultice & 1Ã— Healing Salve to test treatment.`,
       );
     },
     onDebugSpawnFamily: () => {
@@ -491,7 +557,7 @@ async function bootstrap(): Promise<void> {
           }
         }
         if (!placed) {
-          inventoryUi.showToast('No dry clear 4×4 plot found near camp for the debug Small House.');
+          inventoryUi.showToast('No dry clear 4Ã—4 plot found near camp for the debug Small House.');
           return;
         }
         placed.tier = 1;
@@ -508,7 +574,7 @@ async function bootstrap(): Promise<void> {
       saveWorldToSlot('autosave');
       inventoryUi.showToast(
         candidate
-          ? `Family test ready! Small House built, ${candidate.name} at 5♥ & granted Promise Ring — press E to Talk & Propose!`
+          ? `Family test ready! Small House built, ${candidate.name} at 5â™¥ & granted Promise Ring â€” press E to Talk & Propose!`
           : `Family test ready! Small House built & granted Promise Ring!`,
       );
     },
@@ -579,7 +645,7 @@ async function bootstrap(): Promise<void> {
     lastFarmCheck = null;
     lastFarmMode = null;
     syncUiBlocking();
-    inventoryUi.showToast('Move cursor to choose a spot · Press R to rotate · Left-click to place plan.');
+    inventoryUi.showToast('Move cursor to choose a spot Â· Press R to rotate Â· Left-click to place plan.');
   };
 
   const inventoryUi = new InventoryUi(
@@ -637,7 +703,7 @@ async function bootstrap(): Promise<void> {
     const prevDef = getItemDef(playerStats.equippedArmor);
     const left = inventory.addItem(playerStats.equippedArmor, 1);
     if (left > 0) {
-      inventoryUi.showToast('Pack is full — clear 1 slot before unequipping armor.');
+      inventoryUi.showToast('Pack is full â€” clear 1 slot before unequipping armor.');
       return;
     }
     playerStats.equipArmor(null);
@@ -712,12 +778,12 @@ async function bootstrap(): Promise<void> {
         buildings.cancelAndRefund(buildingId, inventory);
         const inst = buildings.get(buildingId);
         if (inst) world.syncBuildingVisual(inst, buildings);
-        inventoryUi.showToast('Construction cancelled — materials returned to your pack.');
+        inventoryUi.showToast('Construction cancelled â€” materials returned to your pack.');
       },
       onRemovePlan: (buildingId) => {
         if (buildings.removePlan(buildingId, inventory)) {
           world.removeBuildingPlanVisual(buildingId, buildings);
-          inventoryUi.showToast('Building plan removed — any deposited materials returned.');
+          inventoryUi.showToast('Building plan removed â€” any deposited materials returned.');
         }
       },
       onQuickRepair: (buildingId) => {
@@ -798,7 +864,7 @@ async function bootstrap(): Promise<void> {
           isPlayerHome,
           canClaimAsPlayerHome: !hasOtherCouple,
           bedsLabel: `${occ} / ${info.beds} Beds`,
-          occupantsLabel: names.length > 0 ? `Residents: ${names.join(', ')}` : 'Vacant — ready for a family or to claim as your home.',
+          occupantsLabel: names.length > 0 ? `Residents: ${names.join(', ')}` : 'Vacant â€” ready for a family or to claim as your home.',
         };
       },
       onClaimPlayerHome: (buildingId) => {
@@ -857,6 +923,7 @@ async function bootstrap(): Promise<void> {
     },
     isInTown: isPlayerInTown,
     onCrafted: (msg) => inventoryUi.showToast(msg),
+    getUnlockedRecipes: () => exploration.unlockedRecipeIds,
     onOpenInfirmaryCabinet: (buildingId) => {
       const b = buildings.get(buildingId);
       const chest = storage.ensureBuiltInChest(
@@ -900,6 +967,11 @@ async function bootstrap(): Promise<void> {
             : player.ty;
       return {
         ...cart,
+        centerTx: currentBlueprint.centerTx,
+        centerTy: currentBlueprint.centerTy,
+        mapWidth: currentBlueprint.width,
+        terraces: currentBlueprint.terraces,
+        exploration,
         playerTx: overworldTx,
         playerTy: overworldTy,
         playerFacing: player.facing,
@@ -923,6 +995,44 @@ async function bootstrap(): Promise<void> {
       };
     },
     onToast: (msg) => inventoryUi.showToast(msg),
+    onFastTravelWaystone: (waystoneId) => {
+      if (activeScene !== 'overworld') {
+        inventoryUi.showToast('Step outside before using Waystone Fast Travel.');
+        return;
+      }
+      if (player.boating) {
+        inventoryUi.showToast('Disembark your Rowboat [Q] before Fast Traveling.');
+        return;
+      }
+      if (raids.phase === 'active') {
+        inventoryUi.showToast('Cannot Fast Travel while a Raid is actively attacking Town!');
+        return;
+      }
+      const list = exploration.getAttunedWaystones(currentBlueprint, buildings);
+      const dest = list.find((w) => w.id === waystoneId);
+      if (!dest) {
+        inventoryUi.showToast('That Waystone is not attuned yet.');
+        return;
+      }
+      const nearAny = list.some((w) => Math.hypot(player.tx - w.tx, player.ty - w.ty) <= 4.5);
+      const villageHasWaystone = list.some((w) => w.isBuilt);
+      if (!nearAny && !(isPlayerInTown() && villageHasWaystone)) {
+        inventoryUi.showToast('Stand near an attuned Waystone (or in Town with a Village Waystone) to Fast Travel!');
+        return;
+      }
+      mapUi.setOpen(false);
+      runSceneFade(() => {
+        const safe = world.findSafeSpawnPosition(dest.tx + 1.1, dest.ty + 1.2, 5);
+        player.teleportTo(safe.tx, safe.ty, 'SE');
+        player.z = world.getElevationAt(player.tx, player.ty);
+        const pPos = player.screenPos;
+        player.spawnFarmBurst(pPos.x, pPos.y - 20, 'harvest');
+        camera.follow(pPos.x, pPos.y - 10, 1, true);
+        mapState.updateExploration(player.tx, player.ty, 9.5);
+        saveWorldToSlot('autosave');
+        inventoryUi.showToast(`Fast-traveled to ${dest.name}!`);
+      });
+    },
   });
 
   villageUi = new VillageUi(hudEl, villagers, buildings, inventory, {
@@ -993,7 +1103,7 @@ async function bootstrap(): Promise<void> {
         return { ok: false, reaction: '' };
       }
       inventory.removeFromSlot(inventory.selectedQuickbarIndex, 1);
-      inventoryUi.showToast(`Gifted ${sel.def.name}! (+${res.pointsGained} Friendship · ${res.newHearts}♥)`);
+      inventoryUi.showToast(`Gifted ${sel.def.name}! (+${res.pointsGained} Friendship Â· ${res.newHearts}â™¥)`);
       return { ok: true, reaction: res.reaction };
     },
     onSetVillagerDuty: (villagerId, duty) => {
@@ -1177,7 +1287,7 @@ async function bootstrap(): Promise<void> {
         if (chestLeft > 0) pickups.spawnDrop(res.itemId, chestLeft, player.tx, player.ty);
       }
       saveWorldToSlot('autosave');
-      inventoryUi.showToast(`Received ${res.count}× ${getItemDef(res.itemId).name}! ${res.quote ?? ''}`);
+      inventoryUi.showToast(`Received ${res.count}Ã— ${getItemDef(res.itemId).name}! ${res.quote ?? ''}`);
     },
     onSetChildMentorship: (childId, focus) => {
       if (villagers.setChildMentorship(childId, focus)) {
@@ -1223,7 +1333,15 @@ async function bootstrap(): Promise<void> {
     },
     isInTown: isPlayerInTown,
     isRaidActive: () => raids.phase === 'active',
-    isCityDiscovered: (cityId) => mapState.isPoiDiscovered(`poi-city-${cityId}`),
+    isCityDiscovered: (cityId) => diplomacy.isCityDiscovered(cityId) || mapState.isPoiDiscovered(`poi-city-${cityId}`),
+    onFirstContact: (cityId, source) => {
+      const ev = diplomacy.discoverCity(cityId, source);
+      mapState.revealPoi(`poi-city-${cityId}`, 9.0);
+      if (ev) {
+        saveWorldToSlot('autosave');
+        inventoryUi.showToast(ev.message);
+      }
+    },
     onTradeExecuted: (msg) => {
       saveWorldToSlot('autosave');
       inventoryUi.showToast(msg);
@@ -1280,7 +1398,7 @@ async function bootstrap(): Promise<void> {
     getAvailableEscortCount: () => villagers.getAvailableEscortCount(),
     getVillagerStageLabel: (villagerId) => {
       const v = villagers.getById(villagerId);
-      return v ? `${v.name}: ${v.taskLabel}` : 'Preparing Cart…';
+      return v ? `${v.name}: ${v.taskLabel}` : 'Preparing Cartâ€¦';
     },
     onCancelTradeOrder: (orderId) => {
       if (diplomacy.cancelPlayerTradeOrder(orderId, livestock)) {
@@ -1402,7 +1520,7 @@ async function bootstrap(): Promise<void> {
       const left = inventory.addItem(got.itemId, got.count);
       if (left > 0) storage.addItemToTownChests(got.itemId, left);
       saveWorldToSlot('autosave');
-      inventoryUi.showToast(`Collected ${got.count}× ${getItemDef(got.itemId).name} from ${a.name}!`);
+      inventoryUi.showToast(`Collected ${got.count}Ã— ${getItemDef(got.itemId).name} from ${a.name}!`);
     },
     onSetAssignment: (animalId, assignment) => {
       const res = livestock.setAssignment(animalId, assignment, buildings);
@@ -1463,7 +1581,7 @@ async function bootstrap(): Promise<void> {
     },
     onSkillsReset: (refunded) => {
       saveWorldToSlot('autosave');
-      inventoryUi.showToast(`Reset all skills — refunded ${refunded} Skill Points!`);
+      inventoryUi.showToast(`Reset all skills â€” refunded ${refunded} Skill Points!`);
     },
   });
 
@@ -1561,6 +1679,7 @@ async function bootstrap(): Promise<void> {
     livestockRenderer,
     fishing,
     fishingRenderer,
+    exploration,
     raids,
     defenseCombat,
     buildings,
@@ -1677,7 +1796,7 @@ async function bootstrap(): Promise<void> {
     onImportJsonText: (jsonText) => {
       const parsed = saveStorage.parseImportedSaveJson(jsonText);
       if (!parsed) {
-        inventoryUi.showToast('Invalid save JSON file — could not import.');
+        inventoryUi.showToast('Invalid save JSON file â€” could not import.');
         return;
       }
       saveMenuUi.setOpen(false);
@@ -1686,8 +1805,8 @@ async function bootstrap(): Promise<void> {
         saveWorldToSlot('autosave');
       });
     },
-    onNewWorld: (customSeed) => {
-      runSceneFade(() => resetToNewWorld(customSeed));
+    onNewWorld: (customSeed, sizePreset) => {
+      runSceneFade(() => resetToNewWorld(customSeed, sizePreset));
     },
   });
 
@@ -1791,6 +1910,7 @@ async function bootstrap(): Promise<void> {
     diplomacy,
     livestock,
     fishing,
+    exploration,
     pickups,
     scenes,
     inventoryUi,
@@ -2090,7 +2210,7 @@ async function bootstrap(): Promise<void> {
   const startPos = player.screenPos;
   camera.follow(startPos.x, startPos.y - 10, 1, true);
 
-  // Zoom cycle shortcuts (- / =) so keys 1–9 stay dedicated to the Minecraft-style Quickbar
+  // Zoom cycle shortcuts (- / =) so keys 1â€“9 stay dedicated to the Minecraft-style Quickbar
   const zoomOrder: ZoomTier[] = ['closeup', 'standard', 'overview'];
   input.onPress('Minus', () => {
     const idx = zoomOrder.indexOf(camera.tier);
@@ -2118,6 +2238,7 @@ async function bootstrap(): Promise<void> {
     const skillBonuses = playerStats.getSkillBonuses();
     const boardedBoat = activeScene === 'overworld' ? fishing.getBoardedBoat() : null;
     player.boating = Boolean(boardedBoat);
+    player.fishing = activeScene === 'overworld' && Boolean(fishing.session);
     const activeWorld =
       activeScene === 'cave' && activeCave
         ? activeCave
@@ -2228,9 +2349,21 @@ async function bootstrap(): Promise<void> {
       const settlementSnap = evaluateSettlementProgress(buildings, villagers, diplomacy);
       const granaryCount = getActiveGranaryCount(buildings);
       const cropGrowthMult = 1 + Math.min(2, granaryCount) * 0.45;
-      if (farm.update(dt, currentSeason, env.weather, cropGrowthMult) && activeScene === 'overworld') {
+      if (
+        farm.update(dt, currentSeason, env.weather, cropGrowthMult, (tx, ty) =>
+          exploration.getBeehivePollinationMult(tx, ty, buildings),
+        ) &&
+        activeScene === 'overworld'
+      ) {
         world.syncFarmVisuals(farm);
       }
+      exploration.updateBeehives(
+        dt,
+        currentSeason,
+        buildings,
+        (tx, ty, r) => farm.getAllPlots().filter((p) => p.cropId && Math.hypot(p.tileTx - tx, p.tileTy - ty) <= r).length,
+        (tx, ty, r) => world.countOrchardTreesNear(tx, ty, r),
+      );
 
       const ovPlayerTx =
         activeScene === 'cave' && activeCave
@@ -2281,8 +2414,35 @@ async function bootstrap(): Promise<void> {
         playerStats,
         enemies,
         (tx, ty) => world.findSafeSpawnPosition(tx, ty),
+        {
+          findLandRoute: (sx, sy, gx, gy) =>
+            world.findNpcPath(sx, sy, gx, gy, {
+              allowPlayerGates: true,
+              preferRoads: true,
+              smoothMaxStep: 6,
+              maxNodes: 12000,
+            }),
+          isBlocked: (tx, ty) => !world.isNpcTilePassable(tx, ty, true),
+          getVersion: () => world.getNavGridVersion(),
+        },
+        {
+          playerTx: player.tx,
+          playerTy: player.ty,
+          residentPositions: villagers
+            .getResidents()
+            .filter((r) => !r.inCaveId && r.activity !== 'trade_caravan' && r.activity !== 'trade_escort')
+            .map((r) => ({ tx: r.tx, ty: r.ty })),
+        },
       );
       for (const dEv of diploEvents) {
+        if (dEv.type === 'city_discovered') {
+          mapState.revealPoi(`poi-city-${dEv.cityId}`, 9.0);
+          saveWorldToSlot('autosave');
+        }
+        // Do not leak undiscovered city names in background inter-city trade toasts
+        if (dEv.type === 'inter_city_trade' && !diplomacy.isCityDiscovered(dEv.cityId)) {
+          continue;
+        }
         inventoryUi.showToast(dEv.message);
       }
 
@@ -2297,6 +2457,7 @@ async function bootstrap(): Promise<void> {
           const v = villagers.getById(villagerId);
           return v ? { tx: v.tx, ty: v.ty } : null;
         },
+        (sx, sy, gx, gy) => world.findNpcPath(sx, sy, gx, gy, { allowPlayerGates: true, maxNodes: 1600 }),
       );
       for (const lEv of livestockEvents) {
         if (lEv.type === 'born' || lEv.type === 'matured') {
@@ -2372,6 +2533,7 @@ async function bootstrap(): Promise<void> {
             inventoryUi.showToast(msg);
           }
         },
+        (sx, sy, gx, gy) => world.findNpcPath(sx, sy, gx, gy, { allowPlayerGates: false, maxNodes: 1800 }),
       );
       for (const strike of ovStrikes) {
         if (strike.targetKind === 'villager' && strike.targetId) {
@@ -2429,7 +2591,7 @@ async function bootstrap(): Promise<void> {
           if (stolen) {
             strike.enemy.stolenLoot = [...(strike.enemy.stolenLoot ?? []), stolen];
             inventoryUi.showToast(
-              `Raiders looted ${stolen.count}× ${getItemDef(stolen.itemId).name} from Town Storage — defeat them to recover it!`,
+              `Raiders looted ${stolen.count}Ã— ${getItemDef(stolen.itemId).name} from Town Storage â€” defeat them to recover it!`,
             );
           }
           continue;
@@ -2442,7 +2604,7 @@ async function bootstrap(): Promise<void> {
             } else {
               enemies.applyParryStagger(strike.enemy, player.tx, player.ty);
               player.triggerParrySuccessFeedback();
-              inventoryUi.showToast('PARRIED! Strike now for a 1.75× Counter-Crit!');
+              inventoryUi.showToast('PARRIED! Strike now for a 1.75Ã— Counter-Crit!');
             }
           } else if (player.isDodgeInvulnerable()) {
             player.spawnWorldNumber(pPos.x, pPos.y - 44, 'DODGE!', 0x92c8c8);
@@ -2475,6 +2637,27 @@ async function bootstrap(): Promise<void> {
           playerTx: player.tx,
           playerTy: player.ty,
           playerOnOverworld: activeScene === 'overworld',
+          findPath: (sx, sy, gx, gy, opts) => world.findNpcPath(sx, sy, gx, gy, opts),
+          hasLineOfSight: (x0, y0, x1, y1, allowGates) => world.hasClearNpcLineOfSight(x0, y0, x1, y1, allowGates),
+          getNavVersion: () => world.getNavGridVersion(),
+          pickUnexploredScoutTarget: (fromTx, fromTy) =>
+            mapState.findNearestUnexploredTarget(fromTx, fromTy, (tx, ty) => world.isNpcTilePassable(tx, ty, true)),
+          onScoutReveal: (sx, sy, radius, scoutName) => {
+            const newlyFound = mapState.revealArea(sx, sy, radius);
+            for (const poi of newlyFound) {
+              if (poi.category === 'city') {
+                const cid = poi.id.replace('poi-city-', '') as import('./sim/worldGen').CityId;
+                const ev = diplomacy.discoverCity(cid, 'town_scout', scoutName);
+                if (ev) {
+                  saveWorldToSlot('autosave');
+                  inventoryUi.showToast(ev.message);
+                }
+              } else {
+                inventoryUi.showToast(`${scoutName} discovered: ${poi.name}!`);
+              }
+            }
+            return newlyFound.length;
+          },
           findNearestFishingSpot: (fromTx, fromTy) => {
             let bestDock: { tx: number; ty: number; waterKind: 'pond' | 'lake' | 'ocean'; onDock: boolean; dockTier: number; dockBuildingId?: string } | null = null;
             let bestDockDist = Infinity;
@@ -2685,15 +2868,26 @@ async function bootstrap(): Promise<void> {
       world.streamTerrainForViewport(camera.x, camera.y, camera.viewportWidth, camera.viewportHeight, 2);
       const newlyDiscovered = mapState.updateExploration(player.tx, player.ty);
       for (const poi of newlyDiscovered) {
+        if (poi.category === 'city') {
+          const cid = poi.id.replace('poi-city-', '') as import('./sim/worldGen').CityId;
+          const ev = diplomacy.discoverCity(cid, 'player');
+          if (ev) {
+            saveWorldToSlot('autosave');
+            inventoryUi.showToast(ev.message);
+            continue;
+          }
+        }
         inventoryUi.showToast(`Discovered: ${poi.name}! (Press M to view on World Map)`);
       }
 
+      player.z = world.getElevationAt(player.tx, player.ty);
       enemyRenderer.sync(
         enemies.enemies,
         elapsedSec,
         world.showDebugHitboxes,
         enemies.projectiles,
         defenseCombat.projectiles,
+        (tx, ty) => world.getElevationAt(tx, ty),
       );
       villagerRenderer.sync(villagers.villagers, elapsedSec, world.showDebugHitboxes);
       diplomacyRenderer.sync(currentBlueprint.neighborCities, diplomacy, elapsedSec, world.showDebugHitboxes);
@@ -2792,7 +2986,7 @@ async function bootstrap(): Promise<void> {
             buildings,
             farm,
           );
-        } else if (selEntry?.stack.itemId === 'tree_sapling') {
+        } else if (selEntry?.stack.itemId === 'tree_sapling' || selEntry?.stack.itemId === 'apple_sapling' || selEntry?.stack.itemId === 'pear_sapling') {
           lastChestCheck = null;
           lastFarmCheck = null;
           lastFarmMode = null;
@@ -2989,6 +3183,27 @@ async function bootstrap(): Promise<void> {
             () => handleContextInteract(),
             { key: 'U', label: 'Gate Info / Repair', onClick: () => buildingUi.openFor(nearPlayerGate.id) },
           );
+        } else if (
+          currentBlueprint.shrines.find((s) => Math.hypot(player.tx - s.tx, player.ty - s.ty) <= 2.6)
+        ) {
+          const sh = currentBlueprint.shrines.find((s) => Math.hypot(player.tx - s.tx, player.ty - s.ty) <= 2.6)!;
+          inventoryUi.setInteractPrompt(
+            exploration.isShrineDiscovered(sh.id) ? `${sh.name} (Discovered)` : `Discover ${sh.name}`,
+            () => handleContextInteract(),
+          );
+        } else if (
+          currentBlueprint.wildWaystones.find((w) => Math.hypot(player.tx - w.tx, player.ty - w.ty) <= 2.5)
+        ) {
+          const ws = currentBlueprint.wildWaystones.find((w) => Math.hypot(player.tx - w.tx, player.ty - w.ty) <= 2.5)!;
+          inventoryUi.setInteractPrompt(
+            exploration.isWaystoneAttuned(ws.id) ? `Fast Travel — ${ws.name}` : `Attune ${ws.name}`,
+            () => handleContextInteract(),
+          );
+        } else if (nearInst?.defId === 'beehive' && nearInst.state === 'active' && exploration.getBeehiveState(nearInst.id).honeyCount > 0) {
+          const hc = exploration.getBeehiveState(nearInst.id).honeyCount;
+          inventoryUi.setInteractPrompt(`Harvest ${hc}× Wild Highland Honey`, () => handleContextInteract());
+        } else if (nearInst?.defId === 'waystone' && nearInst.state === 'active') {
+          inventoryUi.setInteractPrompt('Fast Travel — Village Waystone', () => handleContextInteract());
         } else if (nearTaskBoard) {
           inventoryUi.setInteractPrompt('Open Town Task Board & Roster', () => villageUi.openBoard());
         } else if (nearCave) {
@@ -2999,7 +3214,7 @@ async function bootstrap(): Promise<void> {
             nearDoor.label,
             () => enterBuilding(nearDoor),
             nextTier
-              ? { key: 'U', label: `Upgrade → ${nextTier.name}`, onClick: () => buildingUi.openFor(nearInst.id) }
+              ? { key: 'U', label: `Upgrade â†’ ${nextTier.name}`, onClick: () => buildingUi.openFor(nearInst.id) }
               : { key: 'U', label: nearInst.state === 'damaged' ? 'Repair Building' : 'Building Info', onClick: () => buildingUi.openFor(nearInst.id) },
           );
         } else if (nearInst) {
@@ -3068,7 +3283,7 @@ async function bootstrap(): Promise<void> {
           } else {
             const nextTier = buildings.getNextTierDef(nearInst);
             inventoryUi.setInteractPrompt(
-              nextTier ? `Upgrade → ${nextTier.name}` : 'Building Info',
+              nextTier ? `Upgrade â†’ ${nextTier.name}` : 'Building Info',
               () => buildingUi.openFor(nearInst.id),
             );
           }
@@ -3105,7 +3320,7 @@ async function bootstrap(): Promise<void> {
         if (player.isParrying()) {
           activeCave.enemies.applyParryStagger(strike.enemy, player.tx, player.ty);
           player.triggerParrySuccessFeedback();
-          inventoryUi.showToast('PARRIED! Strike now for a 1.75× Counter-Crit!');
+          inventoryUi.showToast('PARRIED! Strike now for a 1.75Ã— Counter-Crit!');
         } else if (player.isDodgeInvulnerable()) {
           player.spawnWorldNumber(pPos.x, pPos.y - 44, 'DODGE!', 0x92c8c8);
         } else {
@@ -3121,7 +3336,7 @@ async function bootstrap(): Promise<void> {
         if (nearSeam) {
           inventoryUi.setInteractPrompt(
             nearSeam.claimed
-              ? `Permanent ${nearSeam.seam.label} Seam (Claimed — Villagers Mining)`
+              ? `Permanent ${nearSeam.seam.label} Seam (Claimed â€” Villagers Mining)`
               : `Claim Permanent ${nearSeam.seam.label} Seam for Village Mining`,
             () => handleContextInteract(),
           );
@@ -3165,7 +3380,7 @@ async function bootstrap(): Promise<void> {
       const nearProp = !blockedInt && !nearRes ? activeInterior.findNearbyInteractable(player.tx, player.ty) : null;
       if (nearRes) {
         inventoryUi.setInteractPrompt(
-          nearRes.isPlayerSpouse ? `Talk to ${nearRes.name} (♥ Spouse)` : `Talk to ${nearRes.name}`,
+          nearRes.isPlayerSpouse ? `Talk to ${nearRes.name} (â™¥ Spouse)` : `Talk to ${nearRes.name}`,
           () => villageUi.openTalk(nearRes.id),
         );
       } else {
@@ -3173,6 +3388,17 @@ async function bootstrap(): Promise<void> {
       }
     }
 
+    if (activeScene === 'overworld') {
+      const curBiome = sampleBiomeAt(
+        currentBlueprint.seedHash,
+        currentBlueprint.centerTx,
+        currentBlueprint.centerTy,
+        currentBlueprint.width,
+        player.tx,
+        player.ty,
+      );
+      hud?.setBiomeLabel(BIOME_DEFS[curBiome].name);
+    }
     hud?.updateStatus(
       env.getFormattedTime(),
       player.tx,

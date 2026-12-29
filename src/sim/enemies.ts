@@ -42,6 +42,7 @@ export type EnemyKind =
   | 'bandit_knight'
   | 'bandit_crossbowman'
   | 'bandit_king'
+  | 'dread_warlord'
   | 'cave_slime'
   | 'cave_goblin'
   | 'cave_spider';
@@ -258,6 +259,29 @@ export const ENEMY_DEFS: Record<EnemyKind, EnemyDef> = {
       { itemId: 'roasted_meat', count: 2 },
     ],
   },
+  dread_warlord: {
+    kind: 'dread_warlord',
+    name: 'Ironfang Warlord',
+    maxHp: 260,
+    damage: 26,
+    xpReward: 320,
+    patrolSpeed: 1.15,
+    chaseSpeed: 2.55,
+    aggroRange: 9.0,
+    attackRange: 2.5,
+    windupSec: 0.68,
+    attackCooldownSec: 1.5,
+    leashRange: 12.5,
+    respawnSec: 420,
+    colliderRx: 15,
+    colliderRy: 7.5,
+    isBoss: true,
+    drops: [
+      { itemId: 'highland_crystal', count: 2 },
+      { itemId: 'gold_ingot', count: 2 },
+      { itemId: 'wild_honey', count: 2 },
+    ],
+  },
   cave_slime: {
     kind: 'cave_slime',
     name: 'Cave Slime',
@@ -358,6 +382,11 @@ export interface EnemyInstance {
   /** Resources looted by this raider/bandit from Town Chests or caravans (dropped back when killed!) */
   stolenLoot?: ItemStack[];
   lootedChestIds?: string[];
+  // Transient A* navigation state
+  navPath?: Array<{ tx: number; ty: number }> | null;
+  navGoalTx?: number;
+  navGoalTy?: number;
+  navAgeSec?: number;
 }
 
 export interface RaidTargetBuilding {
@@ -737,7 +766,43 @@ export class EnemyManager {
     raidContext?: RaidCombatContext,
     storage?: StorageManager,
     onLootDelivered?: (ev: StolenLootDeliveredEvent) => void,
+    findPath?: (startTx: number, startTy: number, goalTx: number, goalTy: number) => Array<{ tx: number; ty: number }>,
   ): EnemyStrikeEvent[] {
+    const stepWithPath = (e: EnemyInstance, gx: number, gy: number, speed: number): { tx: number; ty: number; movedDist: number; intended: number } => {
+      const distGoal = Math.hypot(gx - e.tx, gy - e.ty);
+      let tx = gx;
+      let ty = gy;
+      if (findPath && distGoal > 2.4) {
+        e.navAgeSec = (e.navAgeSec ?? 0) + dt;
+        const goalMoved = Math.hypot(gx - (e.navGoalTx ?? -999), gy - (e.navGoalTy ?? -999)) > 1.3;
+        if (!e.navPath || e.navPath.length === 0 || goalMoved || e.navAgeSec > 2.2) {
+          const p = findPath(e.tx, e.ty, gx, gy);
+          e.navPath = p.length > 0 ? p : null;
+          e.navGoalTx = gx;
+          e.navGoalTy = gy;
+          e.navAgeSec = 0;
+        }
+        if (e.navPath && e.navPath.length > 0) {
+          while (e.navPath.length > 1 && Math.hypot(e.navPath[0].tx - e.tx, e.navPath[0].ty - e.ty) <= 0.48) {
+            e.navPath.shift();
+          }
+          tx = e.navPath[0].tx;
+          ty = e.navPath[0].ty;
+        }
+      } else {
+        e.navPath = null;
+      }
+      const dx = tx - e.tx;
+      const dy = ty - e.ty;
+      const d = Math.max(0.01, Math.hypot(dx, dy));
+      const intended = speed * dt;
+      const moved = resolveMove(e.tx + (dx / d) * intended, e.ty + (dy / d) * intended, e.tx, e.ty);
+      const movedDist = Math.hypot(moved.tx - e.tx, moved.ty - e.ty);
+      if (intended > 0.005 && movedDist < intended * 0.4) {
+        e.navPath = null;
+      }
+      return { tx: moved.tx, ty: moved.ty, movedDist, intended };
+    };
     const strikes: EnemyStrikeEvent[] = [];
     const playerInCampSanctuary =
       enforceCampSanctuary &&
@@ -1006,15 +1071,11 @@ export class EnemyManager {
         }
 
         if (dist > Math.max(0.9, effRange * 0.72)) {
-          const nx = dx / Math.max(0.01, dist);
-          const ny = dy / Math.max(0.01, dist);
-          const candTx = e.tx + nx * def.chaseSpeed * dt;
-          const candTy = e.ty + ny * def.chaseSpeed * dt;
-          const moved = resolveMove(candTx, candTy, e.tx, e.ty);
-          const intendedStep = def.chaseSpeed * dt;
-          const actualStep = Math.hypot(moved.tx - e.tx, moved.ty - e.ty);
-          e.tx = moved.tx;
-          e.ty = moved.ty;
+          const s = stepWithPath(e, tgtTx, tgtTy, def.chaseSpeed);
+          const intendedStep = s.intended;
+          const actualStep = s.movedDist;
+          e.tx = s.tx;
+          e.ty = s.ty;
           e.walkPhase += dt * 9;
 
           // If blocked by a player-built wall or closed gate, bash straight through it!
@@ -1107,14 +1168,9 @@ export class EnemyManager {
           e.hp = e.maxHp;
         } else {
           e.facing = facingFromDelta(hx, hy, e.facing);
-          const moved = resolveMove(
-            e.tx + (hx / hDist) * def.chaseSpeed * 0.9 * dt,
-            e.ty + (hy / hDist) * def.chaseSpeed * 0.9 * dt,
-            e.tx,
-            e.ty,
-          );
-          e.tx = moved.tx;
-          e.ty = moved.ty;
+          const s = stepWithPath(e, e.homeTx, e.homeTy, def.chaseSpeed * 0.9);
+          e.tx = s.tx;
+          e.ty = s.ty;
           e.walkPhase += dt * 7;
         }
         continue;
@@ -1166,9 +1222,9 @@ export class EnemyManager {
             !enforceCampSanctuary ||
             Math.hypot(candTx - CAMP_SAFE_CENTER_TX, candTy - CAMP_SAFE_CENTER_TY) >= CAMP_SAFE_RADIUS_TILES
           ) {
-            const moved = resolveMove(candTx, candTy, e.tx, e.ty);
-            e.tx = moved.tx;
-            e.ty = moved.ty;
+            const s = stepWithPath(e, playerTx, playerTy, def.chaseSpeed);
+            e.tx = s.tx;
+            e.ty = s.ty;
             e.walkPhase += dt * 9;
           }
         }

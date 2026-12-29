@@ -1,4 +1,5 @@
 import { Container, Graphics, Sprite, Texture } from 'pixi.js';
+import { buildAnimatedFlameFrames } from '../art/entityAnimations';
 import { buildGroundShadowAsset } from '../art/grounding';
 import { buildSpriteTextureFromImage, type RawImageAtlas } from '../art/spriteLoader';
 import type { FacingDir } from '../art/playerSprites';
@@ -262,6 +263,7 @@ export class CaveScene implements WalkableWorld {
 
   private readonly oreVisuals: CaveOreVisual[] = [];
   private readonly torchVisuals: CaveTorchVisual[] = [];
+  private readonly torchFrames: Texture[];
   private readonly chestVisuals: CaveChestVisual[] = [];
   private readonly critters: CaveCritterVisual[] = [];
   private readonly dustMotes: DustMote[] = [];
@@ -328,13 +330,13 @@ export class CaveScene implements WalkableWorld {
     this.daylightGlow.alpha = 0.72;
     this.glowLayer.addChild(this.daylightGlow);
 
-    // 3. Flickering Standing Torch Braziers across every chamber hub
-    const torchTex = buildSpriteTextureFromImage(atlas.caveTorch, { groundContactAO: true });
+    // 3. Flickering Standing Torch Braziers across every chamber hub (4 animated flame frames)
+    this.torchFrames = buildAnimatedFlameFrames(atlas.caveTorch, 21);
     const torchGlowTex = buildTorchGlow(96);
     for (let i = 0; i < blueprint.torches.length; i++) {
       const t = blueprint.torches[i];
       const p = tileToScreen(t.tx, t.ty, 0);
-      const spr = new Sprite(torchTex);
+      const spr = new Sprite(this.torchFrames[0]);
       spr.anchor.set(0.5, 0.92);
       spr.x = Math.round(p.x);
       spr.y = Math.round(p.y);
@@ -1518,6 +1520,8 @@ export class CaveScene implements WalkableWorld {
     for (const tv of this.torchVisuals) {
       const flicker = 0.88 + Math.sin(timeSec * 8.4 + tv.phase) * 0.08 + Math.sin(timeSec * 15.2 + tv.phase) * 0.04;
       tv.glow.alpha = 0.72 * flicker;
+      const fIdx = Math.floor(timeSec * 7.5 + tv.phase) % this.torchFrames.length;
+      if (tv.sprite.texture !== this.torchFrames[fIdx]) tv.sprite.texture = this.torchFrames[fIdx];
     }
     if (this.seamGlow) {
       const pulse = 0.55 + Math.sin(timeSec * 2.8) * 0.2;

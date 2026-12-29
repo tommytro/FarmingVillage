@@ -1,45 +1,24 @@
-import { Container, Graphics, Sprite, type Texture } from 'pixi.js';
-import { buildSpriteTextureFromImage, type RawImageAtlas } from '../art/spriteLoader';
+import { Container, Graphics, Sprite } from 'pixi.js';
+import { buildAllLivestockAnimSets, type LivestockAnimSet } from '../art/entityAnimations';
+import type { RawImageAtlas } from '../art/spriteLoader';
 import { isoDepth, tileToScreen } from '../engine/iso';
 import { PALETTE } from '../engine/palette';
 import { LIVESTOCK_DEFS, type LivestockRecord, type LivestockSpecies } from '../sim/livestock';
 
-const SPECIES_TINTS: Record<LivestockSpecies, number> = {
-  chicken: 0xfff0c4,
-  sheep: 0xf5f2e0,
-  cow: 0xe8c4a8,
-  donkey: 0xc8d0d8,
-  horse: 0xd8a882,
-};
-
 /**
  * Renders palette-locked Clear-Sky Highland 40 farm animals, pack donkeys, and riding horses
- * on `world.objectLayer` (TEMP Guardrail-#5 placeholders pending 429 quota reset; strictly
- * `scale.x = ±1, scale.y = 1` with crisp 1× saddle/saddlebag/produce/hunger/heart markers!).
+ * on `world.objectLayer` with continuous idle/graze/walk sprite animations, unclipped shadows,
+ * strict 1× integer unit scale (zero-mixel rule), and crisp saddle/produce/hunger/heart markers.
  */
 export class LivestockRenderer {
-  private readonly textures: Record<LivestockSpecies, { se: Texture; ne: Texture }>;
+  private readonly textures: Record<LivestockSpecies, LivestockAnimSet>;
   private readonly sprites = new Map<string, Sprite>();
   private readonly overlayGfx = new Graphics();
   private hostLayer: Container;
 
   constructor(atlas: RawImageAtlas, hostLayer: Container) {
     this.hostLayer = hostLayer;
-    const makePair = (seImg: HTMLImageElement, neImg: HTMLImageElement, rx: number, ry: number) => ({
-      se: buildSpriteTextureFromImage(seImg, {
-        shadow: { rx, ry, offsetX: 0, offsetY: -1, alpha: 0.32 },
-      }),
-      ne: buildSpriteTextureFromImage(neImg, {
-        shadow: { rx, ry, offsetX: 0, offsetY: -1, alpha: 0.32 },
-      }),
-    });
-    this.textures = {
-      chicken: makePair(atlas.animalChickenSE, atlas.animalChickenNE, 10, 4.5),
-      sheep: makePair(atlas.animalSheepSE, atlas.animalSheepNE, 12, 5.2),
-      cow: makePair(atlas.animalCowSE, atlas.animalCowNE, 14, 6.0),
-      donkey: makePair(atlas.animalDonkeySE, atlas.animalDonkeyNE, 13, 5.6),
-      horse: makePair(atlas.animalHorseSE, atlas.animalHorseNE, 14, 6.2),
-    };
+    this.textures = buildAllLivestockAnimSets(atlas);
     this.overlayGfx.zIndex = 999995;
     this.hostLayer.addChild(this.overlayGfx);
   }
@@ -73,44 +52,52 @@ export class LivestockRenderer {
     }
 
     for (const a of visible) {
+      const animSet = this.textures[a.species];
       let spr = this.sprites.get(a.id);
       if (!spr) {
-        spr = new Sprite(this.textures[a.species].se);
-        spr.anchor.set(0.5, 0.78);
+        spr = new Sprite(animSet.idle.SE[0]);
+        spr.anchor.set(0.5, animSet.anchorY);
         this.hostLayer.addChild(spr);
         this.sprites.set(a.id, spr);
       }
-
-      const pair = this.textures[a.species];
-      const useNE = a.facing === 'NE' || a.facing === 'NW';
-      const flipX = a.facing === 'SW' || a.facing === 'NW';
-      spr.texture = useNE ? pair.ne : pair.se;
-      // Strict integer unit scale (zero-mixel rule)
-      spr.scale.set(flipX ? -1 : 1, 1);
-      spr.tint = a.isWild ? SPECIES_TINTS[a.species] : SPECIES_TINTS[a.species];
 
       const pos = tileToScreen(a.tx, a.ty, 0);
       const isMounted = mountedAnimalId === a.id;
       const isMoving =
         isMounted || Math.hypot(a.targetTx - a.tx, a.targetTy - a.ty) > 0.25 || a.assignment === 'follow_player';
-      const bob = isMoving ? Math.abs(Math.sin(a.walkPhase)) * 1.4 : 0;
+
+      const idSeed = a.id.charCodeAt(a.id.length - 1) * 1.9 + a.id.charCodeAt(0) * 0.4;
+      if (isMoving) {
+        const frames = animSet.walk[a.facing];
+        spr.texture = frames[Math.abs(Math.floor(a.walkPhase * 1.4)) % frames.length];
+      } else if (((timeSec + idSeed) % 7.5) > 5.2) {
+        const frames = animSet.graze[a.facing];
+        spr.texture = frames[Math.floor(timeSec * 3.2 + idSeed) % frames.length];
+      } else {
+        const frames = animSet.idle[a.facing];
+        spr.texture = frames[Math.floor(timeSec * 2.2 + idSeed) % frames.length];
+      }
+
+      // Pre-mirrored directional textures -> keep scale strictly (1, 1)!
+      spr.scale.set(1, 1);
+      spr.tint = 0xffffff;
       spr.x = Math.round(pos.x);
-      spr.y = Math.round(pos.y - bob);
+      spr.y = Math.round(pos.y);
       spr.zIndex = isoDepth(a.tx, a.ty, 0, isMounted ? 19 : 17);
 
       const cx = Math.round(pos.x);
-      const topY = Math.round(pos.y - 34 - bob);
+      const topY = Math.round(pos.y - (a.species === 'horse' ? 46 : a.species === 'chicken' ? 24 : 36));
 
       // Saddlebag / Saddle 1x pixel indicators so Donkeys & Horses read clearly at a glance
       if (a.species === 'donkey' && a.owned) {
         const bagCol = a.assignment === 'town_haul' ? 0x9a7554 : 0xbd7e26;
-        this.overlayGfx.rect(cx - 8, Math.round(pos.y - 19 - bob), 5, 5).fill({ color: PALETTE.ink });
-        this.overlayGfx.rect(cx - 7, Math.round(pos.y - 18 - bob), 3, 3).fill({ color: bagCol });
-        this.overlayGfx.rect(cx + 3, Math.round(pos.y - 19 - bob), 5, 5).fill({ color: PALETTE.ink });
-        this.overlayGfx.rect(cx + 4, Math.round(pos.y - 18 - bob), 3, 3).fill({ color: bagCol });
+        this.overlayGfx.rect(cx - 8, Math.round(pos.y - 20), 5, 5).fill({ color: PALETTE.ink });
+        this.overlayGfx.rect(cx - 7, Math.round(pos.y - 19), 3, 3).fill({ color: bagCol });
+        this.overlayGfx.rect(cx + 3, Math.round(pos.y - 20), 5, 5).fill({ color: PALETTE.ink });
+        this.overlayGfx.rect(cx + 4, Math.round(pos.y - 19), 3, 3).fill({ color: bagCol });
       } else if (a.species === 'horse' && a.owned) {
-        this.overlayGfx.rect(cx - 5, Math.round(pos.y - 21 - bob), 10, 5).fill({ color: PALETTE.ink });
-        this.overlayGfx.rect(cx - 4, Math.round(pos.y - 20 - bob), 8, 3).fill({ color: 0x4678a8 });
+        this.overlayGfx.rect(cx - 5, Math.round(pos.y - 26), 10, 5).fill({ color: PALETTE.ink });
+        this.overlayGfx.rect(cx - 4, Math.round(pos.y - 25), 8, 3).fill({ color: 0x4678a8 });
       }
 
       if (isMounted) continue;

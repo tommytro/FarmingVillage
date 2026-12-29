@@ -7,6 +7,7 @@ import {
   buildMeadowGrassTuftTextures,
   type GroundShadowAsset,
 } from './grounding';
+import { buildAnimatedFlameFrames } from './entityAnimations';
 import { buildSpriteTextureFromImage, type RawImageAtlas } from './spriteLoader';
 
 export type EnvPropKind =
@@ -63,7 +64,17 @@ export type EnvPropKind =
   | 'plantedSapling'
   | 'youngTree'
   | 'fernFlowers'
-  | 'mushrooms';
+  | 'mushrooms'
+  | 'ancientShrine'
+  | 'waystoneDormant'
+  | 'waystoneActive'
+  | 'beehive'
+  | 'terraceRampSE'
+  | 'terraceRampSW'
+  | 'appleTree'
+  | 'appleTreeEmpty'
+  | 'pearTree'
+  | 'pearTreeEmpty';
 
 export interface EnvTextureSet {
   campTent: Texture;
@@ -74,7 +85,9 @@ export interface EnvTextureSet {
   smallHouse: Texture;
   smallHouseGlow: Texture;
   timberLonghouse: Texture;
+  timberLonghouseGlow: Texture;
   campfire: Texture;
+  campfireFrames: Texture[];
   campfireGlow: Texture;
   campBench: Texture;
   campSupplies: Texture;
@@ -94,7 +107,9 @@ export interface EnvTextureSet {
   spikeTrap: Texture;
   guardPost: Texture;
   blacksmithForge: Texture;
+  blacksmithForgeGlow: Texture;
   infirmary: Texture;
+  infirmaryGlow: Texture;
   granary: Texture;
   pavedRoad: Texture;
   chickenCoop: Texture;
@@ -126,12 +141,27 @@ export interface EnvTextureSet {
   youngTree: Texture;
   fernFlowers: Texture;
   mushrooms: Texture;
+  ancientShrine: Texture;
+  ancientShrineGlow: Texture;
+  waystoneDormant: Texture;
+  waystoneActive: Texture;
+  waystoneActiveGlow: Texture;
+  beehive: Texture;
+  terraceRampSE: Texture;
+  terraceRampSW: Texture;
+  appleTree: Texture;
+  appleTreeEmpty: Texture;
+  pearTree: Texture;
+  pearTreeEmpty: Texture;
   soilDry: Texture;
   soilWet: Texture;
   cropSeeded: Texture;
   cropTurnip: [Texture, Texture, Texture];
   cropWheat: [Texture, Texture, Texture];
   cropCarrot: [Texture, Texture, Texture];
+  cropMelon: [Texture, Texture, Texture];
+  cropPumpkin: [Texture, Texture, Texture];
+  cropFrostroot: [Texture, Texture, Texture];
   droppedPack: Texture;
   groundLightPool: Texture;
   canopyDapple: Texture;
@@ -155,6 +185,64 @@ function buildSmallHouseGlow(w: number, h: number): Texture {
         const col = d < 0.28 ? PALETTE.ivory : PALETTE.amberBase;
         glow.px(x, y, col, Math.pow(1 - d, 1.7) * 0.72);
       }
+    }
+  }
+  return glow.toTexture();
+}
+
+/** Smooth radial warm glow for Village Infirmary (`infirmary.png`, 275x250) amber windows */
+function buildInfirmaryGlow(w: number, h: number): Texture {
+  const glow = new PixelBuffer(w, h);
+  const windows = [
+    { cx: 43, cy: 174, rx: 18, ry: 20 },
+    { cx: 74, cy: 186, rx: 18, ry: 20 },
+  ];
+  for (const win of windows) {
+    for (let y = Math.max(0, win.cy - win.ry); y <= Math.min(h - 1, win.cy + win.ry); y++) {
+      for (let x = Math.max(0, win.cx - win.rx); x <= Math.min(w - 1, win.cx + win.rx); x++) {
+        const d = Math.hypot((x - win.cx) / win.rx, (y - win.cy) / win.ry);
+        if (d >= 1) continue;
+        const col = d < 0.28 ? PALETTE.ivory : PALETTE.amberBase;
+        glow.px(x, y, col, Math.pow(1 - d, 1.7) * 0.7);
+      }
+    }
+  }
+  return glow.toTexture();
+}
+
+/** Smooth radial warm glow for Timber Longhouse (`timber_longhouse.png`, 277x252) shuttered windows */
+function buildTimberLonghouseGlow(w: number, h: number): Texture {
+  const glow = new PixelBuffer(w, h);
+  const windows = [
+    { cx: 48, cy: 172, rx: 20, ry: 20 },
+    { cx: 80, cy: 186, rx: 20, ry: 20 },
+  ];
+  for (const win of windows) {
+    for (let y = Math.max(0, win.cy - win.ry); y <= Math.min(h - 1, win.cy + win.ry); y++) {
+      for (let x = Math.max(0, win.cx - win.rx); x <= Math.min(w - 1, win.cx + win.rx); x++) {
+        const d = Math.hypot((x - win.cx) / win.rx, (y - win.cy) / win.ry);
+        if (d >= 1) continue;
+        const col = d < 0.28 ? PALETTE.ivory : PALETTE.amberBase;
+        glow.px(x, y, col, Math.pow(1 - d, 1.7) * 0.7);
+      }
+    }
+  }
+  return glow.toTexture();
+}
+
+/** Smooth radial warm forge furnace glow (`blacksmith_forge.png`, 228x205, hearth at 103, 146) */
+function buildBlacksmithForgeGlow(w: number, h: number): Texture {
+  const glow = new PixelBuffer(w, h);
+  const cx = 103;
+  const cy = 146;
+  const rx = 28;
+  const ry = 24;
+  for (let y = Math.max(0, cy - ry); y <= Math.min(h - 1, cy + ry); y++) {
+    for (let x = Math.max(0, cx - rx); x <= Math.min(w - 1, cx + rx); x++) {
+      const d = Math.hypot((x - cx) / rx, (y - cy) / ry);
+      if (d >= 1) continue;
+      const col = d < 0.32 ? PALETTE.ivory : PALETTE.amberBase;
+      glow.px(x, y, col, Math.pow(1 - d, 1.55) * 0.86);
     }
   }
   return glow.toTexture();
@@ -284,6 +372,7 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
   const campfire = buildSpriteTextureFromImage(atlas.campfire, {
     groundContactAO: true,
   });
+  const campfireFrames = buildAnimatedFlameFrames(atlas.campfire, 42);
 
   const campBench = buildSpriteTextureFromImage(atlas.campBench, {
     winterRoofSnow: isWinter,
@@ -370,25 +459,21 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     groundContactAO: true,
   });
 
-  // TEMP: dedicated infirmary sprite pending 429 quota reset
   const infirmary = buildSpriteTextureFromImage(atlas.infirmary, {
     winterRoofSnow: isWinter,
     groundContactAO: true,
   });
 
-  // TEMP: dedicated granary sprite pending image-generator quota reset
-  const granary = buildSpriteTextureFromImage(atlas.smallHouse, {
+  const granary = buildSpriteTextureFromImage(atlas.granary, {
     winterRoofSnow: isWinter,
     groundContactAO: true,
   });
 
-  // TEMP: dedicated timber longhouse sprite pending image-generator quota reset
-  const timberLonghouse = buildSpriteTextureFromImage(atlas.smallHouse, {
+  const timberLonghouse = buildSpriteTextureFromImage(atlas.timberLonghouse, {
     winterRoofSnow: isWinter,
     groundContactAO: true,
   });
 
-  // TEMP: dedicated livestock shelter sprites pending image-generator quota reset
   const chickenCoop = buildSpriteTextureFromImage(atlas.chickenCoop, {
     winterRoofSnow: isWinter,
     groundContactAO: true,
@@ -401,7 +486,6 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     winterRoofSnow: isWinter,
     groundContactAO: true,
   });
-  // TEMP: dedicated market chest & trade cart sprites pending image-generator quota reset
   const marketChest = buildSpriteTextureFromImage(atlas.marketChest, {
     groundContactAO: true,
   });
@@ -412,8 +496,7 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     winterRoofSnow: isWinter,
     groundContactAO: false,
   });
-  // TEMP: dedicated merchant ship sprite pending 429 quota reset
-  const tradeShip = buildSpriteTextureFromImage(atlas.tradeShip, {
+  const tradeShip = buildSpriteTextureFromImage(atlas.tradeShipSE, {
     groundContactAO: false,
   });
 
@@ -551,6 +634,68 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     groundContactAO: 'strong',
   });
 
+  const ancientShrine = buildSpriteTextureFromImage(atlas.ancientShrine, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+  const waystoneDormant = buildSpriteTextureFromImage(atlas.waystoneDormant, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+  const waystoneActive = buildSpriteTextureFromImage(atlas.waystoneActive, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+  const beehive = buildSpriteTextureFromImage(atlas.beehive, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+  const terraceRampSE = buildSpriteTextureFromImage(atlas.terraceRampSE, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+  const terraceRampSW = buildSpriteTextureFromImage(atlas.terraceRampSW, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+  const appleTree = buildSpriteTextureFromImage(atlas.appleTree, {
+    seasonFoliage: season,
+    isEvergreen: false,
+    groundContactAO: true,
+  });
+  const appleTreeEmpty = buildSpriteTextureFromImage(atlas.appleTreeEmpty, {
+    seasonFoliage: season,
+    isEvergreen: false,
+    groundContactAO: true,
+  });
+  const pearTree = buildSpriteTextureFromImage(atlas.pearTree, {
+    seasonFoliage: season,
+    isEvergreen: false,
+    groundContactAO: true,
+  });
+  const pearTreeEmpty = buildSpriteTextureFromImage(atlas.pearTreeEmpty, {
+    seasonFoliage: season,
+    isEvergreen: false,
+    groundContactAO: true,
+  });
+
+  // Soft teal rune glows for Ancient Shrines & active Waystones at dusk/night
+  const buildTealRuneGlow = (w: number, h: number, cyFrac: number, radius: number, alphaMax: number): Texture => {
+    const glow = new PixelBuffer(w, h);
+    const cx = Math.round(w * 0.5);
+    const cy = Math.round(h * cyFrac);
+    for (let y = Math.max(0, cy - radius); y <= Math.min(h - 1, cy + radius); y++) {
+      for (let x = Math.max(0, cx - radius); x <= Math.min(w - 1, cx + radius); x++) {
+        const d = Math.hypot((x - cx) / radius, (y - cy) / (radius * 1.15));
+        if (d >= 1) continue;
+        glow.px(x, y, d < 0.3 ? '#92C8C8' : '#528C94', Math.pow(1 - d, 1.7) * alphaMax);
+      }
+    }
+    return glow.toTexture();
+  };
+  const ancientShrineGlow = buildTealRuneGlow(ancientShrine.width, ancientShrine.height, 0.42, 30, 0.58);
+  const waystoneActiveGlow = buildTealRuneGlow(waystoneActive.width, waystoneActive.height, 0.48, 34, 0.78);
+
   // Palette-locked farming beds & 4-stage starter crops (frost-dusted gently during Winter dormancy!)
   const soilDry = buildSpriteTextureFromImage(atlas.soilDry, {
     winterRoofSnow: isWinter,
@@ -573,6 +718,21 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     buildSpriteTextureFromImage(atlas.cropCarrot1, { winterRoofSnow: isWinter, groundContactAO: true }),
     buildSpriteTextureFromImage(atlas.cropCarrot2, { winterRoofSnow: isWinter, groundContactAO: true }),
     buildSpriteTextureFromImage(atlas.cropCarrot3, { winterRoofSnow: isWinter, groundContactAO: true }),
+  ];
+  const cropMelon: [Texture, Texture, Texture] = [
+    buildSpriteTextureFromImage(atlas.cropMelon1, { winterRoofSnow: isWinter, groundContactAO: true }),
+    buildSpriteTextureFromImage(atlas.cropMelon2, { winterRoofSnow: isWinter, groundContactAO: true }),
+    buildSpriteTextureFromImage(atlas.cropMelon3, { winterRoofSnow: isWinter, groundContactAO: true }),
+  ];
+  const cropPumpkin: [Texture, Texture, Texture] = [
+    buildSpriteTextureFromImage(atlas.cropPumpkin1, { winterRoofSnow: isWinter, groundContactAO: true }),
+    buildSpriteTextureFromImage(atlas.cropPumpkin2, { winterRoofSnow: isWinter, groundContactAO: true }),
+    buildSpriteTextureFromImage(atlas.cropPumpkin3, { winterRoofSnow: isWinter, groundContactAO: true }),
+  ];
+  const cropFrostroot: [Texture, Texture, Texture] = [
+    buildSpriteTextureFromImage(atlas.cropFrostroot1, { groundContactAO: true }),
+    buildSpriteTextureFromImage(atlas.cropFrostroot2, { groundContactAO: true }),
+    buildSpriteTextureFromImage(atlas.cropFrostroot3, { groundContactAO: true }),
   ];
 
   const droppedPack = buildSpriteTextureFromImage(atlas.droppedPack, {
@@ -879,6 +1039,104 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
       maxCastHeight: 14,
       southShadowDepth: 4,
     }),
+    ancientShrine: buildGroundShadowAsset(atlas.ancientShrine, 0.5, 0.88, {
+      mode: 'grounded',
+      sunDx: 0.4,
+      sunDy: 0.22,
+      maxCastHeight: 62,
+      southShadowDepth: 12,
+    }),
+    waystoneDormant: buildGroundShadowAsset(atlas.waystoneDormant, 0.5, 0.9, {
+      mode: 'grounded',
+      sunDx: 0.42,
+      sunDy: 0.22,
+      maxCastHeight: 68,
+      southShadowDepth: 8,
+    }),
+    waystoneActive: buildGroundShadowAsset(atlas.waystoneActive, 0.5, 0.9, {
+      mode: 'grounded',
+      sunDx: 0.42,
+      sunDy: 0.22,
+      maxCastHeight: 68,
+      southShadowDepth: 8,
+    }),
+    beehive: buildGroundShadowAsset(atlas.beehive, 0.5, 0.92, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.2,
+      maxCastHeight: 34,
+      southShadowDepth: 6,
+    }),
+    terraceRampSE: buildGroundShadowAsset(atlas.terraceRampSE, 0.5, 0.85, {
+      mode: 'grounded',
+      sunDx: 0.25,
+      sunDy: 0.14,
+      maxCastHeight: 12,
+      southShadowDepth: 4,
+    }),
+    terraceRampSW: buildGroundShadowAsset(atlas.terraceRampSW, 0.5, 0.85, {
+      mode: 'grounded',
+      sunDx: 0.25,
+      sunDy: 0.14,
+      maxCastHeight: 12,
+      southShadowDepth: 4,
+    }),
+    appleTree: buildGroundShadowAsset(atlas.appleTree, 0.5, 0.92, {
+      mode: 'canopy',
+      sunDx: 0.4,
+      sunDy: 0.22,
+      maxCastHeight: 74,
+      trunkCx: 54,
+      trunkCy: 118,
+      trunkRx: 12,
+      trunkRy: 6,
+      canopyRx: 42,
+      canopyRy: 20,
+      canopyOffsetX: 12,
+      canopyOffsetY: -2,
+    }),
+    appleTreeEmpty: buildGroundShadowAsset(atlas.appleTreeEmpty, 0.5, 0.92, {
+      mode: 'canopy',
+      sunDx: 0.4,
+      sunDy: 0.22,
+      maxCastHeight: 74,
+      trunkCx: 54,
+      trunkCy: 118,
+      trunkRx: 12,
+      trunkRy: 6,
+      canopyRx: 42,
+      canopyRy: 20,
+      canopyOffsetX: 12,
+      canopyOffsetY: -2,
+    }),
+    pearTree: buildGroundShadowAsset(atlas.pearTree, 0.5, 0.92, {
+      mode: 'canopy',
+      sunDx: 0.4,
+      sunDy: 0.22,
+      maxCastHeight: 74,
+      trunkCx: 51,
+      trunkCy: 116,
+      trunkRx: 11,
+      trunkRy: 5.5,
+      canopyRx: 36,
+      canopyRy: 18,
+      canopyOffsetX: 10,
+      canopyOffsetY: -2,
+    }),
+    pearTreeEmpty: buildGroundShadowAsset(atlas.pearTreeEmpty, 0.5, 0.92, {
+      mode: 'canopy',
+      sunDx: 0.4,
+      sunDy: 0.22,
+      maxCastHeight: 74,
+      trunkCx: 51,
+      trunkCy: 116,
+      trunkRx: 11,
+      trunkRy: 5.5,
+      canopyRx: 36,
+      canopyRy: 18,
+      canopyOffsetX: 10,
+      canopyOffsetY: -2,
+    }),
     townTaskBoard: buildGroundShadowAsset(atlas.townTaskBoard, 0.5, 0.92, {
       mode: 'grounded',
       sunDx: 0.36,
@@ -967,28 +1225,28 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
       mode: 'grounded',
       sunDx: 0.36,
       sunDy: 0.2,
-      maxCastHeight: 132,
+      maxCastHeight: 158,
       southShadowDepth: 11,
     }),
     infirmary: buildGroundShadowAsset(atlas.infirmary, 0.5, 0.86, {
       mode: 'grounded',
       sunDx: 0.36,
       sunDy: 0.2,
-      maxCastHeight: 168,
+      maxCastHeight: 170,
       southShadowDepth: 12,
     }),
-    granary: buildGroundShadowAsset(atlas.smallHouse, 0.5, 0.86, {
+    granary: buildGroundShadowAsset(atlas.granary, 0.5, 0.86, {
       mode: 'grounded',
       sunDx: 0.36,
       sunDy: 0.2,
-      maxCastHeight: 168,
-      southShadowDepth: 12,
+      maxCastHeight: 148,
+      southShadowDepth: 11,
     }),
-    timberLonghouse: buildGroundShadowAsset(atlas.smallHouse, 0.5, 0.86, {
+    timberLonghouse: buildGroundShadowAsset(atlas.timberLonghouse, 0.5, 0.86, {
       mode: 'grounded',
       sunDx: 0.36,
       sunDy: 0.2,
-      maxCastHeight: 168,
+      maxCastHeight: 172,
       southShadowDepth: 12,
     }),
     pavedRoad: buildGroundShadowAsset(atlas.constructionScaffolding, 0.5, 0.88, {
@@ -1002,35 +1260,35 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
       mode: 'grounded',
       sunDx: 0.36,
       sunDy: 0.2,
-      maxCastHeight: 120,
-      southShadowDepth: 10,
+      maxCastHeight: 112,
+      southShadowDepth: 9,
     }),
     livestockBarn: buildGroundShadowAsset(atlas.livestockBarn, 0.5, 0.86, {
       mode: 'grounded',
       sunDx: 0.36,
       sunDy: 0.2,
-      maxCastHeight: 168,
+      maxCastHeight: 172,
       southShadowDepth: 12,
     }),
     horseStable: buildGroundShadowAsset(atlas.horseStable, 0.5, 0.86, {
       mode: 'grounded',
       sunDx: 0.36,
       sunDy: 0.2,
-      maxCastHeight: 132,
+      maxCastHeight: 148,
       southShadowDepth: 11,
     }),
     marketChest: buildGroundShadowAsset(atlas.marketChest, 0.5, 0.84, {
       mode: 'grounded',
       sunDx: 0.34,
       sunDy: 0.18,
-      maxCastHeight: 24,
-      southShadowDepth: 5,
+      maxCastHeight: 38,
+      southShadowDepth: 6,
     }),
     tradeCart: buildGroundShadowAsset(atlas.tradeCart, 0.5, 0.82, {
       mode: 'grounded',
       sunDx: 0.34,
       sunDy: 0.18,
-      maxCastHeight: 36,
+      maxCastHeight: 32,
       southShadowDepth: 6,
     }),
     lakeDock: buildGroundShadowAsset(atlas.lakeDock, 0.5, 0.72, {
@@ -1040,12 +1298,12 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
       maxCastHeight: 16,
       southShadowDepth: 4,
     }),
-    tradeShip: buildGroundShadowAsset(atlas.tradeShip, 0.5, 0.64, {
+    tradeShip: buildGroundShadowAsset(atlas.tradeShipSE, 0.5, 0.72, {
       mode: 'grounded',
       sunDx: 0.24,
       sunDy: 0.14,
-      maxCastHeight: 18,
-      southShadowDepth: 4,
+      maxCastHeight: 34,
+      southShadowDepth: 5,
     }),
     banditTreasureChest: buildGroundShadowAsset(atlas.banditTreasureChest, 0.5, 0.88, {
       mode: 'grounded',
@@ -1107,7 +1365,9 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     smallHouse,
     smallHouseGlow: buildSmallHouseGlow(smallHouse.width, smallHouse.height),
     timberLonghouse,
+    timberLonghouseGlow: buildTimberLonghouseGlow(timberLonghouse.width, timberLonghouse.height),
     campfire,
+    campfireFrames,
     campfireGlow: buildCampfireGlow(campfire.width, campfire.height),
     campBench,
     campSupplies,
@@ -1127,7 +1387,9 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     spikeTrap,
     guardPost,
     blacksmithForge,
+    blacksmithForgeGlow: buildBlacksmithForgeGlow(blacksmithForge.width, blacksmithForge.height),
     infirmary,
+    infirmaryGlow: buildInfirmaryGlow(infirmary.width, infirmary.height),
     granary,
     pavedRoad,
     chickenCoop,
@@ -1159,12 +1421,27 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     youngTree,
     fernFlowers,
     mushrooms,
+    ancientShrine,
+    ancientShrineGlow,
+    waystoneDormant,
+    waystoneActive,
+    waystoneActiveGlow,
+    beehive,
+    terraceRampSE,
+    terraceRampSW,
+    appleTree,
+    appleTreeEmpty,
+    pearTree,
+    pearTreeEmpty,
     soilDry,
     soilWet,
     cropSeeded,
     cropTurnip,
     cropWheat,
     cropCarrot,
+    cropMelon,
+    cropPumpkin,
+    cropFrostroot,
     droppedPack,
     groundLightPool: buildGroundLightPool(),
     canopyDapple: buildCanopyDappleTexture(),

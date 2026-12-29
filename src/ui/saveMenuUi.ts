@@ -1,5 +1,5 @@
 import type { SaveSlotId } from '../sim/saveSchema';
-import { createRandomWorldSeed } from '../sim/worldGen';
+import { createRandomWorldSeed, WORLD_SIZE_PRESETS, type WorldSizePreset } from '../sim/worldGen';
 import type { SlotSummary } from '../engine/saveStorage';
 
 export interface SaveMenuCallbacks {
@@ -11,7 +11,7 @@ export interface SaveMenuCallbacks {
   onDeleteSlot: (slotId: SaveSlotId) => void;
   onExportSlot: (slotId: SaveSlotId) => void;
   onImportJsonText: (jsonText: string) => void;
-  onNewWorld: (customSeed?: string) => void;
+  onNewWorld: (customSeed?: string, sizePreset?: WorldSizePreset) => void;
 }
 
 const SLOT_TITLES: Record<SaveSlotId, string> = {
@@ -57,6 +57,7 @@ export class SaveMenuUi {
   private readonly listEl: HTMLDivElement;
   private readonly currentSeedEl: HTMLElement;
   private readonly seedInput: HTMLInputElement;
+  private readonly sizeSelect: HTMLSelectElement;
   private readonly fileInput: HTMLInputElement;
   private readonly newWorldBtn: HTMLButtonElement;
   private confirmNewWorld = false;
@@ -117,6 +118,16 @@ export class SaveMenuUi {
       this.newWorldBtn.textContent = 'Generate New World';
     });
 
+    this.sizeSelect = document.createElement('select');
+    this.sizeSelect.className = 'save-seed-input';
+    this.sizeSelect.style.maxWidth = '168px';
+    for (const presetId of ['standard', 'large', 'huge'] as const) {
+      const opt = document.createElement('option');
+      opt.value = presetId;
+      opt.textContent = WORLD_SIZE_PRESETS[presetId].label;
+      this.sizeSelect.appendChild(opt);
+    }
+
     const randomSeedBtn = document.createElement('button');
     randomSeedBtn.type = 'button';
     randomSeedBtn.className = 'pixel-btn';
@@ -127,7 +138,7 @@ export class SaveMenuUi {
       this.newWorldBtn.textContent = 'Generate New World';
     });
 
-    seedControls.append(this.seedInput, randomSeedBtn);
+    seedControls.append(this.seedInput, this.sizeSelect, randomSeedBtn);
     seedBar.append(curSeedWrap, seedControls);
 
     this.fileInput = document.createElement('input');
@@ -162,16 +173,20 @@ export class SaveMenuUi {
     this.newWorldBtn.textContent = 'Generate New World';
     this.newWorldBtn.addEventListener('click', () => {
       const typed = this.seedInput.value.trim();
+      const preset = (this.sizeSelect.value as WorldSizePreset) || 'standard';
       if (!this.confirmNewWorld) {
         this.confirmNewWorld = true;
-        this.newWorldBtn.textContent = typed ? `Click Again → Seed "${typed.toUpperCase()}"` : 'Click Again → Random New World';
+        const pLbl = WORLD_SIZE_PRESETS[preset].label;
+        this.newWorldBtn.textContent = typed
+          ? `Click Again → "${typed.toUpperCase()}" (${pLbl})`
+          : `Click Again → Random ${pLbl}`;
         return;
       }
       this.confirmNewWorld = false;
       this.newWorldBtn.textContent = 'Generate New World';
       this.seedInput.value = '';
       this.setOpen(false);
-      this.callbacks.onNewWorld(typed || undefined);
+      this.callbacks.onNewWorld(typed || undefined, preset);
     });
 
     const footerHint = document.createElement('span');

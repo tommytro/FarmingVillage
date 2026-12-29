@@ -408,8 +408,14 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   border-bottom: 2px solid var(--slate-mid);
   padding-bottom: 8px;
+}
+
+.inv-modal-header .pixel-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .inv-modal-title {
@@ -2392,6 +2398,8 @@ body {
 .ledger-pill.ledger-player_export { background: #4c3c22; color: #f6d878; border-color: #9e7c36; }
 .ledger-pill.ledger-allied_tribute { background: #264836; color: #7ef0a6; border-color: #468a5e; }
 .ledger-pill.ledger-ambush { background: #582224; color: #ff8e88; border-color: #c24a44; }
+.ledger-pill.ledger-discovery { background: #26485e; color: #9ae4ff; border-color: #4678a8; }
+.ledger-pill.ledger-barter { background: #4a3f1f; color: #f6d878; border-color: #eab444; }
 
 /* Per-Villager Guard / Soldier Duty Assignment Buttons */
 .village-duty-bar {
@@ -2446,6 +2454,11 @@ body {
 .village-duty-btn.duty-healer.active {
   background: #2e5e46;
   border-color: #98c462;
+  color: #f5f2e0;
+}
+.village-duty-btn.duty-scout.active {
+  background: #7c5c22;
+  border-color: #eab444;
   color: #f5f2e0;
 }
 

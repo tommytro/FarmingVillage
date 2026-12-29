@@ -13,6 +13,7 @@ import {
   type BuildingManager,
 } from '../sim/buildings';
 import type { DiplomacyManager } from '../sim/diplomacy';
+import type { ExplorationManager } from '../sim/exploration';
 import { isCropSeedItem, WATERING_CAN_MAX_CHARGES, type FarmManager } from '../sim/farming';
 import { MAX_FISHING_CAST_RANGE, type FishingManager } from '../sim/fishing';
 import type { PlayerInventory } from '../sim/inventory';
@@ -52,6 +53,7 @@ export interface InteractionControllerDeps {
   diplomacy: DiplomacyManager;
   livestock?: LivestockManager;
   fishing: FishingManager;
+  exploration?: ExplorationManager;
   pickups: PickupSystem;
   scenes: SceneController;
   inventoryUi: InventoryUi;
@@ -150,14 +152,15 @@ export function createInteractionController(deps: InteractionControllerDeps) {
         if (nearVillager.status === 'captive') {
           const res = deps.villagers.rescueCaptive(nearVillager.id);
           if (res.rescued && res.villager) {
-            const vPos = tileToScreen(res.villager.tx, res.villager.ty, 0);
+            const vPos = tileToScreen(res.villager.tx, res.villager.ty, deps.world.getElevationAt(res.villager.tx, res.villager.ty));
             deps.player.spawnFarmBurst(vPos.x, vPos.y - 12, 'harvest');
             const lvl = deps.playerStats.addXp(res.xpReward);
             deps.player.spawnWorldNumber(vPos.x, vPos.y - 46, `+${res.xpReward} XP`, 0xb0d676);
             if (lvl.leveledUp) deps.player.triggerLevelUpFeedback(lvl.newLevel);
             deps.saveAutosave();
+            const pron = res.villager.gender === 'male' ? 'He' : 'She';
             deps.inventoryUi.showToast(
-              `Rescued ${res.villager.name}! She joined your village and is heading back to camp (+${res.xpReward} XP)!`,
+              `Rescued ${res.villager.name}! ${pron} joined your village and is heading back to camp (+${res.xpReward} XP)!`,
             );
           }
           return;
@@ -375,9 +378,70 @@ export function createInteractionController(deps: InteractionControllerDeps) {
         deps.inventoryUi.showToast(`Boarded ${nearBoat.name}! Row across the waters · [Q] Disembark`);
         return;
       }
+      if (deps.exploration) {
+        // 1. Ancient Recipe Shrine discovery
+        for (const shrine of deps.world.blueprint.shrines) {
+          if (Math.hypot(deps.player.tx - shrine.tx, deps.player.ty - shrine.ty) <= 2.6) {
+            const res = deps.exploration.discoverShrine(shrine);
+            const sp = tileToScreen(shrine.tx, shrine.ty, deps.world.getElevationAt(shrine.tx, shrine.ty));
+            if (res.newlyDiscovered) {
+              deps.player.spawnFarmBurst(sp.x, sp.y - 26, 'harvest');
+              const lvl = deps.playerStats.addXp(75);
+              deps.player.spawnWorldNumber(sp.x, sp.y - 54, '+75 XP', 0x92c8c8);
+              if (lvl.leveledUp) deps.player.triggerLevelUpFeedback(lvl.newLevel);
+              deps.saveAutosave();
+              deps.inventoryUi.showToast(`Shrine Discovered: ${shrine.name}! Unlocked lost recipe "${shrine.recipeId.replace(/_/g, ' ')}"!`);
+            } else {
+              deps.inventoryUi.showToast(`${shrine.name} — recipe already unlocked.`);
+            }
+            return;
+          }
+        }
+        // 2. Wild Waystone attunement or Fast-Travel map prompt
+        for (const ws of deps.world.blueprint.wildWaystones) {
+          if (Math.hypot(deps.player.tx - ws.tx, deps.player.ty - ws.ty) <= 2.5) {
+            if (!deps.exploration.isWaystoneAttuned(ws.id)) {
+              deps.exploration.attuneWaystone(ws.id);
+              deps.world.setWaystoneVisualActive(ws.id);
+              const sp = tileToScreen(ws.tx, ws.ty, deps.world.getElevationAt(ws.tx, ws.ty));
+              deps.player.spawnFarmBurst(sp.x, sp.y - 28, 'harvest');
+              const lvl = deps.playerStats.addXp(40);
+              deps.player.spawnWorldNumber(sp.x, sp.y - 54, '+40 XP', 0x92c8c8);
+              if (lvl.leveledUp) deps.player.triggerLevelUpFeedback(lvl.newLevel);
+              deps.saveAutosave();
+              deps.inventoryUi.showToast(`Attuned ${ws.name}! Click glowing Waystones on Map [M] to Fast Travel.`);
+            } else {
+              deps.mapUi.setOpen(true);
+              deps.inventoryUi.showToast('Click any glowing attuned Waystone on the Map to Fast Travel!');
+            }
+            return;
+          }
+        }
+      }
       const nearBld = deps.world.findNearbyBuilding(deps.player.tx, deps.player.ty, deps.buildings);
       if (nearBld) {
         const inst = deps.buildings.get(nearBld.id);
+        if (inst?.defId === 'waystone' && inst.state === 'active') {
+          deps.mapUi.setOpen(true);
+          deps.inventoryUi.showToast('Village Waystone — click any glowing Waystone on the Map to Fast Travel!');
+          return;
+        }
+        if (inst?.defId === 'beehive' && inst.state === 'active' && deps.exploration) {
+          const collected = deps.exploration.collectBeehiveHoney(inst.id);
+          if (collected > 0) {
+            const leftover = deps.inventory.addItem('wild_honey', collected);
+            const sp = tileToScreen(inst.tx, inst.ty, deps.world.getElevationAt(inst.tx, inst.ty));
+            deps.player.spawnFarmBurst(sp.x, sp.y - 16, 'harvest');
+            deps.player.spawnWorldNumber(sp.x, sp.y - 36, `+${collected} Honey`, 0xeab444);
+            if (leftover > 0) deps.pickups.spawnDrop('wild_honey', leftover, inst.tx, inst.ty + 0.5);
+            deps.inventoryUi.showToast(`Harvested ${collected}× Wild Highland Honey!`);
+            return;
+          }
+          if (deps.getCurrentSeason() === 'winter') {
+            deps.inventoryUi.showToast('Bees are hibernating safely through Winter.');
+            return;
+          }
+        }
         if (inst?.defId === 'lake_dock' && inst.tier >= 2 && inst.state === 'active') {
           const chest = deps.storage.ensureBuiltInChest(
             getDockChestId(inst.id),
@@ -474,7 +538,9 @@ export function createInteractionController(deps: InteractionControllerDeps) {
       const forage = deps.world.findForageableNearby(deps.player.tx, deps.player.ty);
       if (forage) {
         const res = deps.world.forageTarget(forage);
-        deps.player.spawnForageBurst(res.hitWorldX, res.hitWorldY, res.kind === 'berryBush' ? 'berries' : 'mushroom');
+        const burstKind =
+          res.kind === 'berryBush' || res.kind === 'appleTree' || res.kind === 'pearTree' ? 'berries' : 'mushroom';
+        deps.player.spawnForageBurst(res.hitWorldX, res.hitWorldY, burstKind);
         for (const drop of res.drops) {
           deps.pickups.spawnDrop(drop.itemId, drop.count, res.dropTx, res.dropTy);
         }
@@ -1195,7 +1261,8 @@ export function createInteractionController(deps: InteractionControllerDeps) {
       }
       return;
     }
-    if (sel?.stack.itemId === 'tree_sapling') {
+    if (sel?.stack.itemId === 'tree_sapling' || sel?.stack.itemId === 'apple_sapling' || sel?.stack.itemId === 'pear_sapling') {
+      const sapItemId = sel.stack.itemId;
       const facingVec =
         deps.player.facing === 'SE'
           ? { dx: 1.25, dy: 0 }
@@ -1219,9 +1286,20 @@ export function createInteractionController(deps: InteractionControllerDeps) {
         );
       if (check.valid) {
         deps.inventory.removeFromSlot(deps.inventory.selectedQuickbarIndex, 1);
-        const planted = deps.world.plantSapling(check.centerTx, check.centerTy);
+        const planted =
+          sapItemId === 'apple_sapling'
+            ? deps.world.plantOrchardTree(check.centerTx, check.centerTy, 'appleTree')
+            : sapItemId === 'pear_sapling'
+              ? deps.world.plantOrchardTree(check.centerTx, check.centerTy, 'pearTree')
+              : deps.world.plantSapling(check.centerTx, check.centerTy);
         deps.player.spawnForageBurst(planted.worldX, planted.worldY, 'plant');
-        deps.inventoryUi.showToast('Planted a Tree Sapling — it will grow into a forest tree!');
+        deps.inventoryUi.showToast(
+          sapItemId === 'apple_sapling'
+            ? 'Planted a Highland Apple Tree!'
+            : sapItemId === 'pear_sapling'
+              ? 'Planted a Golden Pear Tree!'
+              : 'Planted a Tree Sapling — it will grow into a forest tree!',
+        );
         if (!deps.inventory.getSelectedEntry()) {
           deps.clearLastSaplingCheck();
           deps.world.updateSaplingPreview(false, 0, 0, deps.player.tx, deps.player.ty, deps.buildings);

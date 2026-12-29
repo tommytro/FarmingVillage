@@ -142,21 +142,25 @@ export function findOceanCoastPoint(
   return { tx: Math.round(t.tx * 10) / 10, ty: Math.round(t.ty * 10) / 10, dxScr, dyScr };
 }
 
-/** Generates a navigable Highland Ocean coastline bordering one edge of the `180×180` valley */
+/** Generates a navigable Highland Ocean coastline bordering one edge of the valley */
 export function makeOceanWaterBody(
   rng: SeededRng,
   cx: number,
   cy: number,
   seedHash: number,
+  halfSpanX = 2800,
+  halfSpanY = 1600,
 ): WaterBodySpec {
+  const scaleX = halfSpanX / 2800;
+  const scaleY = halfSpanY / 1600;
   const sides: readonly OceanSide[] = ['south', 'south', 'east', 'west'];
   const side = rng.pick(sides);
   const baseOffsetPx =
     side === 'south'
-      ? rng.range(800, 880)
+      ? rng.range(800, 880) * scaleY
       : side === 'east'
-        ? rng.range(1380, 1520)
-        : rng.range(-1520, -1380);
+        ? rng.range(1380, 1520) * scaleX
+        : rng.range(-1520, -1380) * scaleX;
   const waveAmp1 = rng.range(52, 86);
   const waveFreq1 = rng.range(0.0021, 0.0031);
   const wavePhase1 = rng.range(0, Math.PI * 2);
@@ -175,6 +179,8 @@ export function makeOceanWaterBody(
     wavePhase2,
     villageCoveTx: cx,
     villageCoveTy: cy,
+    worldCenterTx: cx,
+    worldCenterTy: cy,
   };
   const cove = findOceanCoastPoint(rawOcean, cx, cy, 0, seedHash, -72);
   const ocean: OceanCoastSpec = {
@@ -268,7 +274,9 @@ export function sampleProceduralWaterAt(
   for (let i = 0; i < waterBodies.length; i++) {
     const body = waterBodies[i];
     if (body.kind === 'ocean' && body.ocean) {
-      const { dxScr, dyScr } = tileToScreenOffset(worldCenterTx, worldCenterTy, tx, ty);
+      const oCx = body.ocean.worldCenterTx ?? worldCenterTx;
+      const oCy = body.ocean.worldCenterTy ?? worldCenterTy;
+      const { dxScr, dyScr } = tileToScreenOffset(oCx, oCy, tx, ty);
       const alongPx = body.ocean.side === 'south' ? dxScr : dyScr;
       const shift = sampleOceanCoastShiftPx(body.ocean, alongPx, tx, ty, seedHash);
       const seaDistPx =

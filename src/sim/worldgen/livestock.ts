@@ -79,7 +79,7 @@ export function generateWildLivestockGlades(ctx: WorldGenContext): void {
       0.38,
       glade.minNormR,
       glade.maxNormR,
-      6.8,
+      8.5,
       false,
     );
     meadowGlades.push({ cx: loc.tx, cy: loc.ty, rx: 6.4, ry: 5.6 });

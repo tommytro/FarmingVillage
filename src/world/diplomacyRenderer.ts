@@ -1,4 +1,10 @@
 import { Container, Graphics, Sprite, type Texture } from 'pixi.js';
+import {
+  buildAllLivestockAnimSets,
+  buildVillagerAnimSet,
+  type LivestockAnimSet,
+  type VillagerAnimSet,
+} from '../art/entityAnimations';
 import { buildSpriteTextureFromImage, type RawImageAtlas } from '../art/spriteLoader';
 import { isoDepth, tileToScreen } from '../engine/iso';
 import { PALETTE } from '../engine/palette';
@@ -18,9 +24,8 @@ const STANCE_COLORS: Record<DiplomaticStance, number> = {
  * hitched to exact Horses/Donkeys or hand-pushed right in front of the NPC!).
  */
 export class DiplomacyRenderer {
-  private readonly textures: Record<'male' | 'female', { se: Texture; ne: Texture }>;
-  private readonly donkeyTex: { se: Texture; ne: Texture };
-  private readonly horseTex: { se: Texture; ne: Texture };
+  private readonly textures: Record<'male' | 'female', VillagerAnimSet>;
+  private readonly livestockAnims: Record<'donkey' | 'horse', LivestockAnimSet>;
   private readonly shipTex: { se: Texture; ne: Texture };
   private readonly cartTex: Texture;
   private readonly envoySprites = new Map<string, Sprite>();
@@ -28,56 +33,31 @@ export class DiplomacyRenderer {
   private readonly caravanPackSprites = new Map<string, Sprite[]>();
   private readonly caravanCartSprites = new Map<string, Sprite[]>();
   private readonly caravanEscortSprites = new Map<string, Sprite[]>();
+  private readonly cityScoutSprites = new Map<string, Sprite>();
   private readonly overlayGfx = new Graphics();
   private hostLayer: Container;
 
   constructor(atlas: RawImageAtlas, hostLayer: Container) {
     this.hostLayer = hostLayer;
     this.cartTex = buildSpriteTextureFromImage(atlas.tradeCart, {
-      shadow: { rx: 14, ry: 6, offsetX: 0, offsetY: -1, alpha: 0.3 },
+      shadow: { rx: 16, ry: 6.5, offsetX: 0, offsetY: -1, alpha: 0.3 },
     });
-    // TEMP: dedicated Coastal Merchant Trade Ship sprite pending 429 quota reset
     this.shipTex = {
-      se: buildSpriteTextureFromImage(atlas.woodenRowboatSE, {
-        shadow: { rx: 20, ry: 8.5, offsetX: 0, offsetY: 2, alpha: 0.25 },
+      se: buildSpriteTextureFromImage(atlas.tradeShipSE, {
+        shadow: { rx: 28, ry: 11, offsetX: 0, offsetY: 2, alpha: 0.22 },
       }),
-      ne: buildSpriteTextureFromImage(atlas.woodenRowboatNE, {
-        shadow: { rx: 20, ry: 8.5, offsetX: 0, offsetY: 2, alpha: 0.25 },
-      }),
-    };
-    this.donkeyTex = {
-      se: buildSpriteTextureFromImage(atlas.animalDonkeySE, {
-        shadow: { rx: 12, ry: 5, offsetX: 0, offsetY: -1, alpha: 0.34 },
-      }),
-      ne: buildSpriteTextureFromImage(atlas.animalDonkeyNE, {
-        shadow: { rx: 12, ry: 5, offsetX: 0, offsetY: -1, alpha: 0.34 },
+      ne: buildSpriteTextureFromImage(atlas.tradeShipNE, {
+        shadow: { rx: 28, ry: 11, offsetX: 0, offsetY: 2, alpha: 0.22 },
       }),
     };
-    this.horseTex = {
-      se: buildSpriteTextureFromImage(atlas.animalHorseSE, {
-        shadow: { rx: 13, ry: 5.5, offsetX: 0, offsetY: -1, alpha: 0.34 },
-      }),
-      ne: buildSpriteTextureFromImage(atlas.animalHorseNE, {
-        shadow: { rx: 13, ry: 5.5, offsetX: 0, offsetY: -1, alpha: 0.34 },
-      }),
+    const allLivestock = buildAllLivestockAnimSets(atlas);
+    this.livestockAnims = {
+      donkey: allLivestock.donkey,
+      horse: allLivestock.horse,
     };
     this.textures = {
-      female: {
-        se: buildSpriteTextureFromImage(atlas.villagerFemaleSE, {
-          shadow: { rx: 9.5, ry: 4.2, offsetX: 0, offsetY: -1, alpha: 0.34 },
-        }),
-        ne: buildSpriteTextureFromImage(atlas.villagerFemaleNE, {
-          shadow: { rx: 9.5, ry: 4.2, offsetX: 0, offsetY: -1, alpha: 0.34 },
-        }),
-      },
-      male: {
-        se: buildSpriteTextureFromImage(atlas.villagerMaleSE, {
-          shadow: { rx: 10, ry: 4.5, offsetX: 0, offsetY: -1, alpha: 0.34 },
-        }),
-        ne: buildSpriteTextureFromImage(atlas.villagerMaleNE, {
-          shadow: { rx: 10, ry: 4.5, offsetX: 0, offsetY: -1, alpha: 0.34 },
-        }),
-      },
+      female: buildVillagerAnimSet(atlas.villagerFemaleSE, atlas.villagerFemaleNE, 9.5),
+      male: buildVillagerAnimSet(atlas.villagerMaleSE, atlas.villagerMaleNE, 10),
     };
     this.overlayGfx.zIndex = 999996;
     this.hostLayer.addChild(this.overlayGfx);
@@ -109,6 +89,9 @@ export class DiplomacyRenderer {
         if (!layer.children.includes(es)) layer.addChild(es);
       }
     }
+    for (const s of this.cityScoutSprites.values()) {
+      if (!layer.children.includes(s)) layer.addChild(s);
+    }
   }
 
   sync(
@@ -130,14 +113,16 @@ export class DiplomacyRenderer {
     }
 
     for (const city of cities) {
+      const eSet = this.textures[city.envoyGender];
       let spr = this.envoySprites.get(city.id);
       if (!spr) {
-        spr = new Sprite(this.textures[city.envoyGender].se);
-        spr.anchor.set(0.5, 0.84);
+        spr = new Sprite(eSet.idle.SE[0]);
+        spr.anchor.set(0.5, eSet.anchorY);
         this.hostLayer.addChild(spr);
         this.envoySprites.set(city.id, spr);
       }
-      spr.texture = this.textures[city.envoyGender].se;
+      spr.texture = eSet.idle.SE[Math.floor(timeSec * 2.4 + city.centerTx) % eSet.idle.SE.length];
+      spr.scale.set(1, 1);
       spr.tint = city.bannerTintHex;
       const pos = tileToScreen(city.envoyTx, city.envoyTy, 0);
       spr.x = Math.round(pos.x);
@@ -203,7 +188,7 @@ export class DiplomacyRenderer {
         let spr = this.caravanSprites.get(c.id);
         if (!spr) {
           spr = new Sprite(this.shipTex.se);
-          spr.anchor.set(0.5, 0.62);
+          spr.anchor.set(0.5, 0.72);
           this.hostLayer.addChild(spr);
           this.caravanSprites.set(c.id, spr);
         }
@@ -211,7 +196,7 @@ export class DiplomacyRenderer {
         const flipX = c.facing === 'SW' || c.facing === 'NW';
         spr.texture = useNE ? this.shipTex.ne : this.shipTex.se;
         spr.scale.set(flipX ? -1 : 1, 1);
-        spr.tint = c.underAmbush ? 0xff9a8a : c.bannerTintHex;
+        spr.tint = c.underAmbush ? 0xff9a8a : 0xffffff;
         const pos = tileToScreen(c.tx, c.ty, 0);
         const swell = Math.sin(timeSec * 2.5 + c.tx * 0.4) * 1.4;
         const sx = Math.round(pos.x);
@@ -222,22 +207,20 @@ export class DiplomacyRenderer {
 
         // Trailing whitecap ocean wake pixels when sailing
         if (c.state !== 'parked') {
-          const dirX = c.facing === 'SE' || c.facing === 'NE' ? -18 : 18;
+          const dirX = c.facing === 'SE' || c.facing === 'NE' ? -26 : 26;
           this.overlayGfx
-            .rect(sx + dirX - 5, sy + 7, 10, 1)
+            .rect(sx + dirX - 6, sy + 7, 12, 1)
             .fill({ color: PALETTE.ivory, alpha: 0.72 });
           this.overlayGfx
-            .rect(sx + Math.round(dirX * 1.45) - 7, sy + 10, 14, 1)
+            .rect(sx + Math.round(dirX * 1.45) - 8, sy + 10, 16, 1)
             .fill({ color: PALETTE.waterLight, alpha: 0.56 });
         }
 
-        // Crisp 1x mast & stance pennant flag
+        // Small stance pennant pip at the top of the real pixel-art mast
         const stance = diplomacy.getStance(c.cityId);
         const flagCol = c.underAmbush ? 0xc24a44 : c.direction === 'outgoing' ? 0x62f28a : STANCE_COLORS[stance];
-        this.overlayGfx.rect(sx - 1, sy - 34, 2, 24).fill({ color: 0x5c3c32 });
-        this.overlayGfx.rect(sx + 1, sy - 34, 12, 11).fill({ color: PALETTE.ink });
-        this.overlayGfx.rect(sx + 2, sy - 33, 10, 9).fill({ color: PALETTE.ivory });
-        this.overlayGfx.rect(sx + 1, sy - 39, 9, 4).fill({ color: flagCol });
+        this.overlayGfx.rect(sx - 4, sy - 86, 8, 5).fill({ color: PALETTE.ink });
+        this.overlayGfx.rect(sx - 3, sy - 85, 6, 3).fill({ color: flagCol });
 
         // Onboard Marine escort pips
         const escCount = c.escorts?.length ?? 0;
@@ -249,35 +232,35 @@ export class DiplomacyRenderer {
 
         if (c.underAmbush) {
           const pulse = Math.round(Math.sin(timeSec * 10) * 2);
-          this.overlayGfx.rect(sx - 5, sy - 54 + pulse, 10, 12).fill({ color: PALETTE.ink });
-          this.overlayGfx.rect(sx - 4, sy - 53 + pulse, 8, 10).fill({ color: 0xc24a44 });
-          this.overlayGfx.rect(sx - 1, sy - 51 + pulse, 2, 5).fill({ color: PALETTE.ivory });
-          this.overlayGfx.rect(sx - 1, sy - 45 + pulse, 2, 2).fill({ color: PALETTE.ivory });
+          this.overlayGfx.rect(sx - 5, sy - 102 + pulse, 10, 12).fill({ color: PALETTE.ink });
+          this.overlayGfx.rect(sx - 4, sy - 101 + pulse, 8, 10).fill({ color: 0xc24a44 });
+          this.overlayGfx.rect(sx - 1, sy - 99 + pulse, 2, 5).fill({ color: PALETTE.ivory });
+          this.overlayGfx.rect(sx - 1, sy - 93 + pulse, 2, 2).fill({ color: PALETTE.ivory });
         }
         if (showDebugHitboxes) {
-          this.overlayGfx.ellipse(sx, sy, 26, 12).stroke({ color: 0x62d4ff, width: 1.5, alpha: 0.95 });
+          this.overlayGfx.ellipse(sx, sy, 32, 14).stroke({ color: 0x62d4ff, width: 1.5, alpha: 0.95 });
         }
         continue;
       }
 
       const gender = c.direction === 'outgoing' && c.driverGender ? c.driverGender : 'male';
+      const dSet = this.textures[gender];
       let spr = this.caravanSprites.get(c.id);
       if (!spr) {
-        spr = new Sprite(this.textures[gender].se);
-        spr.anchor.set(0.5, 0.84);
+        spr = new Sprite(dSet.idle.SE[0]);
+        spr.anchor.set(0.5, dSet.anchorY);
         this.hostLayer.addChild(spr);
         this.caravanSprites.set(c.id, spr);
       }
-      const useNE = c.facing === 'NE' || c.facing === 'NW';
       const flipX = c.facing === 'SW' || c.facing === 'NW';
-      spr.texture = useNE ? this.textures[gender].ne : this.textures[gender].se;
-      spr.scale.x = flipX ? -1 : 1;
+      const dFrames = c.state !== 'parked' ? dSet.walk[c.facing] : dSet.idle[c.facing];
+      spr.texture = dFrames[Math.abs(Math.floor(c.state !== 'parked' ? c.walkPhase * 1.6 : timeSec * 2.5)) % dFrames.length];
+      spr.scale.set(1, 1);
       spr.tint = c.direction === 'outgoing' && c.driverTintHex ? c.driverTintHex : c.bannerTintHex;
 
       const pos = tileToScreen(c.tx, c.ty, 0);
-      const bob = c.state !== 'parked' ? Math.abs(Math.sin(c.walkPhase)) * 2.0 : 0;
       spr.x = Math.round(pos.x);
-      spr.y = Math.round(pos.y - bob);
+      spr.y = Math.round(pos.y);
       spr.zIndex = isoDepth(c.tx, c.ty, 0, 19);
 
       const fwdDx = c.facing === 'SE' ? 0.85 : c.facing === 'NW' ? -0.85 : 0;
@@ -304,24 +287,25 @@ export class DiplomacyRenderer {
         rem.destroy();
       }
       while (packList.length < wantPack.length) {
-        const ps = new Sprite(this.donkeyTex.se);
-        ps.anchor.set(0.5, 0.78);
+        const ps = new Sprite(this.livestockAnims.donkey.idle.SE[0]);
+        ps.anchor.set(0.5, this.livestockAnims.donkey.anchorY);
         this.hostLayer.addChild(ps);
         packList.push(ps);
       }
       for (let pi = 0; pi < wantPack.length; pi++) {
         const pKind = wantPack[pi];
         const ps = packList[pi];
-        const pPair = pKind === 'horse' ? this.horseTex : this.donkeyTex;
-        ps.texture = useNE ? pPair.ne : pPair.se;
-        ps.scale.set(flipX ? -1 : 1, 1);
-        ps.tint = pKind === 'horse' ? 0xd8a882 : 0xc8d0d8;
+        const pSet = this.livestockAnims[pKind];
+        const pFrames = c.state !== 'parked' ? pSet.walk[c.facing] : pSet.idle[c.facing];
+        ps.texture = pFrames[Math.abs(Math.floor(c.state !== 'parked' ? c.walkPhase * 1.4 - pi : timeSec * 2.2)) % pFrames.length];
+        ps.anchor.set(0.5, pSet.anchorY);
+        ps.scale.set(1, 1);
+        ps.tint = 0xffffff;
         const ptx = c.tx + trailDx * (pi + 1);
         const pty = c.ty + trailDy * (pi + 1);
         const pPos = tileToScreen(ptx, pty, 0);
-        const pBob = c.state !== 'parked' ? Math.abs(Math.sin(c.walkPhase - pi * 0.9)) * 1.6 : 0;
         ps.x = Math.round(pPos.x);
-        ps.y = Math.round(pPos.y - pBob);
+        ps.y = Math.round(pPos.y);
         ps.zIndex = isoDepth(ptx, pty, 0, 18);
       }
 
@@ -343,7 +327,6 @@ export class DiplomacyRenderer {
       while (cartList.length < cartCount) {
         const cs = new Sprite(this.cartTex);
         cs.anchor.set(0.5, 0.8);
-        cs.tint = 0xf0dec4;
         this.hostLayer.addChild(cs);
         cartList.push(cs);
       }
@@ -352,17 +335,18 @@ export class DiplomacyRenderer {
         let ctx: number;
         let cty: number;
         if (c.handPushed && ci === 0) {
-          // NPC pushes the cart directly in front of them!
-          ctx = c.tx + fwdDx * 0.92;
-          cty = c.ty + fwdDy * 0.92;
+          ctx = c.tx + fwdDx * 0.98;
+          cty = c.ty + fwdDy * 0.98;
         } else {
           const offsetIdx = wantPack.length + 1 + ci;
           ctx = c.tx + trailDx * offsetIdx;
           cty = c.ty + trailDy * offsetIdx;
         }
         const cPos = tileToScreen(ctx, cty, 0);
-        const cBob = c.state !== 'parked' ? Math.abs(Math.sin(c.walkPhase + 0.5)) * (c.handPushed ? 1.5 : 1.1) : 0;
-        cs.scale.set(flipX ? -0.68 : 0.68, 0.68);
+        const cBob = c.state !== 'parked' ? Math.abs(Math.sin(c.walkPhase + 0.5)) * (c.handPushed ? 1.4 : 1.0) : 0;
+        // Strict 1x integer unit scale (zero-mixel rule)
+        cs.scale.set(flipX ? -1 : 1, 1);
+        cs.tint = 0xffffff;
         cs.x = Math.round(cPos.x);
         cs.y = Math.round(cPos.y - cBob);
         cs.zIndex = isoDepth(ctx, cty, 0, 17);
@@ -370,7 +354,7 @@ export class DiplomacyRenderer {
 
       // Visible overhead cargo bundle(s) — shows stacked crate pips for mixed-cargo caravans!
       const bx = Math.round(pos.x);
-      const by = Math.round(pos.y - 51 - bob);
+      const by = Math.round(pos.y - 51);
       const bundleCol =
         c.direction === 'inter_city' ? 0x62d4ff : c.handPushed ? 0xc09266 : PALETTE.amberBase;
       const boxCount = Math.min(3, Math.max(1, c.cargo.length));
@@ -394,27 +378,30 @@ export class DiplomacyRenderer {
         rem.destroy();
       }
       while (escList.length < escorts.length) {
-        const es = new Sprite(this.textures.male.se);
-        es.anchor.set(0.5, 0.84);
+        const es = new Sprite(this.textures.male.idle.SE[0]);
+        es.anchor.set(0.5, this.textures.male.anchorY);
         this.hostLayer.addChild(es);
         escList.push(es);
       }
       for (let ei = 0; ei < escorts.length; ei++) {
         const esc = escorts[ei];
         const es = escList[ei];
+        const escSet = this.textures[esc.gender];
         const side = ei === 0 ? -0.95 : 0.95;
         const etx = c.tx + (c.facing === 'SW' || c.facing === 'NE' ? side : 0);
         const ety = c.ty + (c.facing === 'SE' || c.facing === 'NW' ? side : 0);
         const ePos = tileToScreen(etx, ety, 0);
-        const eBob = !c.underAmbush && c.state !== 'parked' ? Math.abs(Math.sin(c.walkPhase + ei * 1.4)) * 1.7 : 0;
-        es.texture = useNE ? this.textures[esc.gender].ne : this.textures[esc.gender].se;
-        es.scale.set(flipX ? -1 : 1, 1);
+        const escMoving = !c.underAmbush && c.state !== 'parked';
+        const escFrames = c.underAmbush ? escSet.attack[c.facing] : escMoving ? escSet.walk[c.facing] : escSet.idle[c.facing];
+        es.texture = escFrames[Math.abs(Math.floor(escMoving ? c.walkPhase * 1.6 + ei : timeSec * 5 + ei)) % escFrames.length];
+        es.anchor.set(0.5, escSet.anchorY);
+        es.scale.set(1, 1);
         es.tint = esc.tintHex !== 0xffffff ? esc.tintHex : esc.duty === 'soldier' ? 0xf4e4dc : 0xe0ecf8;
         es.x = Math.round(ePos.x);
-        es.y = Math.round(ePos.y - eBob);
+        es.y = Math.round(ePos.y);
         es.zIndex = isoDepth(etx, ety, 0, 18);
         const ecx = Math.round(ePos.x);
-        const ecy = Math.round(ePos.y - 54 - eBob);
+        const ecy = Math.round(ePos.y - 54);
         if (esc.duty === 'soldier') {
           this.overlayGfx.poly([ecx, ecy - 4, ecx + 4, ecy, ecx, ecy + 4, ecx - 4, ecy]).fill({ color: PALETTE.ink });
           this.overlayGfx.poly([ecx, ecy - 2, ecx + 2, ecy, ecx, ecy + 2, ecx - 2, ecy]).fill({ color: 0xc24a44 });
@@ -443,6 +430,51 @@ export class DiplomacyRenderer {
         this.overlayGfx
           .ellipse(Math.round(pos.x), Math.round(pos.y), 12, 6)
           .stroke({ color: bundleCol, width: 1.5, alpha: 0.92 });
+      }
+    }
+
+    // 3. Render City Military Scouts patrolling from undiscovered cities
+    const activeScoutIds = new Set(diplomacy.cityScouts.map((s) => s.id));
+    for (const [id, spr] of this.cityScoutSprites) {
+      if (!activeScoutIds.has(id)) {
+        spr.removeFromParent();
+        spr.destroy();
+        this.cityScoutSprites.delete(id);
+      }
+    }
+    for (const sc of diplomacy.cityScouts) {
+      const sSet = this.textures.male;
+      let spr = this.cityScoutSprites.get(sc.id);
+      if (!spr) {
+        spr = new Sprite(sSet.idle.SE[0]);
+        spr.anchor.set(0.5, sSet.anchorY);
+        this.hostLayer.addChild(spr);
+        this.cityScoutSprites.set(sc.id, spr);
+      }
+      const sFrames = sc.lingerTimerSec <= 0 ? sSet.walk[sc.facing] : sSet.idle[sc.facing];
+      spr.texture = sFrames[Math.abs(Math.floor(sc.lingerTimerSec <= 0 ? sc.walkPhase * 1.6 : timeSec * 2.4)) % sFrames.length];
+      spr.scale.set(1, 1);
+      spr.tint = sc.bannerTintHex;
+      const pos = tileToScreen(sc.tx, sc.ty, 0);
+      spr.x = Math.round(pos.x);
+      spr.y = Math.round(pos.y);
+      spr.zIndex = isoDepth(sc.tx, sc.ty, 0, 18);
+
+      const cx = Math.round(pos.x);
+      const cy = Math.round(pos.y - 54);
+      const col = sc.state === 'returning' ? 0x62f28a : 0xeab444;
+      this.overlayGfx
+        .poly([cx, cy - 6, cx + 6, cy, cx, cy + 6, cx - 6, cy])
+        .fill({ color: PALETTE.ink });
+      this.overlayGfx
+        .poly([cx, cy - 4, cx + 4, cy, cx, cy + 4, cx - 4, cy])
+        .fill({ color: col });
+      this.overlayGfx.rect(cx - 1, cy - 1, 2, 2).fill({ color: PALETTE.ivory });
+
+      if (showDebugHitboxes) {
+        this.overlayGfx
+          .ellipse(Math.round(pos.x), Math.round(pos.y), 10, 5)
+          .stroke({ color: col, width: 1.5, alpha: 0.92 });
       }
     }
   }

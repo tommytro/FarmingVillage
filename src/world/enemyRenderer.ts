@@ -1,5 +1,6 @@
-import { Container, Graphics, Sprite, type Texture } from 'pixi.js';
-import { buildSpriteTextureFromImage, type RawImageAtlas } from '../art/spriteLoader';
+import { Container, Graphics, Sprite } from 'pixi.js';
+import { buildAllEnemyAnimSets, type EnemyAnimSet } from '../art/entityAnimations';
+import type { RawImageAtlas } from '../art/spriteLoader';
 import { isoDepth, tileToScreen } from '../engine/iso';
 import { PALETTE } from '../engine/palette';
 import type { FriendlyProjectile } from '../sim/defenseCombat';
@@ -16,97 +17,14 @@ interface EnemyVisual {
  * parried stagger stars, overhead HP / Boss bars, and `F3` wireframe hitboxes!
  */
 export class EnemyRenderer {
-  private readonly textures: Record<EnemyKind, { se: Texture; ne: Texture }>;
+  private readonly textures: Record<EnemyKind, EnemyAnimSet>;
   private readonly visuals = new Map<string, EnemyVisual>();
   private readonly overlayGfx = new Graphics();
   private hostLayer: Container;
 
   constructor(atlas: RawImageAtlas, hostLayer: Container) {
     this.hostLayer = hostLayer;
-    const banditPair = {
-      se: buildSpriteTextureFromImage(atlas.enemyBanditSE, {
-        shadow: { rx: 10, ry: 4.5, offsetX: 0, offsetY: -1, alpha: 0.36 },
-      }),
-      ne: buildSpriteTextureFromImage(atlas.enemyBanditNE, {
-        shadow: { rx: 10, ry: 4.5, offsetX: 0, offsetY: -1, alpha: 0.36 },
-      }),
-    };
-    this.textures = {
-      wild_boar: {
-        se: buildSpriteTextureFromImage(atlas.enemyBoarSE, {
-          shadow: { rx: 14, ry: 6, offsetX: 0, offsetY: -1, alpha: 0.34 },
-        }),
-        ne: buildSpriteTextureFromImage(atlas.enemyBoarNE, {
-          shadow: { rx: 14, ry: 6, offsetX: 0, offsetY: -1, alpha: 0.34 },
-        }),
-      },
-      highland_wolf: {
-        se: buildSpriteTextureFromImage(atlas.enemyWolfSE, {
-          shadow: { rx: 14, ry: 6, offsetX: 0, offsetY: -1, alpha: 0.32 },
-        }),
-        ne: buildSpriteTextureFromImage(atlas.enemyWolfNE, {
-          shadow: { rx: 14, ry: 6, offsetX: 0, offsetY: -1, alpha: 0.32 },
-        }),
-      },
-      bandit_scout: banditPair,
-      bandit_swordsman: banditPair,
-      bandit_archer: {
-        se: buildSpriteTextureFromImage(atlas.enemyArcherSE, {
-          shadow: { rx: 10.5, ry: 4.5, offsetX: 0, offsetY: -1, alpha: 0.36 },
-        }),
-        ne: buildSpriteTextureFromImage(atlas.enemyArcherNE, {
-          shadow: { rx: 10.5, ry: 4.5, offsetX: 0, offsetY: -1, alpha: 0.36 },
-        }),
-      },
-      bandit_knight: {
-        se: buildSpriteTextureFromImage(atlas.enemyBanditKnightSE, {
-          shadow: { rx: 14, ry: 6.2, offsetX: 0, offsetY: -1, alpha: 0.4 },
-        }),
-        ne: buildSpriteTextureFromImage(atlas.enemyBanditKnightNE, {
-          shadow: { rx: 14, ry: 6.2, offsetX: 0, offsetY: -1, alpha: 0.4 },
-        }),
-      },
-      bandit_crossbowman: {
-        se: buildSpriteTextureFromImage(atlas.enemyCrossbowSE, {
-          shadow: { rx: 11, ry: 4.8, offsetX: 0, offsetY: -1, alpha: 0.36 },
-        }),
-        ne: buildSpriteTextureFromImage(atlas.enemyCrossbowNE, {
-          shadow: { rx: 11, ry: 4.8, offsetX: 0, offsetY: -1, alpha: 0.36 },
-        }),
-      },
-      bandit_king: {
-        se: buildSpriteTextureFromImage(atlas.enemyBanditKingSE, {
-          shadow: { rx: 16, ry: 7.2, offsetX: 0, offsetY: -1, alpha: 0.42 },
-        }),
-        ne: buildSpriteTextureFromImage(atlas.enemyBanditKingNE, {
-          shadow: { rx: 16, ry: 7.2, offsetX: 0, offsetY: -1, alpha: 0.42 },
-        }),
-      },
-      cave_slime: {
-        se: buildSpriteTextureFromImage(atlas.enemySlimeSE, {
-          shadow: { rx: 12, ry: 5, offsetX: 0, offsetY: -1, alpha: 0.34 },
-        }),
-        ne: buildSpriteTextureFromImage(atlas.enemySlimeNE, {
-          shadow: { rx: 12, ry: 5, offsetX: 0, offsetY: -1, alpha: 0.34 },
-        }),
-      },
-      cave_goblin: {
-        se: buildSpriteTextureFromImage(atlas.enemyGoblinSE, {
-          shadow: { rx: 10, ry: 4.5, offsetX: 0, offsetY: -1, alpha: 0.36 },
-        }),
-        ne: buildSpriteTextureFromImage(atlas.enemyGoblinNE, {
-          shadow: { rx: 10, ry: 4.5, offsetX: 0, offsetY: -1, alpha: 0.36 },
-        }),
-      },
-      cave_spider: {
-        se: buildSpriteTextureFromImage(atlas.enemySpiderSE, {
-          shadow: { rx: 13, ry: 5.5, offsetX: 0, offsetY: -1, alpha: 0.36 },
-        }),
-        ne: buildSpriteTextureFromImage(atlas.enemySpiderNE, {
-          shadow: { rx: 13, ry: 5.5, offsetX: 0, offsetY: -1, alpha: 0.36 },
-        }),
-      },
-    };
+    this.textures = buildAllEnemyAnimSets(atlas);
     this.overlayGfx.zIndex = 999998;
     this.hostLayer.addChild(this.overlayGfx);
   }
@@ -129,6 +47,7 @@ export class EnemyRenderer {
     showDebugHitboxes: boolean,
     projectiles: readonly EnemyProjectile[] = [],
     friendlyProjectiles: readonly FriendlyProjectile[] = [],
+    getElevationAt?: (tx: number, ty: number) => number,
   ): void {
     this.overlayGfx.clear();
 
@@ -143,25 +62,11 @@ export class EnemyRenderer {
 
     for (const e of enemies) {
       const def = ENEMY_DEFS[e.kind];
+      const animSet = this.textures[e.kind];
       let vis = this.visuals.get(e.id);
       if (!vis) {
-        const spr = new Sprite(this.textures[e.kind].se);
-        // Align exact boots/hooves above shadow padding cleanly
-        const anchorY =
-          e.kind === 'bandit_king'
-            ? 0.85
-            : e.kind === 'bandit_knight'
-              ? 0.84
-              : e.kind === 'bandit_scout' ||
-                  e.kind === 'bandit_swordsman' ||
-                  e.kind === 'bandit_archer' ||
-                  e.kind === 'bandit_crossbowman' ||
-                  e.kind === 'cave_goblin'
-                ? 0.83
-                : e.kind === 'cave_slime' || e.kind === 'cave_spider'
-                  ? 0.78
-                  : 0.77;
-        spr.anchor.set(0.5, anchorY);
+        const spr = new Sprite(animSet.idle.SE[0]);
+        spr.anchor.set(0.5, animSet.anchorY);
         this.hostLayer.addChild(spr);
         vis = { sprite: spr };
         this.visuals.set(e.id, vis);
@@ -173,20 +78,33 @@ export class EnemyRenderer {
       }
 
       vis.sprite.visible = true;
-      const texPair = this.textures[e.kind];
-      const useNE = e.facing === 'NE' || e.facing === 'NW';
-      const flipX = e.facing === 'SW' || e.facing === 'NW';
-      vis.sprite.texture = useNE ? texPair.ne : texPair.se;
-      vis.sprite.scale.x = flipX ? -1 : 1;
+      // Pre-mirrored directional textures -> keep scale.x positive!
+      vis.sprite.scale.set(1, 1);
 
-      const pos = tileToScreen(e.tx, e.ty, 0);
-      const bob =
-        e.state === 'patrol' || e.state === 'chase' || e.state === 'returning' || e.state === 'lunge'
-          ? Math.abs(Math.sin(e.walkPhase)) * (def.isBoss ? 1.8 : 2.2)
-          : 0;
+      const idSeed = e.id.charCodeAt(e.id.length - 1) * 1.3;
+      if (e.state === 'windup') {
+        const prog = 1 - Math.max(0, e.stateTimer / Math.max(0.05, e.windupDuration));
+        const frames = animSet.windup[e.facing];
+        vis.sprite.texture = frames[Math.min(frames.length - 1, Math.floor(prog * frames.length))];
+      } else if (e.state === 'lunge') {
+        const frames = animSet.attack[e.facing];
+        vis.sprite.texture = frames[Math.floor(timeSec * 8) % frames.length];
+      } else if (e.state === 'staggered') {
+        const frames = animSet.stagger[e.facing];
+        vis.sprite.texture = frames[Math.floor(timeSec * 8) % frames.length];
+      } else if (e.state === 'patrol' || e.state === 'chase' || e.state === 'returning') {
+        const frames = animSet.move[e.facing];
+        vis.sprite.texture = frames[Math.abs(Math.floor(e.walkPhase * 1.5)) % frames.length];
+      } else {
+        const frames = animSet.idle[e.facing];
+        vis.sprite.texture = frames[Math.floor(timeSec * 2.8 + idSeed) % frames.length];
+      }
+
+      const z = getElevationAt ? getElevationAt(e.tx, e.ty) : 0;
+      const pos = tileToScreen(e.tx, e.ty, z);
       vis.sprite.x = Math.round(pos.x);
-      vis.sprite.y = Math.round(pos.y - bob);
-      vis.sprite.zIndex = isoDepth(e.tx, e.ty, 0, def.isBoss ? 21 : 19);
+      vis.sprite.y = Math.round(pos.y);
+      vis.sprite.zIndex = isoDepth(e.tx, e.ty, z, def.isBoss ? 21 : 19);
 
       if (e.hitFlashTimer > 0) {
         vis.sprite.tint = 0xff8a80;
@@ -201,7 +119,9 @@ export class EnemyRenderer {
 
       const headY = Math.round(
         pos.y -
-          (e.kind === 'bandit_king'
+          (e.kind === 'dread_warlord'
+            ? 70
+            : e.kind === 'bandit_king'
             ? 66
             : e.kind === 'bandit_knight'
               ? 56

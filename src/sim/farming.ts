@@ -16,7 +16,7 @@ import type { FarmPlotSaveState, FarmingSaveState, SaveWeatherKind } from './sav
  * - Winter Dormancy: crops safely pause growth in Winter rather than withering.
  */
 
-export type CropId = 'turnip' | 'wheat' | 'carrot';
+export type CropId = 'turnip' | 'wheat' | 'carrot' | 'melon' | 'pumpkin' | 'frostroot';
 export type CropGrowthStage = 0 | 1 | 2 | 3;
 
 export const WATERING_CAN_MAX_CHARGES = 12;
@@ -34,6 +34,11 @@ export interface CropDef {
   readonly dryGrowSeconds: number;
   /** Growth multiplier while soil is watered (e.g. 2.25x -> Turnip ~27s watered!) */
   readonly wateredSpeedMult: number;
+  /** Season where this crop gets a vigorous growth bonus */
+  readonly preferredSeason?: Season;
+  readonly preferredSeasonMult?: number;
+  /** True for cold-adapted crops (Winter Frostroot) that grow straight through Winter */
+  readonly winterHardy?: boolean;
 }
 
 export const CROP_DEFS: Record<CropId, CropDef> = {
@@ -47,6 +52,8 @@ export const CROP_DEFS: Record<CropId, CropDef> = {
     seedReturnMax: 2,
     dryGrowSeconds: 62,
     wateredSpeedMult: 2.25,
+    preferredSeason: 'spring',
+    preferredSeasonMult: 1.25,
   },
   carrot: {
     id: 'carrot',
@@ -58,6 +65,8 @@ export const CROP_DEFS: Record<CropId, CropDef> = {
     seedReturnMax: 2,
     dryGrowSeconds: 74,
     wateredSpeedMult: 2.2,
+    preferredSeason: 'autumn',
+    preferredSeasonMult: 1.25,
   },
   wheat: {
     id: 'wheat',
@@ -69,6 +78,48 @@ export const CROP_DEFS: Record<CropId, CropDef> = {
     seedReturnMax: 2,
     dryGrowSeconds: 86,
     wateredSpeedMult: 2.2,
+    preferredSeason: 'summer',
+    preferredSeasonMult: 1.25,
+  },
+  melon: {
+    id: 'melon',
+    name: 'Highland Sun Melon',
+    seedItemId: 'melon_seed',
+    harvestItemId: 'sun_melon',
+    harvestCount: 2,
+    seedReturnMin: 1,
+    seedReturnMax: 2,
+    dryGrowSeconds: 82,
+    wateredSpeedMult: 2.3,
+    preferredSeason: 'summer',
+    preferredSeasonMult: 1.45,
+  },
+  pumpkin: {
+    id: 'pumpkin',
+    name: 'Autumn Pumpkin',
+    seedItemId: 'pumpkin_seed',
+    harvestItemId: 'autumn_pumpkin',
+    harvestCount: 2,
+    seedReturnMin: 1,
+    seedReturnMax: 2,
+    dryGrowSeconds: 92,
+    wateredSpeedMult: 2.25,
+    preferredSeason: 'autumn',
+    preferredSeasonMult: 1.5,
+  },
+  frostroot: {
+    id: 'frostroot',
+    name: 'Winter Frostroot',
+    seedItemId: 'frostroot_seed',
+    harvestItemId: 'winter_frostroot',
+    harvestCount: 2,
+    seedReturnMin: 1,
+    seedReturnMax: 2,
+    dryGrowSeconds: 76,
+    wateredSpeedMult: 2.15,
+    preferredSeason: 'winter',
+    preferredSeasonMult: 1.4,
+    winterHardy: true,
   },
 };
 
@@ -76,6 +127,9 @@ export const SEED_TO_CROP: Partial<Record<ItemId, CropId>> = {
   turnip_seed: 'turnip',
   wheat_seed: 'wheat',
   carrot_seed: 'carrot',
+  melon_seed: 'melon',
+  pumpkin_seed: 'pumpkin',
+  frostroot_seed: 'frostroot',
 };
 
 export interface FarmPlotState {
@@ -221,15 +275,23 @@ export class FarmManager {
 
   /**
    * Advances crop growth and soil moisture timers.
+   * Accepts optional per-plot growth multiplier callback (used for nearby Beehive pollination).
    * Returns `true` if any plot's wet/dry state or visual growth stage changed this tick.
    */
-  update(dt: number, season: Season, weather: SaveWeatherKind, growthSpeedMult = 1.0): boolean {
+  update(
+    dt: number,
+    season: Season,
+    weather: SaveWeatherKind,
+    growthSpeedMult = 1.0,
+    getPlotGrowthMult?: (tx: number, ty: number) => number,
+  ): boolean {
     let visualChanged = false;
     const isRaining = weather === 'rain';
     const isWinter = season === 'winter';
     const clampedMult = Math.max(0.5, growthSpeedMult);
 
     for (const plot of this.plots.values()) {
+      const plotGrowthMult = getPlotGrowthMult ? getPlotGrowthMult(plot.tileTx, plot.tileTy) : 1.0;
       const wasWet = plot.wateredTimer > 0;
       if (isRaining) {
         plot.wateredTimer = Math.max(plot.wateredTimer, SOIL_WET_DURATION_SEC);
@@ -239,11 +301,13 @@ export class FarmManager {
       const isWetNow = plot.wateredTimer > 0;
       if (wasWet !== isWetNow) visualChanged = true;
 
-      // Winter Dormancy: crops safely pause growth instead of dying!
-      if (!isWinter && plot.cropId && plot.growthProgress < 1.0) {
-        const prevStage = getCropStage(plot);
+      // Winter Dormancy: standard crops safely pause growth in Winter; Frostroot thrives in snow!
+      if (plot.cropId && plot.growthProgress < 1.0) {
         const def = CROP_DEFS[plot.cropId];
-        const speedMult = (isWetNow ? def.wateredSpeedMult : 1.0) * clampedMult;
+        if (isWinter && !def.winterHardy) continue;
+        const prevStage = getCropStage(plot);
+        const seasonMult = def.preferredSeason === season ? (def.preferredSeasonMult ?? 1.25) : 1.0;
+        const speedMult = (isWetNow ? def.wateredSpeedMult : 1.0) * clampedMult * seasonMult * Math.max(0.5, plotGrowthMult);
         plot.growthProgress = Math.min(1.0, plot.growthProgress + (dt * speedMult) / def.dryGrowSeconds);
         if (getCropStage(plot) !== prevStage) {
           visualChanged = true;

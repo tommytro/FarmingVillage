@@ -5,7 +5,7 @@ import type { MapDiscoverySaveState } from './saveSchema';
  * Zero PixiJS / DOM dependencies — multiplayer & chunk-streamed open-world ready!
  */
 
-export type PoiCategory = 'settlement' | 'landmark' | 'danger' | 'resource' | 'wildlife' | 'cave' | 'city';
+export type PoiCategory = 'settlement' | 'landmark' | 'danger' | 'resource' | 'wildlife' | 'cave' | 'city' | 'shrine' | 'waystone';
 
 export interface WorldPoiDef {
   readonly id: string;
@@ -140,9 +140,9 @@ export const WORLD_POIS: readonly WorldPoiDef[] = [
 export const MAX_CUSTOM_PINS = 12;
 
 export class WorldMapState {
-  readonly width: number;
-  readonly height: number;
-  private readonly revealed: Uint8Array;
+  width: number;
+  height: number;
+  private revealed: Uint8Array;
   private pois: readonly WorldPoiDef[] = WORLD_POIS;
   private readonly discoveredPois = new Set<string>();
   private readonly customPins: CustomMapPin[] = [];
@@ -156,6 +156,16 @@ export class WorldMapState {
     this.pois = pois;
     this.revealed = new Uint8Array(width * height);
     this.reset(89.2, 90.2);
+  }
+
+  /** Reallocates the Fog-of-War grid when switching between Standard (180), Large (240), and Huge (300) maps. */
+  resize(width: number, height: number): void {
+    if (this.width === width && this.height === height) return;
+    this.width = width;
+    this.height = height;
+    this.revealed = new Uint8Array(width * height);
+    this.lastRevealTileX = -999;
+    this.lastRevealTileY = -999;
   }
 
   /** Replaces active map POIs with the current seeded world's dynamically generated landmarks! */
@@ -242,6 +252,95 @@ export class WorldMapState {
       }
     }
     return newlyDiscovered;
+  }
+
+  /**
+   * Reveals Fog-of-War tiles around an arbitrary world position (used by Town Scouts & first-contact events)
+   * without touching the player's cached reveal tile.
+   */
+  revealArea(tx: number, ty: number, revealRadius = 6.5): WorldPoiDef[] {
+    const cx = Math.floor(tx);
+    const cy = Math.floor(ty);
+    const rCeil = Math.ceil(revealRadius);
+    const r2 = revealRadius * revealRadius;
+    for (let dy = -rCeil; dy <= rCeil; dy++) {
+      const y = cy + dy;
+      if (y < 0 || y >= this.height) continue;
+      for (let dx = -rCeil; dx <= rCeil; dx++) {
+        const x = cx + dx;
+        if (x < 0 || x >= this.width) continue;
+        if (dx * dx + dy * dy <= r2) {
+          this.revealed[y * this.width + x] = 1;
+        }
+      }
+    }
+
+    const newlyDiscovered: WorldPoiDef[] = [];
+    for (const poi of this.pois) {
+      if (this.discoveredPois.has(poi.id)) continue;
+      if (Math.hypot(tx - poi.tx, ty - poi.ty) <= Math.max(poi.discoverRadius, revealRadius * 0.9)) {
+        this.discoveredPois.add(poi.id);
+        newlyDiscovered.push(poi);
+      }
+    }
+    return newlyDiscovered;
+  }
+
+  /**
+   * Marks a specific POI discovered (e.g., when a City Military Scout contacts camp) and lifts fog around it.
+   */
+  revealPoi(poiId: string, revealRadius = 8.0): WorldPoiDef | null {
+    const poi = this.pois.find((p) => p.id === poiId);
+    if (!poi) return null;
+    const wasNew = !this.discoveredPois.has(poi.id);
+    this.discoveredPois.add(poi.id);
+    this.revealArea(poi.tx, poi.ty, revealRadius);
+    return wasNew ? poi : null;
+  }
+
+  /**
+   * Picks a nearby unrevealed passable frontier tile for Town Scouts to roll back Fog of War like AoE scouts.
+   */
+  findNearestUnexploredTarget(
+    fromTx: number,
+    fromTy: number,
+    isPassable?: (tx: number, ty: number) => boolean,
+  ): { tx: number; ty: number } | null {
+    const min = 16;
+    const maxW = this.width - 16;
+    const maxH = this.height - 16;
+    const step = 6;
+
+    // Slight bonus toward undiscovered cities so scouts naturally follow roads into neighboring towns
+    const undiscoveredCities = this.pois.filter(
+      (p) => p.category === 'city' && !this.discoveredPois.has(p.id),
+    );
+
+    let best: { tx: number; ty: number } | null = null;
+    let bestScore = Infinity;
+
+    for (let y = min; y <= maxH; y += step) {
+      for (let x = min; x <= maxW; x += step) {
+        if (this.revealed[y * this.width + x] === 1) continue;
+        const tx = x + 0.5;
+        const ty = y + 0.5;
+        if (isPassable && !isPassable(tx, ty)) continue;
+        const distSelf = Math.hypot(tx - fromTx, ty - fromTy);
+        let cityBias = 0;
+        for (const c of undiscoveredCities) {
+          if (Math.hypot(tx - c.tx, ty - c.ty) <= 22) {
+            cityBias = 12;
+            break;
+          }
+        }
+        const score = distSelf - cityBias;
+        if (score < bestScore) {
+          bestScore = score;
+          best = { tx, ty };
+        }
+      }
+    }
+    return best;
   }
 
   /** Computes explored percentage across the playable inner forest bounds (tiles 10..46) */

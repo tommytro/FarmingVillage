@@ -1,5 +1,5 @@
-import { buildCurvedRoad, buildOceanSeaRoute, compassLabelFromScreen, findOceanCoastPoint } from './math';
-import type { CityArchetype, CityId, TilePoint, WorldGenContext } from './types';
+import { buildCurvedRoad, buildOceanSeaRoute, compassLabelFromScreen, findOceanCoastPoint, sampleProceduralWaterAt } from './math';
+import { WORLD_SIZE_PRESETS, type CityArchetype, type CityId, type TilePoint, type WaterBodySpec, type WorldGenContext, type WorldRoadSegment } from './types';
 
 interface CityTemplate {
   readonly id: CityId;
@@ -71,37 +71,73 @@ const CITY_TEMPLATES: readonly CityTemplate[] = [
   },
 ];
 
-function buildCaravanRoute(
+function buildCaravanRouteFromRoad(
+  roadSegs: readonly WorldRoadSegment[],
   startTx: number,
   startTy: number,
   cx: number,
   cy: number,
-  seedSalt: number,
+  waterBodies: readonly WaterBodySpec[],
+  seedHash: number,
 ): TilePoint[] {
-  const dx = cx - startTx;
-  const dy = cy - startTy;
-  const dist = Math.max(0.01, Math.hypot(dx, dy));
-  const endTx = cx - (dx / dist) * 9.5;
-  const endTy = cy - (dy / dist) * 9.5;
+  const isDryParkingSpot = (tx: number, ty: number): boolean => {
+    const r = 1.6;
+    const offsets: readonly [number, number][] = [
+      [0, 0],
+      [r, 0],
+      [-r, 0],
+      [0, r],
+      [0, -r],
+    ];
+    for (const [ox, oy] of offsets) {
+      const ws = sampleProceduralWaterAt(waterBodies, tx + ox, ty + oy, seedHash);
+      if (ws.inWater || ws.inShore || ws.field > 0.14) return false;
+    }
+    return true;
+  };
 
-  const midDx = endTx - startTx;
-  const midDy = endTy - startTy;
-  const len = Math.max(0.01, Math.hypot(midDx, midDy));
-  const nx = -midDy / len;
-  const ny = midDx / len;
-  const bend = ((seedSalt % 11) - 5) * 0.65;
-
-  const pts: TilePoint[] = [];
-  const steps = 8;
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    const arch = Math.sin(t * Math.PI) * bend;
-    pts.push({
-      tx: Math.round((startTx + midDx * t + nx * arch) * 10) / 10,
-      ty: Math.round((startTy + midDy * t + ny * arch) * 10) / 10,
-    });
+  // roadSegs run from (cx, cy) -> (city.tx, city.ty); walk them backwards from city plaza -> village edge!
+  const rawPts: TilePoint[] = [];
+  if (roadSegs.length > 0) {
+    for (let i = roadSegs.length - 1; i >= 0; i--) {
+      const seg = roadSegs[i];
+      rawPts.push({ tx: Math.round(seg.x1 * 10) / 10, ty: Math.round(seg.y1 * 10) / 10 });
+    }
+    const last = roadSegs[0];
+    rawPts.push({ tx: Math.round(last.x0 * 10) / 10, ty: Math.round(last.y0 * 10) / 10 });
+  } else {
+    rawPts.push({ tx: startTx, ty: startTy }, { tx: cx, ty: cy });
   }
-  return pts;
+
+  // Stop gracefully at the village edge (~9.5 tiles out from camp center)
+  const out: TilePoint[] = [];
+  for (const pt of rawPts) {
+    const d = Math.hypot(pt.tx - cx, pt.ty - cy);
+    if (d <= 9.5 && out.length > 0) {
+      const prev = out[out.length - 1];
+      const dx = pt.tx - prev.tx;
+      const dy = pt.ty - prev.ty;
+      const segLen = Math.max(0.01, Math.hypot(dx, dy));
+      const dPrev = Math.hypot(prev.tx - cx, prev.ty - cy);
+      const frac = Math.max(0, Math.min(1, (dPrev - 9.5) / segLen));
+      const candidate = {
+        tx: Math.round((prev.tx + dx * frac) * 10) / 10,
+        ty: Math.round((prev.ty + dy * frac) * 10) / 10,
+      };
+      if (isDryParkingSpot(candidate.tx, candidate.ty)) {
+        out.push(candidate);
+      }
+      break;
+    }
+    out.push(pt);
+  }
+  // Ensure the final village-side parking spot never sits on the Camp Pond shoreline!
+  while (out.length > 1 && !isDryParkingSpot(out[out.length - 1].tx, out[out.length - 1].ty)) {
+    out.pop();
+  }
+  if (out.length === 0) out.push({ tx: startTx, ty: startTy });
+  out[0] = { tx: Math.round(startTx * 10) / 10, ty: Math.round(startTy * 10) / 10 };
+  return out;
 }
 
 /**
@@ -140,22 +176,44 @@ export function generateNeighboringCities(ctx: WorldGenContext): void {
     let seaRoute: TilePoint[] | undefined;
 
     if (isCoastal && ctx.ocean && villageHarborWater) {
-      const alongBase = tpl.coastAlongPx ?? (i === 0 ? -660 : 660);
-      const alongMax = ctx.ocean.side === 'south' ? 880 : 540;
-      const along = Math.max(-alongMax, Math.min(alongMax, alongBase));
-      const rawLoc = findOceanCoastPoint(ctx.ocean, cx, cy, along, ctx.seedHash, -195);
+      const presetCfg = WORLD_SIZE_PRESETS[ctx.sizePreset];
+      const alongScale = ctx.ocean.side === 'south' ? presetCfg.halfSpanX / 2800 : presetCfg.halfSpanY / 1600;
+      const inlandShift = ctx.ocean.side === 'south' ? -220 : -280;
+      const alongBase = (tpl.coastAlongPx ?? (i === 0 ? -660 : 660)) * alongScale;
+      const alongMax = (ctx.ocean.side === 'south' ? 920 : 580) * alongScale;
+      let chosenAlong = Math.max(-alongMax, Math.min(alongMax, alongBase));
+      let bestScore = -Infinity;
+      const offsets = [0, -120, 120, -240, 240, -360, 360, -480, 480, -600, 600, -720, 720];
+      for (const off of offsets) {
+        const candAlong = Math.max(-alongMax, Math.min(alongMax, alongBase + off));
+        const candLoc = findOceanCoastPoint(ctx.ocean, cx, cy, candAlong, ctx.seedHash, inlandShift);
+        const rtx = Math.round(candLoc.tx);
+        const rty = Math.round(candLoc.ty);
+        const score = ctx.getAnchorClearance(rtx, rty, 14.0);
+        if (score >= 0) {
+          chosenAlong = candAlong;
+          break;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          chosenAlong = candAlong;
+        }
+      }
+      const rawLoc = findOceanCoastPoint(ctx.ocean, cx, cy, chosenAlong, ctx.seedHash, inlandShift);
       loc = {
         tx: Math.round(rawLoc.tx),
         ty: Math.round(rawLoc.ty),
         dxScr: rawLoc.dxScr,
         dyScr: rawLoc.dyScr,
       };
-      const dockPt = findOceanCoastPoint(ctx.ocean, cx, cy, along, ctx.seedHash, 8);
-      const berthPt = findOceanCoastPoint(ctx.ocean, cx, cy, along, ctx.seedHash, 130);
+      ctx.registerAnchor(loc.tx, loc.ty, 14.0);
+      const dockPt = findOceanCoastPoint(ctx.ocean, cx, cy, chosenAlong, ctx.seedHash, 8);
+      const berthPt = findOceanCoastPoint(ctx.ocean, cx, cy, chosenAlong, ctx.seedHash, 130);
       harborDockTx = dockPt.tx;
       harborDockTy = dockPt.ty;
       harborWaterTx = berthPt.tx;
       harborWaterTy = berthPt.ty;
+      ctx.registerAnchor(dockPt.tx, dockPt.ty, 8.0);
       seaRoute = buildOceanSeaRoute(
         ctx.ocean,
         berthPt.tx,
@@ -182,7 +240,7 @@ export function generateNeighboringCities(ctx: WorldGenContext): void {
               ? 0
               : baseRotation;
       const angle = inlandBase + (tpl.id === 'ironhold' ? -0.68 : 0.68);
-      loc = placeInSector(angle, 0.34, 0.56, 0.84, 10.5, true);
+      loc = placeInSector(angle, 0.34, 0.56, 0.84, 14.0, true);
     }
     const compassLabel = compassLabelFromScreen(loc.dxScr, loc.dyScr);
 
@@ -209,7 +267,15 @@ export function generateNeighboringCities(ctx: WorldGenContext): void {
     // 2. Curved Caravan Highway connecting city plaza to our village edge
     const roadSegs = buildCurvedRoad(ctx.rng, cx, cy, loc.tx, loc.ty, 1.0, 0.14);
     for (const seg of roadSegs) roads.push(seg);
-    const caravanRoute = buildCaravanRoute(loc.tx, loc.ty + 4.5, cx, cy, ctx.seedHash + i * 37);
+    const caravanRoute = buildCaravanRouteFromRoad(
+      roadSegs,
+      loc.tx,
+      loc.ty + 4.5,
+      cx,
+      cy,
+      ctx.waterBodies,
+      ctx.seedHash,
+    );
 
     // 3. Palette-locked 1:1 human-scale town structures (IDs prefixed `city-` so no home doorways register!)
     const prefix = `city-${tpl.id}`;
@@ -217,7 +283,7 @@ export function generateNeighboringCities(ctx: WorldGenContext): void {
       {
         id: `${prefix}-house-nw`,
         kind: 'smallHouse',
-        tx: loc.tx - 3.6,
+        tx: loc.tx - 4.2,
         ty: loc.ty - 2.6,
         anchorX: 0.5,
         anchorY: 0.86,
@@ -228,7 +294,7 @@ export function generateNeighboringCities(ctx: WorldGenContext): void {
       {
         id: `${prefix}-house-ne`,
         kind: 'smallHouse',
-        tx: loc.tx + 3.4,
+        tx: loc.tx + 4.2,
         ty: loc.ty - 2.6,
         anchorX: 0.5,
         anchorY: 0.86,
@@ -258,16 +324,16 @@ export function generateNeighboringCities(ctx: WorldGenContext): void {
       {
         id: `${prefix}-supplies`,
         kind: 'campSupplies',
-        tx: loc.tx - 2.8,
-        ty: loc.ty + 1.8,
+        tx: loc.tx - 3.0,
+        ty: loc.ty + 1.5,
         anchorX: 0.5,
         anchorY: 0.92,
       },
       {
         id: `${prefix}-bench`,
         kind: 'campBench',
-        tx: loc.tx - 1.4,
-        ty: loc.ty + 2.6,
+        tx: loc.tx - 1.1,
+        ty: loc.ty + 2.8,
         anchorX: 0.5,
         anchorY: 0.92,
       },

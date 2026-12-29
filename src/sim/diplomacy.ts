@@ -78,6 +78,38 @@ import type { CityId, NeighborCitySpec, OceanCoastSpec, TilePoint } from './worl
  */
 
 export type DiplomaticStance = 'hostile' | 'neutral' | 'friendly' | 'allied';
+export type CityDiscoverySource = 'player' | 'town_scout' | 'city_scout' | 'envoy';
+
+export interface ActiveCityScout {
+  id: string;
+  cityId: CityId;
+  cityName: string;
+  bannerTintHex: number;
+  tx: number;
+  ty: number;
+  facing: FacingDir;
+  walkPhase: number;
+  state: 'patrolling' | 'returning';
+  waypointTx: number;
+  waypointTy: number;
+  patrolStepsLeft: number;
+  lingerTimerSec: number;
+  /** Transient A* waypoints (not serialized) */
+  navPath?: TilePoint[];
+  navAgeSec?: number;
+}
+
+export interface BarterQuote {
+  readonly offerItemId: ItemId;
+  readonly wantItemId: ItemId;
+  readonly wantQty: number;
+  readonly offerQtyRequired: number;
+  readonly offerUnitFee: number;
+  readonly wantUnitFee: number;
+  readonly cityShortfallBonus: boolean;
+  readonly standingGain: number;
+  readonly explanation: string;
+}
 
 export interface DiplomaticGiftDef {
   readonly id: 'timber_gift' | 'ingot_gift' | 'gold_gift';
@@ -90,6 +122,9 @@ export interface DiplomaticGiftDef {
 export interface CityDiplomacyState {
   id: CityId;
   standing: number; // -100..+100
+  discovered: boolean;
+  discoveredBy?: CityDiscoverySource;
+  discoveredAtSec?: number;
   tradesCompleted: number;
   caravansWelcomed: number;
   caravansAmbushed: number;
@@ -124,6 +159,7 @@ export interface ActiveCaravan {
   paymentCoins?: number;
   isSurplusPeddler?: boolean;
   isAlliedTribute?: boolean;
+  isBarterDelivery?: boolean;
   playerBuyRequestId?: string;
   directExport?: boolean;
   deliverToMarketChest?: boolean;
@@ -138,6 +174,8 @@ export interface ActiveCaravan {
   parkTimerSec: number;
   walkPhase: number;
   cargo: Array<{ itemId: ItemId; count: number }>;
+  /** Transient A* nav version so caravans automatically reroute when roads/walls/houses change */
+  navVersion?: number;
   cargoManifest?: CargoManifestEntry[];
   escortVillagerIds?: string[];
   escorts?: EscortVillagerInfo[];
@@ -164,6 +202,8 @@ export interface RouteDangerSummary {
 
 export interface DiplomacyEvent {
   type:
+    | 'city_discovered'
+    | 'barter_completed'
     | 'stance_changed'
     | 'caravan_arrived'
     | 'caravan_departed'
@@ -181,6 +221,7 @@ export interface DiplomacyEvent {
   tx?: number;
   ty?: number;
   driverVillagerId?: string;
+  discoveredBy?: CityDiscoverySource;
 }
 
 export interface TradeEconomySaveState {
@@ -202,6 +243,8 @@ export interface TradeEconomySaveState {
 export interface DiplomacySaveState {
   cities: CityDiplomacyState[];
   caravans: ActiveCaravan[];
+  cityScouts?: ActiveCityScout[];
+  cityScoutTimerSec?: number;
   caravanSpawnTimerSec: number;
   nextCaravanCounter: number;
   economy?: TradeEconomySaveState;
@@ -252,6 +295,9 @@ const ALLIED_TRIBUTE_INTERVAL_SEC = 180;
 const ECONOMY_CYCLE_INTERVAL_SEC = 20;
 const INTER_CITY_FULFILL_INTERVAL_SEC = 12;
 const SURPLUS_PEDDLER_CHECK_INTERVAL_SEC = 35;
+const CITY_SCOUT_FIRST_INTERVAL_SEC = 65;
+const CITY_SCOUT_REPEAT_INTERVAL_SEC = 95;
+const CITY_SCOUT_SPEED_TILES_PER_SEC = 3.1;
 
 function facingFromDelta(dtx: number, dty: number, fallback: FacingDir): FacingDir {
   const sx = dtx - dty;
@@ -272,12 +318,15 @@ export class DiplomacyManager {
   readonly marketStockRules: MarketStockRule[] = [];
   readonly pendingPlayerOrders: PendingPlayerTradeOrder[] = [];
   readonly caravans: ActiveCaravan[] = [];
+  readonly cityScouts: ActiveCityScout[] = [];
 
   private economyTimerSec = ECONOMY_CYCLE_INTERVAL_SEC;
   private interCityTimerSec = 6;
   private surplusCheckTimerSec = 22;
+  private cityScoutTimerSec = CITY_SCOUT_FIRST_INTERVAL_SEC;
   private ambushRollTimerSec = 8;
   private nextCaravanCounter = 1;
+  private nextScoutCounter = 1;
   private nextRequestCounter = 1;
   private nextOrderCounter = 1;
   private nextBuyReqCounter = 1;
@@ -330,6 +379,7 @@ export class DiplomacyManager {
         this.states.set(c.id, {
           id: c.id,
           standing: 0,
+          discovered: false,
           tradesCompleted: 0,
           caravansWelcomed: 0,
           caravansAmbushed: 0,
@@ -354,10 +404,13 @@ export class DiplomacyManager {
     this.marketStockRules.length = 0;
     this.pendingPlayerOrders.length = 0;
     this.caravans.length = 0;
+    this.cityScouts.length = 0;
     this.economyTimerSec = ECONOMY_CYCLE_INTERVAL_SEC;
     this.interCityTimerSec = 6;
     this.surplusCheckTimerSec = 22;
+    this.cityScoutTimerSec = CITY_SCOUT_FIRST_INTERVAL_SEC;
     this.nextCaravanCounter = 1;
+    this.nextScoutCounter = 1;
     this.nextRequestCounter = 1;
     this.nextOrderCounter = 1;
     this.nextBuyReqCounter = 1;
@@ -367,6 +420,7 @@ export class DiplomacyManager {
       this.states.set(c.id, {
         id: c.id,
         standing: 0,
+        discovered: false,
         tradesCompleted: 0,
         caravansWelcomed: 0,
         caravansAmbushed: 0,
@@ -401,6 +455,7 @@ export class DiplomacyManager {
     const created: CityDiplomacyState = {
       id: cityId,
       standing: 0,
+      discovered: false,
       tradesCompleted: 0,
       caravansWelcomed: 0,
       caravansAmbushed: 0,
@@ -409,6 +464,231 @@ export class DiplomacyManager {
     };
     this.states.set(cityId, created);
     return created;
+  }
+
+  isCityDiscovered(cityId: CityId): boolean {
+    return Boolean(this.getCityState(cityId).discovered);
+  }
+
+  getDiscoveredCities(): NeighborCitySpec[] {
+    return this.citySpecs.filter((c) => this.isCityDiscovered(c.id));
+  }
+
+  getUndiscoveredCities(): NeighborCitySpec[] {
+    return this.citySpecs.filter((c) => !this.isCityDiscovered(c.id));
+  }
+
+  private undiscoveredCityMessage(cityId: CityId): string {
+    const spec = this.getCitySpec(cityId);
+    const label = spec?.name ?? cityId;
+    return `Discover ${label} first — explore the frontier, assign a Town Scout in Town [V], or await a City Military Scout!`;
+  }
+
+  discoverCity(
+    cityId: CityId,
+    by: CityDiscoverySource,
+    scoutName?: string,
+  ): DiplomacyEvent | null {
+    const spec = this.getCitySpec(cityId);
+    if (!spec) return null;
+    const st = this.getCityState(cityId);
+    if (st.discovered) return null;
+    st.discovered = true;
+    st.discoveredBy = by;
+    st.discoveredAtSec = Math.round(this.simTimeSec);
+    const msg =
+      by === 'city_scout'
+        ? `A military scout from ${spec.name} reached your settlement! Diplomatic contact & trade routes are now open.`
+        : by === 'town_scout'
+          ? `${scoutName ?? 'Your Town Scout'} discovered ${spec.name}! Trade & barter routes are now open.`
+          : by === 'envoy'
+            ? `Established first contact with ${spec.name}! Trade & barter routes are now open.`
+            : `Discovered ${spec.name}! Trade routes & resource bartering are now open in Market [K].`;
+    this.recordLedger('discovery', msg);
+    this.emit();
+    return {
+      type: 'city_discovered',
+      cityId: spec.id,
+      cityName: spec.name,
+      discoveredBy: by,
+      tx: spec.centerTx,
+      ty: spec.centerTy,
+      message: msg,
+    };
+  }
+
+  /** Computes a pure scarcity-based Age-of-Empires-style resource-for-resource barter quote. */
+  quoteBarter(
+    cityId: CityId,
+    offerItemId: ItemId,
+    wantItemId: ItemId,
+    wantQty: number,
+    marketStock: Partial<Record<ItemId, number>>,
+    discountBonus = 0,
+  ): BarterQuote {
+    const eco = this.ensureCityEconomy(cityId);
+    const cleanWant = Math.max(1, Math.floor(wantQty));
+    const offerQuote = this.quoteItem(offerItemId, cityId, 'sell_to_city', marketStock, discountBonus);
+    const wantQuote = this.quoteItem(wantItemId, cityId, 'buy_from_city', marketStock, discountBonus);
+    const offerQtyRequired = Math.max(
+      1,
+      Math.ceil((wantQuote.unitFee * cleanWant) / Math.max(2, offerQuote.unitFee)),
+    );
+    const cityShortfallBonus = getCityShortfall(eco, offerItemId) > 0;
+    const standingGain = Math.min(12, Math.max(4, Math.round(cleanWant * 0.8) + (cityShortfallBonus ? 3 : 0)));
+    const bonusNote = cityShortfallBonus ? ' (+3 shortfall bonus!)' : '';
+    return {
+      offerItemId,
+      wantItemId,
+      wantQty: cleanWant,
+      offerQtyRequired,
+      offerUnitFee: offerQuote.unitFee,
+      wantUnitFee: wantQuote.unitFee,
+      cityShortfallBonus,
+      standingGain,
+      explanation: `Scarcity barter: ${offerQtyRequired}× ${getItemDef(offerItemId).name} for ${cleanWant}× ${getItemDef(wantItemId).name} (+${standingGain} Standing${bonusNote})`,
+    };
+  }
+
+  /**
+   * Executes a real resource-for-resource barter with a discovered non-hostile city.
+   * - Standing beside the Envoy or visiting Caravan swaps instantly.
+   * - Remote barter from Town dispatches a physical Barter Caravan to your Market Chest.
+   */
+  barterWithCity(
+    cityId: CityId,
+    offerItemId: ItemId,
+    wantItemId: ItemId,
+    wantQty: number,
+    inventory: PlayerInventory,
+    storage: StorageManager,
+    buildings: BuildingManager,
+    inTown: boolean,
+    nearCityOrCaravan: boolean,
+    discountBonus = 0,
+  ): { ok: boolean; message: string; standingGain: number; caravan?: ActiveCaravan } {
+    const spec = this.getCitySpec(cityId);
+    if (!spec) return { ok: false, message: 'City not found.', standingGain: 0 };
+    if (!this.isCityDiscovered(cityId)) {
+      return { ok: false, message: this.undiscoveredCityMessage(cityId), standingGain: 0 };
+    }
+    if (this.getStance(cityId) === 'hostile') {
+      return { ok: false, message: `${spec.name} is Hostile! Restore peace before bartering.`, standingGain: 0 };
+    }
+    if (offerItemId === wantItemId) {
+      return { ok: false, message: 'Choose two different resources to barter.', standingGain: 0 };
+    }
+    const cleanWant = Math.max(1, Math.floor(wantQty));
+    const eco = this.ensureCityEconomy(cityId);
+    const avail = getCityAvailableForTrade(eco, wantItemId);
+    if (avail < cleanWant) {
+      return {
+        ok: false,
+        message: `${spec.name} only has ${avail}× ${getItemDef(wantItemId).name} available above reserve.`,
+        standingGain: 0,
+      };
+    }
+    const marketStock = storage.getMarketStockCounts(buildings);
+    const quote = this.quoteBarter(cityId, offerItemId, wantItemId, cleanWant, marketStock, discountBonus);
+    const have = storage.getAvailableCount(offerItemId, inventory, inTown);
+    if (have < quote.offerQtyRequired) {
+      return {
+        ok: false,
+        message: `Need ${quote.offerQtyRequired}× ${getItemDef(offerItemId).name} (have ${have}${inTown ? ' in Pack + Town' : ' in Pack'}).`,
+        standingGain: 0,
+      };
+    }
+
+    let transport: ReturnType<DiplomacyManager['planCityCaravanTransport']> | null = null;
+    if (!nearCityOrCaravan) {
+      transport = this.planCityCaravanTransport(cityId, cleanWant);
+      if (!transport.canDispatch) {
+        return {
+          ok: false,
+          message: `All of ${spec.name}'s ${eco.cartsTotal} trade carts are currently out on routes.`,
+          standingGain: 0,
+        };
+      }
+    }
+
+    // Real conservation: player items -> city stock; city stock -> player or Barter Caravan
+    storage.consumeAvailable(offerItemId, quote.offerQtyRequired, inventory, inTown);
+    addCityStock(eco, offerItemId, quote.offerQtyRequired);
+    const taken = takeCityStock(eco, wantItemId, cleanWant);
+
+    let caravan: ActiveCaravan | undefined;
+    if (nearCityOrCaravan) {
+      let left = inTown ? storage.addItemToTownChests(wantItemId, taken) : taken;
+      if (left > 0) left = inventory.addItem(wantItemId, left);
+      if (left > 0) storage.addItemToTownChests(wantItemId, left);
+    } else if (transport) {
+      const start = spec.caravanRoute[0] ?? { tx: spec.centerTx, ty: spec.centerTy + 4.5 };
+      caravan = {
+        id: `caravan-barter-${spec.id}-${this.nextCaravanCounter++}`,
+        cityId: spec.id,
+        cityName: spec.name,
+        bannerTintHex: spec.bannerTintHex,
+        tx: start.tx,
+        ty: start.ty,
+        facing: 'SE',
+        state: 'to_village',
+        direction: 'incoming',
+        originCityId: spec.id,
+        deliverToMarketChest: true,
+        isBarterDelivery: true,
+        packDonkeys: transport.packDonkeys,
+        draftHorses: transport.draftHorses,
+        handPushed: transport.handPushed,
+        speedMult: transport.speedMult,
+        route: spec.caravanRoute,
+        routeIndex: Math.min(1, spec.caravanRoute.length - 1),
+        parkTimerSec: 12,
+        walkPhase: 0,
+        cargo: [{ itemId: wantItemId, count: taken }],
+        escortedBonusAwarded: false,
+      };
+      this.caravans.push(caravan);
+    }
+
+    const change = this.adjustStanding(cityId, quote.standingGain);
+    this.getCityState(cityId).tradesCompleted += 1;
+    const deliveryNote = nearCityOrCaravan ? 'swapped in person' : 'Barter Caravan dispatched';
+    const stanceNote = change.oldStance !== change.newStance ? ` — Stance shifted to ${change.newStance.toUpperCase()}!` : '';
+    const msg = `Bartered ${quote.offerQtyRequired}× ${getItemDef(offerItemId).name} for ${taken}× ${getItemDef(wantItemId).name} with ${spec.name} (+${quote.standingGain} Standing, ${deliveryNote})${stanceNote}`;
+    this.recordLedger('barter', msg);
+    this.emit();
+    return { ok: true, message: msg, standingGain: quote.standingGain, caravan };
+  }
+
+  /**
+   * Dispatches a City Military Scout from an undiscovered city to patrol toward camp & establish first contact!
+   */
+  spawnCityScoutNow(cityId?: CityId): ActiveCityScout | null {
+    const candidates = cityId
+      ? this.citySpecs.filter((c) => c.id === cityId)
+      : this.getUndiscoveredCities().filter((c) => !this.cityScouts.some((s) => s.cityId === c.id));
+    if (candidates.length === 0) return null;
+    const spec = candidates[Math.floor(Math.random() * candidates.length)];
+    const start = spec.caravanRoute[0] ?? { tx: spec.centerTx, ty: spec.centerTy + 4.5 };
+    const frac = 0.38;
+    const scout: ActiveCityScout = {
+      id: `city-scout-${spec.id}-${this.nextScoutCounter++}`,
+      cityId: spec.id,
+      cityName: spec.name,
+      bannerTintHex: spec.bannerTintHex,
+      tx: start.tx,
+      ty: start.ty,
+      facing: facingFromDelta(TOWN_CENTER_TX - start.tx, TOWN_CENTER_TY - start.ty, 'SE'),
+      walkPhase: 0,
+      state: 'patrolling',
+      waypointTx: start.tx + (TOWN_CENTER_TX - start.tx) * frac,
+      waypointTy: start.ty + (TOWN_CENTER_TY - start.ty) * frac,
+      patrolStepsLeft: 3,
+      lingerTimerSec: 0,
+    };
+    this.cityScouts.push(scout);
+    this.emit();
+    return scout;
   }
 
   getStance(cityId: CityId): DiplomaticStance {
@@ -487,6 +767,9 @@ export class DiplomacyManager {
   ): { ok: boolean; message: string; orders?: PendingPlayerTradeOrder[] } {
     const spec = this.getCitySpec(destCityId);
     if (!spec) return { ok: false, message: 'Destination city not found.' };
+    if (!this.isCityDiscovered(destCityId)) {
+      return { ok: false, message: this.undiscoveredCityMessage(destCityId) };
+    }
     if (this.getStance(destCityId) === 'hostile') {
       return { ok: false, message: `${spec.name} is Hostile! Restore peace first.` };
     }
@@ -574,6 +857,7 @@ export class DiplomacyManager {
         transport: { canDispatch: boolean; maxLoad: number; packDonkeys: number; draftHorses: number; handPushed: boolean; speedMult: number };
       } | null = null;
       for (const spec of this.citySpecs) {
+        if (!this.isCityDiscovered(spec.id)) continue;
         if (this.getStance(spec.id) === 'hostile') continue;
         const eco = this.ensureCityEconomy(spec.id);
         const avail = getCityAvailableForTrade(eco, req.itemId);
@@ -905,6 +1189,9 @@ export class DiplomacyManager {
   ): { ok: boolean; message: string; animalId?: string } {
     const spec = this.getCitySpec(cityId);
     if (!spec) return { ok: false, message: 'City not found.' };
+    if (!this.isCityDiscovered(cityId)) {
+      return { ok: false, message: this.undiscoveredCityMessage(cityId) };
+    }
     if (this.getStance(cityId) === 'hostile') {
       return { ok: false, message: `${spec.name} is Hostile! Restore peace before buying livestock.` };
     }
@@ -951,6 +1238,9 @@ export class DiplomacyManager {
   ): { ok: boolean; message: string; standingGain: number } {
     const spec = this.getCitySpec(cityId);
     if (!spec) return { ok: false, message: 'City not found.', standingGain: 0 };
+    if (!this.isCityDiscovered(cityId)) {
+      return { ok: false, message: this.undiscoveredCityMessage(cityId), standingGain: 0 };
+    }
     if (this.getStance(cityId) === 'hostile') {
       return { ok: false, message: `${spec.name} is Hostile! Restore peace before selling livestock.`, standingGain: 0 };
     }
@@ -1122,6 +1412,9 @@ export class DiplomacyManager {
   ): { ok: boolean; message: string; caravan?: ActiveCaravan } {
     const spec = this.getCitySpec(cityId);
     if (!spec) return { ok: false, message: 'City not found.' };
+    if (!this.isCityDiscovered(cityId)) {
+      return { ok: false, message: this.undiscoveredCityMessage(cityId) };
+    }
     if (this.getStance(cityId) === 'hostile') {
       return { ok: false, message: `${spec.name} is Hostile! Restore peace before ordering goods.` };
     }
@@ -1254,6 +1547,9 @@ export class DiplomacyManager {
     if (!req) return { ok: false, message: 'City request is no longer open.' };
     const spec = this.getCitySpec(req.requesterCityId);
     if (!spec) return { ok: false, message: 'Destination city not found.' };
+    if (!this.isCityDiscovered(req.requesterCityId)) {
+      return { ok: false, message: this.undiscoveredCityMessage(req.requesterCityId) };
+    }
     if (this.getStance(req.requesterCityId) === 'hostile') {
       return { ok: false, message: `${spec.name} is Hostile! Restore peace before shipping.` };
     }
@@ -1335,6 +1631,9 @@ export class DiplomacyManager {
   ): { ok: boolean; message: string; orders?: PendingPlayerTradeOrder[] } {
     const spec = this.getCitySpec(destCityId);
     if (!spec) return { ok: false, message: 'Destination city not found.' };
+    if (!this.isCityDiscovered(destCityId)) {
+      return { ok: false, message: this.undiscoveredCityMessage(destCityId) };
+    }
     if (this.getStance(destCityId) === 'hostile') {
       return { ok: false, message: `${spec.name} is Hostile! Restore peace before shipping.` };
     }
@@ -1527,6 +1826,9 @@ export class DiplomacyManager {
     const spec = this.getCitySpec(destCityId);
     if (!spec) return { ok: false, message: 'Destination port not found.' };
     if (!spec.isCoastal) return { ok: false, message: `${spec.name} is an inland city — ship by land Trade Cart instead.` };
+    if (!this.isCityDiscovered(destCityId)) {
+      return { ok: false, message: this.undiscoveredCityMessage(destCityId) };
+    }
     if (this.getStance(destCityId) === 'hostile') {
       return { ok: false, message: `${spec.name} is Hostile! Restore peace before sailing.` };
     }
@@ -2075,6 +2377,10 @@ export class DiplomacyManager {
   ): { ok: boolean; message: string; oldStance: DiplomaticStance; newStance: DiplomaticStance } {
     const spec = this.getCitySpec(cityId);
     const cityName = spec?.name ?? cityId;
+    if (!this.isCityDiscovered(cityId)) {
+      const s = this.getStance(cityId);
+      return { ok: false, message: this.undiscoveredCityMessage(cityId), oldStance: s, newStance: s };
+    }
     const gift = DIPLOMATIC_GIFTS.find((g) => g.id === giftId);
     if (!gift) {
       const s = this.getStance(cityId);
@@ -2107,6 +2413,10 @@ export class DiplomacyManager {
   declareRivalry(cityId: CityId): { oldStance: DiplomaticStance; newStance: DiplomaticStance; message: string } {
     const spec = this.getCitySpec(cityId);
     const cityName = spec?.name ?? cityId;
+    if (!this.isCityDiscovered(cityId)) {
+      const s = this.getStance(cityId);
+      return { oldStance: s, newStance: s, message: this.undiscoveredCityMessage(cityId) };
+    }
     const st = this.getCityState(cityId);
     const oldStance = getStanceFromStanding(st.standing);
     st.standing = Math.min(-35, Math.max(-100, st.standing - 45));
@@ -2128,6 +2438,9 @@ export class DiplomacyManager {
   ): { ok: boolean; mode?: 'reinforcements' | 'supplies'; message: string } {
     const spec = this.getCitySpec(cityId);
     const cityName = spec?.name ?? cityId;
+    if (!this.isCityDiscovered(cityId)) {
+      return { ok: false, message: this.undiscoveredCityMessage(cityId) };
+    }
     const st = this.getCityState(cityId);
     if (getStanceFromStanding(st.standing) !== 'allied') {
       return { ok: false, message: `Requires ALLIED standing (60+) with ${cityName}.` };
@@ -2242,8 +2555,8 @@ export class DiplomacyManager {
    */
   spawnCaravanNow(cityId?: CityId): ActiveCaravan | null {
     const candidates = cityId
-      ? this.citySpecs.filter((c) => c.id === cityId)
-      : this.citySpecs.filter((c) => this.getStance(c.id) !== 'hostile');
+      ? this.citySpecs.filter((c) => c.id === cityId && this.isCityDiscovered(c.id))
+      : this.citySpecs.filter((c) => this.isCityDiscovered(c.id) && this.getStance(c.id) !== 'hostile');
     if (candidates.length === 0) return null;
 
     for (const spec of candidates) {
@@ -2304,6 +2617,9 @@ export class DiplomacyManager {
   ): { ok: boolean; message: string; caravan?: ActiveCaravan } {
     const spec = this.getCitySpec(cityId);
     if (!spec) return { ok: false, message: 'City not found.' };
+    if (!this.isCityDiscovered(cityId)) {
+      return { ok: false, message: this.undiscoveredCityMessage(cityId) };
+    }
     if (this.getStance(cityId) === 'hostile') {
       return { ok: false, message: `${spec.name} is Hostile! Restore peace before dispatching a caravan.` };
     }
@@ -2490,6 +2806,7 @@ export class DiplomacyManager {
     const marketStock = storage.getMarketStockCounts(buildings);
     const byCity = new Map<CityId, string[]>();
     for (const req of this.getOpenRequests()) {
+      if (!this.isCityDiscovered(req.requesterCityId)) continue;
       if (this.getStance(req.requesterCityId) === 'hostile') continue;
       const have = marketStock[req.itemId] ?? 0;
       if (have < VAST_SUPPLY_PLAYER_THRESHOLD) continue;
@@ -2528,6 +2845,16 @@ export class DiplomacyManager {
     playerStats?: PlayerStats,
     enemies?: EnemyManager,
     findSafeSpawn?: (tx: number, ty: number) => { tx: number; ty: number },
+    nav?: {
+      findLandRoute: (startTx: number, startTy: number, goalTx: number, goalTy: number) => TilePoint[];
+      isBlocked: (tx: number, ty: number) => boolean;
+      getVersion: () => number;
+    },
+    scoutContext?: {
+      playerTx: number;
+      playerTy: number;
+      residentPositions: ReadonlyArray<{ tx: number; ty: number }>;
+    },
   ): DiplomacyEvent[] {
     const events: DiplomacyEvent[] = [];
     this.simTimeSec += dt;
@@ -2538,7 +2865,7 @@ export class DiplomacyManager {
       if (st.alliedAidCooldownSec > 0) {
         st.alliedAidCooldownSec = Math.max(0, st.alliedAidCooldownSec - dt);
       }
-      if (getStanceFromStanding(st.standing) === 'allied') {
+      if (st.discovered && getStanceFromStanding(st.standing) === 'allied') {
         st.tributeTimerSec -= dt;
         if (st.tributeTimerSec <= 0) {
           st.tributeTimerSec = ALLIED_TRIBUTE_INTERVAL_SEC;
@@ -2617,13 +2944,114 @@ export class DiplomacyManager {
       if (icEv) events.push(icEv);
     }
 
-    // 4. Unsolicited Surplus Peddler ONLY when a city has VAST SURPLUS (>= 36 above reserve)
+    // 4. Unsolicited Surplus Peddler ONLY when a city is DISCOVERED and has VAST SURPLUS (>= 36 above reserve)
     this.surplusCheckTimerSec -= dt;
     if (this.surplusCheckTimerSec <= 0) {
       this.surplusCheckTimerSec = SURPLUS_PEDDLER_CHECK_INTERVAL_SEC;
       const hasIncoming = this.caravans.some((c) => c.direction === 'incoming' && c.isSurplusPeddler);
-      if (!hasIncoming) {
+      if (!hasIncoming && this.getDiscoveredCities().length > 0) {
         this.spawnCaravanNow();
+      }
+    }
+
+    // 4b. City Military Scouts patrolling outward from undiscovered cities to establish first contact!
+    if (this.getUndiscoveredCities().length > 0) {
+      this.cityScoutTimerSec -= dt;
+      if (this.cityScoutTimerSec <= 0) {
+        this.cityScoutTimerSec = CITY_SCOUT_REPEAT_INTERVAL_SEC;
+        if (this.cityScouts.length < 2) {
+          this.spawnCityScoutNow();
+        }
+      }
+    }
+
+    for (let si = this.cityScouts.length - 1; si >= 0; si--) {
+      const scout = this.cityScouts[si];
+      const spec = this.getCitySpec(scout.cityId);
+      if (!spec) {
+        this.cityScouts.splice(si, 1);
+        continue;
+      }
+
+      if (scout.lingerTimerSec > 0) {
+        scout.lingerTimerSec = Math.max(0, scout.lingerTimerSec - dt);
+        continue;
+      }
+
+      // First-contact check while patrolling (if player, resident, or town camp spots the scout!)
+      if (scout.state === 'patrolling') {
+        const nearCamp = Math.hypot(scout.tx - TOWN_CENTER_TX, scout.ty - TOWN_CENTER_TY) <= 11.5;
+        const nearPlayer = scoutContext
+          ? Math.hypot(scout.tx - scoutContext.playerTx, scout.ty - scoutContext.playerTy) <= 7.5
+          : false;
+        const nearResident = scoutContext
+          ? scoutContext.residentPositions.some((r) => Math.hypot(scout.tx - r.tx, scout.ty - r.ty) <= 6.5)
+          : false;
+
+        if (this.isCityDiscovered(scout.cityId)) {
+          scout.state = 'returning';
+          scout.waypointTx = spec.centerTx;
+          scout.waypointTy = spec.centerTy + 4.5;
+          scout.navPath = undefined;
+        } else if (nearCamp || nearPlayer || nearResident) {
+          const ev = this.discoverCity(scout.cityId, 'city_scout');
+          if (ev) {
+            events.push({ ...ev, tx: scout.tx, ty: scout.ty });
+          }
+          scout.state = 'returning';
+          scout.lingerTimerSec = 4.0;
+          scout.waypointTx = spec.centerTx;
+          scout.waypointTy = spec.centerTy + 4.5;
+          scout.navPath = undefined;
+          continue;
+        }
+      }
+
+      // Move scout cleanly via A* toward current waypoint
+      const goalDx = scout.waypointTx - scout.tx;
+      const goalDy = scout.waypointTy - scout.ty;
+      const goalDist = Math.hypot(goalDx, goalDy);
+      if (goalDist <= 1.2) {
+        scout.navPath = undefined;
+        if (scout.state === 'returning') {
+          this.cityScouts.splice(si, 1);
+          this.emit();
+          continue;
+        }
+        // Advance patrol inward toward camp clearing edge
+        scout.patrolStepsLeft--;
+        if (scout.patrolStepsLeft <= 0) {
+          const angle = Math.atan2(scout.ty - TOWN_CENTER_TY, scout.tx - TOWN_CENTER_TX);
+          scout.waypointTx = TOWN_CENTER_TX + Math.cos(angle) * 7.0;
+          scout.waypointTy = TOWN_CENTER_TY + Math.sin(angle) * 7.0;
+        } else {
+          const frac = 0.48;
+          scout.waypointTx = scout.tx + (TOWN_CENTER_TX - scout.tx) * frac;
+          scout.waypointTy = scout.ty + (TOWN_CENTER_TY - scout.ty) * frac;
+        }
+        continue;
+      }
+
+      scout.navAgeSec = (scout.navAgeSec ?? 0) + dt;
+      if (nav && (!scout.navPath || scout.navPath.length === 0 || scout.navAgeSec >= 2.5)) {
+        scout.navPath = nav.findLandRoute(scout.tx, scout.ty, scout.waypointTx, scout.waypointTy);
+        scout.navAgeSec = 0;
+      }
+      const nextPt =
+        scout.navPath && scout.navPath.length > 0
+          ? scout.navPath[0]
+          : { tx: scout.waypointTx, ty: scout.waypointTy };
+      const dx = nextPt.tx - scout.tx;
+      const dy = nextPt.ty - scout.ty;
+      const d = Math.hypot(dx, dy);
+      if (d <= 0.35 && scout.navPath && scout.navPath.length > 0) {
+        scout.navPath.shift();
+      } else if (d > 0.01) {
+        const step = Math.min(d, CITY_SCOUT_SPEED_TILES_PER_SEC * dt);
+        scout.tx += (dx / d) * step;
+        scout.ty += (dy / d) * step;
+        scout.facing = facingFromDelta(dx, dy, scout.facing);
+        scout.walkPhase += dt * 9.5;
       }
     }
 
@@ -2853,6 +3281,29 @@ export class DiplomacyManager {
         continue;
       }
 
+      // Keep land caravans routed cleanly around water, walls, buildings & player-built fortifications!
+      if (nav && c.transportMode !== 'sea' && (c.state === 'to_village' || c.state === 'to_city') && c.route.length >= 2) {
+        const curVer = nav.getVersion();
+        const headingToEnd = isInterCity || c.state === 'to_village';
+        const destPt = headingToEnd ? c.route[c.route.length - 1] : c.route[0];
+        const oppPt = headingToEnd ? c.route[0] : c.route[c.route.length - 1];
+        const nextWp = c.route[c.routeIndex];
+        const wpBlocked = nextWp ? nav.isBlocked(nextWp.tx, nextWp.ty) : true;
+        if (c.navVersion !== curVer || wpBlocked) {
+          const routed = nav.findLandRoute(c.tx, c.ty, destPt.tx, destPt.ty);
+          c.navVersion = curVer;
+          if (routed.length > 0) {
+            if (headingToEnd) {
+              c.route = [oppPt, ...routed];
+              c.routeIndex = 1;
+            } else {
+              c.route = [...routed.slice().reverse(), oppPt];
+              c.routeIndex = Math.max(0, c.route.length - 2);
+            }
+          }
+        }
+      }
+
       const wp = c.route[c.routeIndex];
       if (!wp) {
         this.caravans.splice(i, 1);
@@ -2957,12 +3408,17 @@ export class DiplomacyManager {
               }
             }
             c.cargo = [];
-            if (!c.isAlliedTribute) this.adjustStanding(c.cityId, 3);
+            if (!c.isAlliedTribute && !c.isBarterDelivery) this.adjustStanding(c.cityId, 3);
             this.getCityState(c.cityId).caravansWelcomed++;
             const msg = c.isAlliedTribute
               ? `Allied tribute caravan from ${c.cityName} delivered ${deliveredParts.join(', ')} to Town Storage!`
-              : `${c.cityName} delivered your order (${deliveredParts.join(', ')}) to Market Chest (+3 Standing)!`;
-            this.recordLedger(c.isAlliedTribute ? 'allied_tribute' : 'player_import', msg);
+              : c.isBarterDelivery
+                ? `${c.cityName} Barter Caravan delivered ${deliveredParts.join(', ')} to Market Chest!`
+                : `${c.cityName} delivered your order (${deliveredParts.join(', ')}) to Market Chest (+3 Standing)!`;
+            this.recordLedger(
+              c.isAlliedTribute ? 'allied_tribute' : c.isBarterDelivery ? 'barter' : 'player_import',
+              msg,
+            );
             events.push({
               type: c.isAlliedTribute ? 'allied_tribute' : 'caravan_arrived',
               cityId: c.cityId,
@@ -3146,6 +3602,22 @@ export class DiplomacyManager {
         escortVillagerIds: c.escortVillagerIds ? [...c.escortVillagerIds] : undefined,
         escorts: c.escorts ? c.escorts.map((e) => ({ ...e })) : undefined,
       })),
+      cityScouts: this.cityScouts.map((s) => ({
+        id: s.id,
+        cityId: s.cityId,
+        cityName: s.cityName,
+        bannerTintHex: s.bannerTintHex,
+        tx: s.tx,
+        ty: s.ty,
+        facing: s.facing,
+        walkPhase: s.walkPhase,
+        state: s.state,
+        waypointTx: s.waypointTx,
+        waypointTy: s.waypointTy,
+        patrolStepsLeft: s.patrolStepsLeft,
+        lingerTimerSec: s.lingerTimerSec,
+      })),
+      cityScoutTimerSec: Math.round(this.cityScoutTimerSec),
       caravanSpawnTimerSec: Math.round(this.surplusCheckTimerSec),
       nextCaravanCounter: this.nextCaravanCounter,
       economy: {
@@ -3180,6 +3652,7 @@ export class DiplomacyManager {
 
   deserialize(saved?: DiplomacySaveState): void {
     this.caravans.length = 0;
+    this.cityScouts.length = 0;
     this.openRequests.length = 0;
     this.playerBuyRequests.length = 0;
     this.tradeLedger.length = 0;
@@ -3199,10 +3672,15 @@ export class DiplomacyManager {
           ? {
               ...found,
               standing: Math.max(-100, Math.min(100, Math.round(found.standing ?? 0))),
+              discovered:
+                typeof found.discovered === 'boolean'
+                  ? found.discovered
+                  : (found.tradesCompleted > 0 || found.caravansWelcomed > 0 || (found.standing ?? 0) !== 0),
             }
           : {
               id: c.id,
               standing: 0,
+              discovered: false,
               tradesCompleted: 0,
               caravansWelcomed: 0,
               caravansAmbushed: 0,
@@ -3290,6 +3768,15 @@ export class DiplomacyManager {
         });
       }
     }
+    if (Array.isArray(saved.cityScouts)) {
+      for (const s of saved.cityScouts) {
+        this.cityScouts.push({ ...s, navPath: undefined, navAgeSec: 0 });
+      }
+    }
+    this.cityScoutTimerSec =
+      typeof saved.cityScoutTimerSec === 'number'
+        ? saved.cityScoutTimerSec
+        : CITY_SCOUT_FIRST_INTERVAL_SEC;
     this.nextCaravanCounter = Math.max(1, Math.floor(saved.nextCaravanCounter ?? 1));
     this.emit();
   }

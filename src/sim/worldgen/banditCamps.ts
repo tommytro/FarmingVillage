@@ -125,7 +125,7 @@ export function generateBanditCampsAndFortresses(
     sectorAngle: number,
   ): { tx: number; ty: number; gateTx: number; gateTy: number } => {
     const halfSpan = isStone ? 9 : 6;
-    const loc = placeInSector(sectorAngle, 0.34, 0.68, 0.87, halfSpan + 6.5, true);
+    const loc = placeInSector(sectorAngle, 0.34, 0.68, 0.87, halfSpan + 8.0, true);
     const minTx = loc.tx - halfSpan;
     const maxTx = loc.tx + halfSpan;
     const minTy = loc.ty - halfSpan;
@@ -428,15 +428,15 @@ export function generateBanditCampsAndFortresses(
   };
 
   // 3A. Mid-Ring Captive Outpost (holding Elara along Sector 0 approach!)
-  const captiveCamp = placeInSector(baseRotation + rng.range(-0.18, 0.18), 0.24, 0.34, 0.44, 8.5, false);
+  const captiveCamp = placeInSector(baseRotation + rng.range(-0.18, 0.18), 0.24, 0.34, 0.44, 10.5, false);
   const captiveTx = roundHalf(captiveCamp.tx - 1.3);
   const captiveTy = roundHalf(captiveCamp.ty + 0.2);
   clearingPads.push({ cx: captiveCamp.tx, cy: captiveCamp.ty, rx: 4.1, ry: 3.7, stoneCore: false });
   treeExclusionCircles.push({ cx: captiveCamp.tx, cy: captiveCamp.ty, rx: 5.4, ry: 5.4 });
   structureProps.push(
-    { id: 'bandit-outpost-fire', kind: 'campfire', tx: captiveCamp.tx + 0.4, ty: captiveCamp.ty + 0.0, anchorX: 0.5, anchorY: 0.92, depthBias: 20 },
-    { id: 'bandit-outpost-supplies', kind: 'campSupplies', tx: captiveCamp.tx - 1.8, ty: captiveCamp.ty - 1.8, anchorX: 0.5, anchorY: 0.92 },
-    { id: 'bandit-captive-post', kind: 'captivePost', tx: captiveTx + 0.45, ty: captiveTy - 0.15, anchorX: 0.5, anchorY: 0.92, depthBias: 12 },
+    { id: 'bandit-outpost-fire', kind: 'campfire', tx: captiveCamp.tx + 1.0, ty: captiveCamp.ty + 0.0, anchorX: 0.5, anchorY: 0.92, depthBias: 20 },
+    { id: 'bandit-outpost-supplies', kind: 'campSupplies', tx: captiveCamp.tx - 1.8, ty: captiveCamp.ty - 2.0, anchorX: 0.5, anchorY: 0.92 },
+    { id: 'bandit-captive-post', kind: 'captivePost', tx: captiveTx + 0.2, ty: captiveTy - 0.15, anchorX: 0.5, anchorY: 0.92, depthBias: 12 },
   );
   if (rng.next() < 0.5) {
     for (const ox of [-1.4, 1.2]) {
@@ -502,7 +502,7 @@ export function generateBanditCampsAndFortresses(
   for (let i = 0; i < raiderCampCount; i++) {
     const frac = (i + 1) / (raiderCampCount + 1);
     const campAngle = baseRotation + frac * Math.PI * 2;
-    const loc = placeInSector(campAngle, 0.36, 0.54, 0.84, 10.2, true);
+    const loc = placeInSector(campAngle, 0.36, 0.54, 0.84, 11.5, true);
     const shape = rng.pick(shapesPool);
     const theme = shuffledThemes[i % shuffledThemes.length];
     const campId = `raider-${i + 1}`;
