@@ -1162,8 +1162,13 @@ export function createInteractionController(deps: InteractionControllerDeps) {
       return;
     }
     if (activeScene === 'cave') {
-      if (sel?.def.toolKind === 'pickaxe') deps.player.triggerAction('tool', deps.input);
-      else if (sel?.def.toolKind === 'sword') deps.player.triggerAction('attack', deps.input);
+      if (sel?.def.toolKind === 'pickaxe') deps.player.triggerAction('tool', deps.input, 'pickaxe');
+      else if (sel?.def.toolKind === 'sword') {
+        const id = sel.stack.itemId;
+        const sTier =
+          id === 'runic_blade' ? 'runic' : id === 'silver_sword' ? 'silver' : id === 'steel_sword' ? 'steel' : id === 'iron_sword' ? 'iron' : 'rustic';
+        deps.player.triggerAction('attack', deps.input, sTier);
+      }
       else if (sel?.def.category === 'armor') deps.equipArmorFromSlot?.(deps.inventory.selectedQuickbarIndex);
       else if (sel?.def.healAmount && sel.def.healAmount > 0) deps.eatItemFromSlot(deps.inventory.selectedQuickbarIndex);
       return;
@@ -1175,7 +1180,7 @@ export function createInteractionController(deps: InteractionControllerDeps) {
       sel?.def.toolKind === 'hoe' ||
       sel?.def.toolKind === 'watering_can'
     ) {
-      deps.player.triggerAction('tool', deps.input);
+      deps.player.triggerAction('tool', deps.input, sel.def.toolKind);
       return;
     }
     if (sel?.def.toolKind === 'sword') {
@@ -1186,7 +1191,10 @@ export function createInteractionController(deps: InteractionControllerDeps) {
       } else if (deps.world.findMinableInFront(deps.player.tx, deps.player.ty, deps.player.facing)) {
         deps.inventoryUi.showToast('Equip Iron Pickaxe (Key 2) to mine rocks & iron ore!');
       }
-      deps.player.triggerAction('attack', deps.input);
+      const id = sel.stack.itemId;
+      const sTier =
+        id === 'runic_blade' ? 'runic' : id === 'silver_sword' ? 'silver' : id === 'steel_sword' ? 'steel' : id === 'iron_sword' ? 'iron' : 'rustic';
+      deps.player.triggerAction('attack', deps.input, sTier);
       return;
     }
     if (sel && isCropSeedItem(sel.stack.itemId)) {

@@ -62,7 +62,9 @@ export interface BuildingTierDef {
     | 'campTent'
     | 'largeTent'
     | 'smallHouse'
+    | 'smallHouseT2'
     | 'timberLonghouse'
+    | 'timberLonghouseT2'
     | 'workbench'
     | 'palisadeWall'
     | 'banditGateClosed'
@@ -74,14 +76,17 @@ export interface BuildingTierDef {
     | 'guardPost'
     | 'blacksmithForge'
     | 'infirmary'
+    | 'infirmaryT2'
     | 'granary'
     | 'marketChest'
     | 'tradeCart'
     | 'tradeShip'
     | 'pavedRoad'
     | 'lakeDock'
+    | 'lakeDockT2'
     | 'chickenCoop'
     | 'livestockBarn'
+    | 'livestockBarnT2'
     | 'horseStable'
     | 'beehive'
     | 'waystoneActive';
@@ -190,7 +195,7 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
         description:
           'Expanded two-story Highland family cottage with hearth loft and generous room for a growing household.',
         footprintTiles: { w: 4, h: 4 },
-        exteriorPropKind: 'smallHouse',
+        exteriorPropKind: 'smallHouseT2',
         interiorId: 'small-house',
         maxHp: 340,
         bedCapacity: 5,
@@ -250,7 +255,7 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
         description:
           'Grand vaulted timber barracks & dormitory hall sheltering up to 10 residents in warm bunks.',
         footprintTiles: { w: 4, h: 4 },
-        exteriorPropKind: 'timberLonghouse',
+        exteriorPropKind: 'timberLonghouseT2',
         maxHp: 420,
         bedCapacity: 10,
         housingKind: 'group_dwelling',
@@ -655,7 +660,7 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
         description:
           'Reinforced apothecary manor with 4 triage beds, a soothing aura, and idle Healers who automatically brew Herbal Poultices from Town Storage.',
         footprintTiles: { w: 4, h: 4 },
-        exteriorPropKind: 'infirmary',
+        exteriorPropKind: 'infirmaryT2',
         maxHp: 360,
         bedCapacity: 2,
         housingKind: 'shop_quarters',
@@ -887,7 +892,7 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
         description:
           'Reinforced timber-and-stone harbor pier with a built-in 18-slot Tackle & Fish Crate, +35% faster fishing bites, and superior Silver Lake Pike odds.',
         footprintTiles: { w: 3, h: 2 },
-        exteriorPropKind: 'lakeDock',
+        exteriorPropKind: 'lakeDockT2',
         maxHp: 280,
         upgradeCost: [
           { itemId: 'timber_log', count: 16 },
@@ -1050,7 +1055,7 @@ export const BUILDING_DEFS: Record<BuildingDefId, BuildingDef> = {
         description:
           'Expanded iron-braced Highland barn housing up to 8 Sheep & Cows with a full hay loft for 2 Ranchers.',
         footprintTiles: { w: 4, h: 3 },
-        exteriorPropKind: 'livestockBarn',
+        exteriorPropKind: 'livestockBarnT2',
         maxHp: 360,
         bedCapacity: 2,
         housingKind: 'shop_quarters',

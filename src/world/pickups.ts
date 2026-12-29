@@ -66,8 +66,25 @@ export class PickupSystem {
     this.textures.wedding_ring = buildSpriteTextureFromImage(atlas.pickupWeddingRing, { shadow });
     // Fishing rods, rowboats & catches (Palette-Locked Clear-Sky Highland 40)
     this.textures.wooden_fishing_rod = buildSpriteTextureFromImage(atlas.pickupFishingRod, { shadow });
-    this.textures.highland_fishing_rod = buildSpriteTextureFromImage(atlas.pickupFishingRod, { shadow });
-    this.textures.wooden_rowboat = buildSpriteTextureFromImage(atlas.pickupWood, { shadow });
+    this.textures.highland_fishing_rod = buildSpriteTextureFromImage(atlas.pickupHighlandFishingRod, { shadow });
+    this.textures.wooden_rowboat = buildSpriteTextureFromImage(atlas.pickupWoodenRowboat, { shadow });
+    this.textures.hand_axe = buildSpriteTextureFromImage(atlas.pickupHandAxe, { shadow });
+    this.textures.rustic_sword = buildSpriteTextureFromImage(atlas.pickupRusticSword, { shadow });
+    this.textures.stone_pickaxe = buildSpriteTextureFromImage(atlas.pickupStonePickaxe, { shadow });
+    this.textures.wooden_hammer = buildSpriteTextureFromImage(atlas.pickupWoodenHammer, { shadow });
+    this.textures.iron_hoe = buildSpriteTextureFromImage(atlas.pickupIronHoe, { shadow });
+    this.textures.watering_can = buildSpriteTextureFromImage(atlas.pickupWateringCan, { shadow });
+    this.textures.iron_hammer = buildSpriteTextureFromImage(atlas.pickupIronHammer, { shadow });
+    this.textures.iron_axe = buildSpriteTextureFromImage(atlas.pickupIronAxe, { shadow });
+    this.textures.steel_pickaxe = buildSpriteTextureFromImage(atlas.pickupSteelPickaxe, { shadow });
+    this.textures.iron_sword = buildSpriteTextureFromImage(atlas.pickupIronSword, { shadow });
+    this.textures.steel_sword = buildSpriteTextureFromImage(atlas.pickupSteelSword, { shadow });
+    this.textures.iron_ingot = buildSpriteTextureFromImage(atlas.pickupIronIngot, { shadow });
+    this.textures.storage_chest = buildSpriteTextureFromImage(atlas.pickupStorageChest, { shadow });
+    this.textures.pack_satchel = buildSpriteTextureFromImage(atlas.pickupPackSatchel, { shadow });
+    this.textures.root_stew = buildSpriteTextureFromImage(atlas.pickupRootStew, { shadow });
+    this.textures.berry_tart = buildSpriteTextureFromImage(atlas.pickupBerryTart, { shadow });
+    this.textures.roasted_meat = buildSpriteTextureFromImage(atlas.pickupRoastedMeat, { shadow });
     this.textures.brook_trout = buildSpriteTextureFromImage(atlas.pickupBrookTrout, { shadow });
     this.textures.pond_perch = buildSpriteTextureFromImage(atlas.pickupPondPerch, { shadow });
     this.textures.highland_salmon = buildSpriteTextureFromImage(atlas.pickupHighlandSalmon, { shadow });

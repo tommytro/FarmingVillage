@@ -137,6 +137,8 @@ export class WorldMap implements WalkableWorld {
   private stakedPlanLayer = new Graphics();
   private placementGridGfx = new Graphics();
   private placementGhostSprite = new Sprite();
+  private ambientVfxLayer = new Graphics();
+  private readonly ballistaRecoilTimers = new Map<string, number>();
   private damageBarLayer = new Graphics();
   private debugHitboxLayer = new Graphics();
   private currentSeason: Season = 'summer';
@@ -746,6 +748,8 @@ export class WorldMap implements WalkableWorld {
     this.decalLayer.addChild(this.stakedPlanLayer);
     this.damageBarLayer.zIndex = 999999;
     this.objectLayer.addChild(this.damageBarLayer);
+    this.ambientVfxLayer.zIndex = 999996;
+    this.objectLayer.addChild(this.ambientVfxLayer);
     this.debugHitboxLayer.zIndex = 1000000;
     this.objectLayer.addChild(this.debugHitboxLayer);
     this.redrawStakedPlans();
@@ -805,14 +809,22 @@ export class WorldMap implements WalkableWorld {
         glowSprite = new Sprite(this.envTextures.largeTentGlow);
       } else if (def.kind === 'smallHouse') {
         glowSprite = new Sprite(this.envTextures.smallHouseGlow);
+      } else if (def.kind === 'smallHouseT2') {
+        glowSprite = new Sprite(this.envTextures.smallHouseT2Glow);
       } else if (def.kind === 'infirmary') {
         glowSprite = new Sprite(this.envTextures.infirmaryGlow);
+      } else if (def.kind === 'infirmaryT2') {
+        glowSprite = new Sprite(this.envTextures.infirmaryT2Glow);
       } else if (def.kind === 'timberLonghouse') {
         glowSprite = new Sprite(this.envTextures.timberLonghouseGlow);
+      } else if (def.kind === 'timberLonghouseT2') {
+        glowSprite = new Sprite(this.envTextures.timberLonghouseT2Glow);
       } else if (def.kind === 'blacksmithForge') {
         glowSprite = new Sprite(this.envTextures.blacksmithForgeGlow);
       } else if (def.kind === 'watchtower') {
         glowSprite = new Sprite(this.envTextures.watchtowerGlow);
+      } else if (def.kind === 'lakeDockT2') {
+        glowSprite = new Sprite(this.envTextures.lakeDockT2Glow);
       } else if (def.kind === 'ancientShrine') {
         glowSprite = new Sprite(this.envTextures.ancientShrineGlow);
       } else if (def.kind === 'waystoneActive') {
@@ -1444,15 +1456,16 @@ export class WorldMap implements WalkableWorld {
         returnTy: ret.y,
         returnFacing: 'SE',
       });
-    } else if (sp.def.kind === 'smallHouse') {
+    } else if (sp.def.kind === 'smallHouse' || sp.def.kind === 'smallHouseT2') {
       const isSW = Boolean(sp.def.flipX);
+      const isT2 = sp.def.kind === 'smallHouseT2';
       const doorWorldX = sp.colX + (isSW ? -60 : 60);
-      const doorWorldY = sp.colY + 34;
-      const ret = screenToTile(sp.colX + (isSW ? -78 : 78), sp.colY + 48, 0);
+      const doorWorldY = sp.colY + (isT2 ? 32 : 34);
+      const ret = screenToTile(sp.colX + (isSW ? -78 : 78), sp.colY + (isT2 ? 46 : 48), 0);
       this.doorways.push({
         buildingId: sp.def.id,
         interiorId: 'small-house',
-        label: 'Enter Small House',
+        label: isT2 ? 'Enter Family Homestead' : 'Enter Small House',
         doorWorldX,
         doorWorldY,
         triggerRadiusPx: 54,
@@ -2322,16 +2335,37 @@ export class WorldMap implements WalkableWorld {
       def.kind === 'campTent' ||
       def.kind === 'largeTent' ||
       def.kind === 'smallHouse' ||
-      def.kind === 'watchtower'
+      def.kind === 'smallHouseT2' ||
+      def.kind === 'timberLonghouse' ||
+      def.kind === 'timberLonghouseT2' ||
+      def.kind === 'infirmary' ||
+      def.kind === 'infirmaryT2' ||
+      def.kind === 'blacksmithForge' ||
+      def.kind === 'watchtower' ||
+      def.kind === 'lakeDockT2'
     ) {
       const gTex =
         def.kind === 'smallHouse'
           ? this.envTextures.smallHouseGlow
-          : def.kind === 'watchtower'
-            ? this.envTextures.watchtowerGlow
-            : def.kind === 'largeTent'
-              ? this.envTextures.largeTentGlow
-              : this.envTextures.campTentGlow;
+          : def.kind === 'smallHouseT2'
+            ? this.envTextures.smallHouseT2Glow
+            : def.kind === 'timberLonghouse'
+              ? this.envTextures.timberLonghouseGlow
+              : def.kind === 'timberLonghouseT2'
+                ? this.envTextures.timberLonghouseT2Glow
+                : def.kind === 'infirmary'
+                  ? this.envTextures.infirmaryGlow
+                  : def.kind === 'infirmaryT2'
+                    ? this.envTextures.infirmaryT2Glow
+                    : def.kind === 'blacksmithForge'
+                      ? this.envTextures.blacksmithForgeGlow
+                      : def.kind === 'lakeDockT2'
+                        ? this.envTextures.lakeDockT2Glow
+                        : def.kind === 'watchtower'
+                          ? this.envTextures.watchtowerGlow
+                          : def.kind === 'largeTent'
+                            ? this.envTextures.largeTentGlow
+                            : this.envTextures.campTentGlow;
       const g = new Sprite(gTex);
       g.anchor.set(def.anchorX, def.anchorY);
       if (def.flipX) g.scale.x = -1;
@@ -2349,7 +2383,7 @@ export class WorldMap implements WalkableWorld {
     } else {
       spr.zIndex = isoDepth(def.tx, def.ty, 0, def.depthBias ?? 0);
     }
-    if (def.kind !== 'spikeTrap' && def.kind !== 'lakeDock') {
+    if (def.kind !== 'spikeTrap' && def.kind !== 'lakeDock' && def.kind !== 'lakeDockT2') {
       this.attachPropGrassFringe(sp, Math.round(bx * 5 + by));
     }
     this.spawnedProps.push(sp);
@@ -2433,21 +2467,29 @@ export class WorldMap implements WalkableWorld {
     const wantFlipX =
       desiredKind !== 'guardPost' &&
       (desiredKind === 'smallHouse' ||
+        desiredKind === 'smallHouseT2' ||
         desiredKind === 'timberLonghouse' ||
+        desiredKind === 'timberLonghouseT2' ||
         desiredKind === 'infirmary' ||
+        desiredKind === 'infirmaryT2' ||
         desiredKind === 'workbench' ||
         desiredKind === 'lakeDock' ||
+        desiredKind === 'lakeDockT2' ||
         isWallOrGateBuilding(inst.defId)) &&
       inst.facing === 'SW';
     const wantAnchorX = desiredKind === 'guardPost' ? 0.31 : desiredKind === 'campTent' ? 0.48 : 0.5;
     const wantAnchorY =
       desiredKind === 'smallHouse' ||
+      desiredKind === 'smallHouseT2' ||
       desiredKind === 'timberLonghouse' ||
+      desiredKind === 'timberLonghouseT2' ||
       desiredKind === 'blacksmithForge' ||
       desiredKind === 'infirmary' ||
+      desiredKind === 'infirmaryT2' ||
       desiredKind === 'granary' ||
       desiredKind === 'chickenCoop' ||
       desiredKind === 'livestockBarn' ||
+      desiredKind === 'livestockBarnT2' ||
       desiredKind === 'horseStable'
         ? 0.86
         : desiredKind === 'watchtower'
@@ -2456,7 +2498,7 @@ export class WorldMap implements WalkableWorld {
             ? 0.86
                     : desiredKind === 'spikeTrap'
                     ? 0.82
-                    : desiredKind === 'lakeDock'
+                    : desiredKind === 'lakeDock' || desiredKind === 'lakeDockT2'
                       ? 0.62
                       : desiredKind === 'tradeShip'
                         ? 0.64
@@ -2472,19 +2514,22 @@ export class WorldMap implements WalkableWorld {
                         ? 0.828
                         : 0.92;
     const wantDepthBias =
-      desiredKind === 'smallHouse'
+      desiredKind === 'smallHouse' || desiredKind === 'smallHouseT2'
         ? 140
         : desiredKind === 'blacksmithForge' ||
             desiredKind === 'infirmary' ||
+            desiredKind === 'infirmaryT2' ||
             desiredKind === 'granary' ||
             desiredKind === 'timberLonghouse' ||
+            desiredKind === 'timberLonghouseT2' ||
             desiredKind === 'chickenCoop' ||
             desiredKind === 'livestockBarn' ||
+            desiredKind === 'livestockBarnT2' ||
             desiredKind === 'horseStable'
           ? 130
           : desiredKind === 'spikeTrap'
           ? -12
-          : desiredKind === 'lakeDock'
+          : desiredKind === 'lakeDock' || desiredKind === 'lakeDockT2'
             ? -80
             : desiredKind === 'watchtower' || desiredKind === 'ballistaTower'
             ? 28
@@ -2513,15 +2558,24 @@ export class WorldMap implements WalkableWorld {
         anchorY: wantAnchorY,
         flipX: wantFlipX,
         depthBias: wantDepthBias,
-        occluder: desiredKind !== 'constructionScaffolding' && desiredKind !== 'spikeTrap' && desiredKind !== 'lakeDock',
+        occluder:
+          desiredKind !== 'constructionScaffolding' &&
+          desiredKind !== 'spikeTrap' &&
+          desiredKind !== 'lakeDock' &&
+          desiredKind !== 'lakeDockT2',
         occludeBox:
-          desiredKind === 'smallHouse' || desiredKind === 'timberLonghouse' || desiredKind === 'infirmary'
+          desiredKind === 'smallHouse' ||
+          desiredKind === 'smallHouseT2' ||
+          desiredKind === 'timberLonghouse' ||
+          desiredKind === 'timberLonghouseT2' ||
+          desiredKind === 'infirmary' ||
+          desiredKind === 'infirmaryT2'
             ? { dx: -136, dy: -224, w: 272, h: 175 }
             : desiredKind === 'blacksmithForge'
               ? { dx: -110, dy: -175, w: 220, h: 135 }
               : desiredKind === 'granary'
                 ? { dx: -96, dy: -180, w: 192, h: 135 }
-                : desiredKind === 'livestockBarn'
+                : desiredKind === 'livestockBarn' || desiredKind === 'livestockBarnT2'
                   ? { dx: -115, dy: -206, w: 230, h: 155 }
                   : desiredKind === 'horseStable'
                     ? { dx: -120, dy: -178, w: 240, h: 130 }
@@ -2544,12 +2598,16 @@ export class WorldMap implements WalkableWorld {
     let needsTerrainRebake = false;
     if (
       (desiredKind === 'smallHouse' ||
+        desiredKind === 'smallHouseT2' ||
         desiredKind === 'timberLonghouse' ||
+        desiredKind === 'timberLonghouseT2' ||
         desiredKind === 'blacksmithForge' ||
         desiredKind === 'infirmary' ||
+        desiredKind === 'infirmaryT2' ||
         desiredKind === 'granary' ||
         desiredKind === 'chickenCoop' ||
         desiredKind === 'livestockBarn' ||
+        desiredKind === 'livestockBarnT2' ||
         desiredKind === 'horseStable') &&
       inst.tier >= 1 &&
       inst.state === 'active' &&
@@ -2565,15 +2623,24 @@ export class WorldMap implements WalkableWorld {
       sp.def.anchorY = wantAnchorY;
       sp.def.flipX = wantFlipX;
       sp.def.depthBias = wantDepthBias;
-      sp.def.occluder = desiredKind !== 'constructionScaffolding' && desiredKind !== 'spikeTrap' && desiredKind !== 'lakeDock';
+      sp.def.occluder =
+        desiredKind !== 'constructionScaffolding' &&
+        desiredKind !== 'spikeTrap' &&
+        desiredKind !== 'lakeDock' &&
+        desiredKind !== 'lakeDockT2';
       sp.def.occludeBox =
-        desiredKind === 'smallHouse' || desiredKind === 'timberLonghouse' || desiredKind === 'infirmary'
+        desiredKind === 'smallHouse' ||
+        desiredKind === 'smallHouseT2' ||
+        desiredKind === 'timberLonghouse' ||
+        desiredKind === 'timberLonghouseT2' ||
+        desiredKind === 'infirmary' ||
+        desiredKind === 'infirmaryT2'
           ? { dx: -136, dy: -224, w: 272, h: 175 }
           : desiredKind === 'blacksmithForge'
             ? { dx: -110, dy: -175, w: 220, h: 135 }
             : desiredKind === 'granary'
               ? { dx: -96, dy: -180, w: 192, h: 135 }
-              : desiredKind === 'livestockBarn'
+              : desiredKind === 'livestockBarn' || desiredKind === 'livestockBarnT2'
                 ? { dx: -115, dy: -206, w: 230, h: 155 }
                 : desiredKind === 'horseStable'
                   ? { dx: -120, dy: -178, w: 240, h: 130 }
@@ -2603,28 +2670,40 @@ export class WorldMap implements WalkableWorld {
         desiredKind === 'campTent' ||
         desiredKind === 'largeTent' ||
         desiredKind === 'smallHouse' ||
+        desiredKind === 'smallHouseT2' ||
         desiredKind === 'infirmary' ||
+        desiredKind === 'infirmaryT2' ||
         desiredKind === 'timberLonghouse' ||
+        desiredKind === 'timberLonghouseT2' ||
         desiredKind === 'blacksmithForge' ||
         desiredKind === 'watchtower' ||
+        desiredKind === 'lakeDockT2' ||
         desiredKind === 'waystoneActive'
       ) {
         const gTex =
           desiredKind === 'smallHouse'
             ? this.envTextures.smallHouseGlow
-            : desiredKind === 'infirmary'
-              ? this.envTextures.infirmaryGlow
-              : desiredKind === 'timberLonghouse'
-                ? this.envTextures.timberLonghouseGlow
-                : desiredKind === 'blacksmithForge'
-                  ? this.envTextures.blacksmithForgeGlow
-                  : desiredKind === 'watchtower'
-                    ? this.envTextures.watchtowerGlow
-                    : desiredKind === 'waystoneActive'
-                      ? this.envTextures.waystoneActiveGlow
-                      : desiredKind === 'largeTent'
-                        ? this.envTextures.largeTentGlow
-                        : this.envTextures.campTentGlow;
+            : desiredKind === 'smallHouseT2'
+              ? this.envTextures.smallHouseT2Glow
+              : desiredKind === 'infirmary'
+                ? this.envTextures.infirmaryGlow
+                : desiredKind === 'infirmaryT2'
+                  ? this.envTextures.infirmaryT2Glow
+                  : desiredKind === 'timberLonghouse'
+                    ? this.envTextures.timberLonghouseGlow
+                    : desiredKind === 'timberLonghouseT2'
+                      ? this.envTextures.timberLonghouseT2Glow
+                      : desiredKind === 'blacksmithForge'
+                        ? this.envTextures.blacksmithForgeGlow
+                        : desiredKind === 'watchtower'
+                          ? this.envTextures.watchtowerGlow
+                          : desiredKind === 'lakeDockT2'
+                            ? this.envTextures.lakeDockT2Glow
+                            : desiredKind === 'waystoneActive'
+                              ? this.envTextures.waystoneActiveGlow
+                              : desiredKind === 'largeTent'
+                                ? this.envTextures.largeTentGlow
+                                : this.envTextures.campTentGlow;
         const g = new Sprite(gTex);
         g.anchor.set(sp.def.anchorX, sp.def.anchorY);
         g.scale.x = wantFlipX ? -1 : 1;
@@ -2655,10 +2734,10 @@ export class WorldMap implements WalkableWorld {
       this.syncPropCollider(sp);
       const footTile = screenToTile(sp.colX, sp.colY, 0);
       sp.sprite.zIndex =
-        desiredKind === 'lakeDock'
+        desiredKind === 'lakeDock' || desiredKind === 'lakeDockT2'
           ? isoDepth(sp.def.tx, sp.def.ty, 0, sp.def.depthBias ?? -80)
           : isoDepth(footTile.x, footTile.y, 0, sp.def.depthBias ?? 0);
-      if (desiredKind !== 'spikeTrap' && desiredKind !== 'lakeDock') {
+      if (desiredKind !== 'spikeTrap' && desiredKind !== 'lakeDock' && desiredKind !== 'lakeDockT2') {
         this.attachPropGrassFringe(sp, Math.round(sp.baseX * 5 + sp.baseY));
       }
     }
@@ -2867,6 +2946,11 @@ export class WorldMap implements WalkableWorld {
     }
   }
 
+  /** Triggers a crisp 3-frame snap-fire & reload recoil on a Heavy Ballista sprite */
+  triggerBallistaRecoil(buildingId: string): void {
+    this.ballistaRecoilTimers.set(buildingId, 0.36);
+  }
+
   update(
     dt: number,
     emissiveStrength: number,
@@ -2875,6 +2959,12 @@ export class WorldMap implements WalkableWorld {
     playerScreenX: number,
     playerScreenY: number,
   ): void {
+    this.ambientVfxLayer.clear();
+    for (const [bid, rem] of this.ballistaRecoilTimers) {
+      const next = rem - dt;
+      if (next <= 0) this.ballistaRecoilTimers.delete(bid);
+      else this.ballistaRecoilTimers.set(bid, next);
+    }
     // Gentle animated pixel glints across ALL unfrozen procedural Ponds, Highland Lakes & Ocean waves!
     this.pondRippleLayer.clear();
     const nightDim = 1 - emissiveStrength * 0.72;
@@ -3092,6 +3182,123 @@ export class WorldMap implements WalkableWorld {
         const fIdx = Math.floor(timeSec * 7.5 + sp.def.tx * 0.7) % this.envTextures.campfireFrames.length;
         const nextTex = this.envTextures.campfireFrames[fIdx];
         if (sp.sprite.texture !== nextTex) sp.sprite.texture = nextTex;
+      } else if (sp.def.kind === 'blacksmithForge' && this.envTextures.blacksmithForgeFrames.length > 0) {
+        const fIdx = Math.floor(timeSec * 7.0 + sp.def.tx * 0.5) % this.envTextures.blacksmithForgeFrames.length;
+        const nextTex = this.envTextures.blacksmithForgeFrames[fIdx];
+        if (sp.sprite.texture !== nextTex) sp.sprite.texture = nextTex;
+      } else if (sp.def.kind === 'guardPost' && this.envTextures.guardPostFrames.length > 0) {
+        const fIdx = Math.floor(timeSec * 4.5 + sp.def.tx * 0.9) % this.envTextures.guardPostFrames.length;
+        const nextTex = this.envTextures.guardPostFrames[fIdx];
+        if (sp.sprite.texture !== nextTex) sp.sprite.texture = nextTex;
+      } else if (sp.def.kind === 'waystoneActive' && this.envTextures.waystoneActiveFrames.length > 0) {
+        const fIdx = Math.floor(timeSec * 3.5 + sp.def.tx * 0.4) % this.envTextures.waystoneActiveFrames.length;
+        const nextTex = this.envTextures.waystoneActiveFrames[fIdx];
+        if (sp.sprite.texture !== nextTex) sp.sprite.texture = nextTex;
+      } else if (sp.def.kind === 'watchtower' && this.envTextures.watchtowerFrames.length > 0) {
+        const fIdx = Math.floor(timeSec * 5.5 + sp.def.tx * 0.6) % this.envTextures.watchtowerFrames.length;
+        const nextTex = this.envTextures.watchtowerFrames[fIdx];
+        if (sp.sprite.texture !== nextTex) sp.sprite.texture = nextTex;
+      } else if (sp.def.kind === 'pondCattails' && this.envTextures.pondCattailsFrames.length > 0 && this.currentSeason !== 'winter') {
+        const fIdx = Math.floor(timeSec * 2.2 + sp.def.tx * 0.8) % this.envTextures.pondCattailsFrames.length;
+        const nextTex = this.envTextures.pondCattailsFrames[fIdx];
+        if (sp.sprite.texture !== nextTex) sp.sprite.texture = nextTex;
+      } else if (sp.def.kind === 'tradeShip' && this.envTextures.tradeShipFrames.length > 0) {
+        const fIdx = Math.floor(timeSec * 3.0 + sp.def.tx * 0.5) % this.envTextures.tradeShipFrames.length;
+        const nextTex = this.envTextures.tradeShipFrames[fIdx];
+        if (sp.sprite.texture !== nextTex) sp.sprite.texture = nextTex;
+        sp.sprite.y = Math.round(sp.baseY + Math.sin(timeSec * 2.4 + sp.baseX * 0.04) * 1.2);
+      } else if (sp.def.kind === 'pondLilyPads' && this.currentSeason !== 'winter') {
+        sp.sprite.y = Math.round(sp.baseY + Math.sin(timeSec * 1.8 + sp.baseX * 0.06) * 0.8);
+      } else if (sp.def.kind === 'ballistaTower' && this.envTextures.ballistaFrames.length >= 3) {
+        const rec = this.ballistaRecoilTimers.get(sp.def.id) ?? 0;
+        const fIdx = rec > 0.2 ? 1 : rec > 0 ? 2 : 0;
+        const nextTex = this.envTextures.ballistaFrames[fIdx];
+        if (sp.sprite.texture !== nextTex) sp.sprite.texture = nextTex;
+      }
+
+      // Culled crisp 1x ambient world particles (bees, chimney smoke, forge sparks, rune motes, seasonal leaves!)
+      const inAmbientView =
+        Math.abs(sp.baseX - playerScreenX) <= 580 && Math.abs(sp.baseY - playerScreenY) <= 380;
+      if (inAmbientView) {
+        if (sp.def.kind === 'beehive' && this.currentSeason !== 'winter') {
+          for (let bi = 0; bi < 3; bi++) {
+            const ang = timeSec * (2.8 + bi * 0.6) + bi * 2.1 + sp.baseX * 0.05;
+            const bx = Math.round(sp.baseX + Math.cos(ang) * (10 + bi * 3));
+            const by = Math.round(sp.baseY - 22 + Math.sin(ang * 1.5) * 6);
+            this.ambientVfxLayer.rect(bx, by, 2, 1).fill({ color: PALETTE.amberBase, alpha: 0.95 });
+            this.ambientVfxLayer.rect(bx + 1, by, 1, 1).fill({ color: PALETTE.ink, alpha: 0.95 });
+          }
+        } else if (sp.def.kind === 'waystoneActive' || sp.def.kind === 'ancientShrine') {
+          const moteCount = sp.def.kind === 'waystoneActive' ? 3 : 2;
+          for (let mi = 0; mi < moteCount; mi++) {
+            const rise = (timeSec * 12 + mi * 18 + sp.baseX * 0.3) % 48;
+            const mx = Math.round(sp.baseX + Math.sin(timeSec * 1.4 + mi * 2.2 + sp.baseX) * 14);
+            const my = Math.round(sp.baseY - 18 - rise);
+            this.ambientVfxLayer.rect(mx, my, 1, 1).fill({
+              color: mi === 0 ? PALETTE.ivory : PALETTE.waterLight,
+              alpha: Math.max(0, (1 - rise / 48) * 0.8),
+            });
+          }
+        } else if (sp.def.kind === 'blacksmithForge') {
+          // Continuous forge chimney smoke + occasional warm ember sparks from furnace
+          for (let si = 0; si < 3; si++) {
+            const age = (timeSec * 0.55 + si * 0.33 + sp.baseX * 0.01) % 1;
+            const sx = Math.round(sp.baseX - 60 + age * 18 + Math.sin(timeSec * 1.6 + si) * 3);
+            const sy = Math.round(sp.baseY - 170 - age * 28);
+            this.ambientVfxLayer.rect(sx, sy, 2, 2).fill({
+              color: PALETTE.plasterLight,
+              alpha: Math.max(0, (1 - age) * 0.45),
+            });
+          }
+          const eAge = (timeSec * 1.4 + sp.baseX * 0.07) % 1;
+          const ex = Math.round(sp.baseX - 8 + Math.sin(timeSec * 7) * 5);
+          const ey = Math.round(sp.baseY - 40 - eAge * 24);
+          this.ambientVfxLayer.rect(ex, ey, 1, 1).fill({
+            color: eAge < 0.35 ? PALETTE.ivory : PALETTE.amberBase,
+            alpha: (1 - eAge) * 0.85,
+          });
+        } else if (
+          (sp.def.kind === 'smallHouse' ||
+            sp.def.kind === 'smallHouseT2' ||
+            sp.def.kind === 'timberLonghouse' ||
+            sp.def.kind === 'timberLonghouseT2' ||
+            sp.def.kind === 'infirmary' ||
+            sp.def.kind === 'infirmaryT2') &&
+          (emissiveStrength > 0.25 || this.currentSeason === 'winter')
+        ) {
+          const chX = sp.def.kind === 'smallHouseT2' ? 42 : sp.def.kind === 'infirmaryT2' ? 28 : 56;
+          const chY = sp.def.kind === 'smallHouseT2' ? 226 : sp.def.kind === 'infirmaryT2' ? 214 : 196;
+          for (let si = 0; si < 2; si++) {
+            const age = (timeSec * 0.4 + si * 0.5 + sp.baseX * 0.02) % 1;
+            const sx = Math.round(sp.baseX + (sp.def.flipX ? -chX : chX) + age * 14);
+            const sy = Math.round(sp.baseY - chY - age * 22);
+            this.ambientVfxLayer.rect(sx, sy, 2, 2).fill({
+              color: PALETTE.plasterLight,
+              alpha: Math.max(0, (1 - age) * 0.38),
+            });
+          }
+        } else if (
+          (this.currentSeason === 'spring' || this.currentSeason === 'autumn') &&
+          (sp.def.kind === 'forestOak' ||
+            sp.def.kind === 'forestWoodland' ||
+            sp.def.kind === 'appleTree' ||
+            sp.def.kind === 'pearTree') &&
+          Math.abs(Math.round(sp.baseX + sp.baseY)) % 3 === 0
+        ) {
+          const fall = (timeSec * 0.32 + (sp.baseX * 0.13) % 1) % 1;
+          const lx = Math.round(sp.baseX - 18 + Math.sin(timeSec * 1.9 + sp.baseX) * 14 + fall * 18);
+          const ly = Math.round(sp.baseY - 92 + fall * 84);
+          const col =
+            this.currentSeason === 'spring'
+              ? PALETTE.ivory
+              : Math.abs(Math.round(sp.baseX)) % 2 === 0
+                ? PALETTE.amberBase
+                : PALETTE.brickBase;
+          this.ambientVfxLayer.rect(lx, ly, 1, 1).fill({
+            color: col,
+            alpha: Math.sin(fall * Math.PI) * 0.78,
+          });
+        }
       }
 
       if (!sp.glowSprite) continue;
@@ -3103,7 +3310,7 @@ export class WorldMap implements WalkableWorld {
       } else if (sp.def.kind === 'waystoneActive' || sp.def.kind === 'ancientShrine') {
         const pulse = 0.85 + Math.sin(timeSec * 2.2 + sp.baseX * 0.05) * 0.15;
         sp.glowSprite.alpha = Math.min(1, (0.3 + emissiveStrength * 0.55) * pulse);
-      } else if (sp.def.kind === 'largeTent' || sp.def.kind === 'watchtower') {
+      } else if (sp.def.kind === 'largeTent' || sp.def.kind === 'watchtower' || sp.def.kind === 'lakeDockT2') {
         // Hanging lantern glows gently even at dusk & warmly at night
         sp.glowSprite.alpha = Math.min(1, (0.14 + emissiveStrength * 0.86) * flicker);
       } else {
@@ -3391,9 +3598,12 @@ export class WorldMap implements WalkableWorld {
         const tier = buildings.getCurrentTierDef(inst);
         if (
           ((tier.exteriorPropKind === 'smallHouse' ||
+            tier.exteriorPropKind === 'smallHouseT2' ||
             tier.exteriorPropKind === 'timberLonghouse' ||
+            tier.exteriorPropKind === 'timberLonghouseT2' ||
             tier.exteriorPropKind === 'blacksmithForge' ||
             tier.exteriorPropKind === 'infirmary' ||
+            tier.exteriorPropKind === 'infirmaryT2' ||
             tier.exteriorPropKind === 'granary') &&
             inst.tier >= 1 &&
             inst.state === 'active') ||

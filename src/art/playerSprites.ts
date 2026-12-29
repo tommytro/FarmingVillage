@@ -5,6 +5,8 @@ import type { RawImageAtlas } from './spriteLoader.ts';
 
 export type FacingDir = 'SE' | 'SW' | 'NE' | 'NW';
 export type PlayerAnimState = 'idle' | 'walk' | 'run' | 'attack' | 'tool' | 'dodge' | 'parry' | 'fish' | 'ride' | 'row';
+export type PlayerToolAnimKind = 'axe' | 'pickaxe' | 'hammer' | 'hoe' | 'watering_can';
+export type PlayerSwordVisualTier = 'rustic' | 'iron' | 'steel' | 'silver' | 'runic';
 
 export const PLAYER_CELL_SIZE = 80;
 export const PLAYER_ANCHOR_X = 40 / 80;
@@ -16,7 +18,9 @@ export interface PlayerTextureSet {
   walk: Record<FacingDir, Texture[]>;
   run: Record<FacingDir, Texture[]>;
   attack: Record<FacingDir, Texture[]>;
+  attackByTier: Record<PlayerSwordVisualTier, Record<FacingDir, Texture[]>>;
   tool: Record<FacingDir, Texture[]>;
+  toolByKind: Record<PlayerToolAnimKind, Record<FacingDir, Texture[]>>;
   dodge: Record<FacingDir, Texture[]>;
   parry: Record<FacingDir, Texture[]>;
   fish: Record<FacingDir, Texture[]>;
@@ -66,6 +70,10 @@ export interface WarpPose {
     | 'fish_3'
     | 'row_0'
     | 'row_1';
+  /** Optional tool visual when action starts with `tool_` */
+  toolVisual?: PlayerToolAnimKind;
+  /** Optional sword tier visual when action starts with `sword_` */
+  swordVisual?: PlayerSwordVisualTier;
   shadowRx?: number;
   shadowAlpha?: number;
 }
@@ -193,13 +201,33 @@ export function warpRealHeroGrid(
 
   if (pose.action && pose.action.startsWith('sword_')) {
     const f = parseInt(pose.action.slice(6), 10);
+    const tier = pose.swordVisual ?? 'rustic';
+    const bladeMain =
+      tier === 'runic'
+        ? '#92C8C8'
+        : tier === 'silver'
+          ? PALETTE.ivory
+          : tier === 'steel'
+            ? '#ECEAD8'
+            : tier === 'iron'
+              ? PALETTE.plasterLight
+              : PALETTE.plasterBase;
+    const guardCol =
+      tier === 'runic'
+        ? '#528C94'
+        : tier === 'silver'
+          ? PALETTE.waterLight
+          : PALETTE.amberBase;
     const drawSteelBlade = (x0: number, y0: number, x1: number, y1: number, bright: boolean) => {
       body.line(x0, y0 - 1, x1, y1 - 1, PALETTE.ink);
       body.line(x0, y0 + 1, x1, y1 + 1, PALETTE.ink);
       body.line(x0 - 1, y0, x1 - 1, y1, PALETTE.ink);
       body.line(x0 + 1, y0, x1 + 1, y1, PALETTE.ink);
-      body.line(x0, y0, x1, y1, bright ? PALETTE.ivory : PALETTE.plasterLight);
-      body.rect(x0 - 1, y0 - 1, 3, 3, PALETTE.amberBase);
+      body.line(x0, y0, x1, y1, bright ? PALETTE.ivory : bladeMain);
+      if (tier === 'runic' || tier === 'silver') {
+        body.px(Math.round((x0 + x1) * 0.5), Math.round((y0 + y1) * 0.5), tier === 'runic' ? '#F6D878' : '#92C8C8');
+      }
+      body.rect(x0 - 1, y0 - 1, 3, 3, guardCol);
     };
     if (f === 0) {
       drawSteelBlade(handX - 18, handY - 2, handX - 27, handY - 12, false);
@@ -212,26 +240,69 @@ export function warpRealHeroGrid(
     }
   } else if (pose.action && pose.action.startsWith('tool_')) {
     const f = parseInt(pose.action.slice(5), 10);
-    const drawAxe = (x0: number, y0: number, x1: number, y1: number, bdx: number, bdy: number) => {
+    const kind = pose.toolVisual ?? 'axe';
+    const drawTool = (x0: number, y0: number, x1: number, y1: number, bdx: number, bdy: number) => {
+      if (kind === 'watering_can') {
+        // Rustic tin watering can tilted to pour crisp water droplets!
+        const cx = x0 + (f === 1 || f === 2 ? 4 : 1);
+        const cy = y0 + (f === 2 ? 2 : 0);
+        body.rect(cx - 3, cy - 3, 9, 7, PALETTE.ink);
+        body.rect(cx - 2, cy - 2, 7, 5, '#6E706C');
+        body.rect(cx - 1, cy - 2, 5, 2, '#9E9C8E');
+        body.rect(cx + 5, cy - 1, 4, 2, PALETTE.ink);
+        body.rect(cx + 5, cy, 3, 1, '#9E9C8E');
+        if (f === 1 || f === 2) {
+          body.px(cx + 9, cy + 2, PALETTE.waterLight);
+          body.px(cx + 10, cy + 4, PALETTE.ivory);
+          body.px(cx + 8, cy + 5, PALETTE.waterBase);
+          if (f === 2) {
+            body.px(cx + 11, cy + 7, PALETTE.waterLight);
+            body.px(cx + 9, cy + 8, PALETTE.ivory);
+          }
+        }
+        return;
+      }
+
       body.line(x0, y0 - 1, x1, y1 - 1, PALETTE.ink);
       body.line(x0, y0 + 1, x1, y1 + 1, PALETTE.ink);
       body.line(x0, y0, x1, y1, PALETTE.woodLight);
-      // Curved bearded Highland iron axe head with crisp dark outline
       const hx = x1 + bdx;
       const hy = y1 + bdy;
-      body.rect(hx - 2, hy - 2, 6, 6, PALETTE.ink);
-      body.rect(hx - 1, hy - 1, 4, 4, PALETTE.stoneMid);
-      body.rect(hx + (bdx >= 0 ? 1 : -1), hy - 1, 2, 4, PALETTE.plasterLight);
-      body.rect(hx + (bdx >= 0 ? 2 : -1), hy - 1, 1, 4, PALETTE.ivory);
+      if (kind === 'pickaxe') {
+        // Curved double-pointed Highland mining pick
+        body.rect(hx - 4, hy - 2, 9, 3, PALETTE.ink);
+        body.rect(hx - 3, hy - 1, 7, 1, PALETTE.stoneMid);
+        body.px(hx - 4, hy + 1, PALETTE.ink);
+        body.px(hx + 4, hy + 1, PALETTE.plasterLight);
+        body.px(hx + 5, hy + 1, PALETTE.ivory);
+      } else if (kind === 'hammer') {
+        // Blocky timber/iron carpenter mallet head
+        body.rect(hx - 3, hy - 3, 8, 6, PALETTE.ink);
+        body.rect(hx - 2, hy - 2, 6, 4, '#6E4E38');
+        body.rect(hx - 2, hy - 2, 6, 1, '#A87B5E');
+        body.rect(hx - 2, hy - 2, 1, 4, PALETTE.stoneLight);
+        body.rect(hx + 3, hy - 2, 1, 4, PALETTE.stoneLight);
+      } else if (kind === 'hoe') {
+        // Slim flat angled garden hoe blade
+        body.rect(hx - 1, hy - 2, 5, 6, PALETTE.ink);
+        body.rect(hx, hy - 1, 3, 4, PALETTE.stoneMid);
+        body.rect(hx + 1, hy + 2, 2, 2, PALETTE.plasterLight);
+      } else {
+        // Curved bearded Highland iron axe head with crisp dark outline
+        body.rect(hx - 2, hy - 2, 6, 6, PALETTE.ink);
+        body.rect(hx - 1, hy - 1, 4, 4, PALETTE.stoneMid);
+        body.rect(hx + (bdx >= 0 ? 1 : -1), hy - 1, 2, 4, PALETTE.plasterLight);
+        body.rect(hx + (bdx >= 0 ? 2 : -1), hy - 1, 1, 4, PALETTE.ivory);
+      }
     };
     if (f === 0) {
-      drawAxe(handX + 1, handY - 5, handX + 5, handY - 23, 2, 0);
+      drawTool(handX + 1, handY - 5, handX + 5, handY - 23, 2, 0);
     } else if (f === 1) {
-      drawAxe(handX, handY - 2, handX + 14, handY - 8, 1, 2);
+      drawTool(handX, handY - 2, handX + 14, handY - 8, 1, 2);
     } else if (f === 2) {
-      drawAxe(handX, handY + 2, handX + 14, handY + (isSE ? 11 : 6), 1, 2);
+      drawTool(handX, handY + 2, handX + 14, handY + (isSE ? 11 : 6), 1, 2);
     } else {
-      drawAxe(handX, handY + 1, handX + 10, handY + 6, 1, 1);
+      drawTool(handX, handY + 1, handX + 10, handY + 6, 1, 1);
     }
   } else if (pose.action === 'parry_0' || pose.action === 'parry_1') {
     // Braced defensive cross-chest sword guard
@@ -411,24 +482,58 @@ export function buildPlayerTextures(atlas: RawImageAtlas): PlayerTextureSet {
   const seData = imageToRgba(atlas.heroSE);
   const neData = imageToRgba(atlas.heroNE);
 
-  const buildDir = (data: Uint8ClampedArray, w: number, h: number, facing: 'SE' | 'NE', mirror: boolean) => ({
-    idle: REAL_HERO_POSES.idle.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
-    idleBlink: warpRealHeroGrid(data, w, h, facing, mirror, REAL_HERO_POSES.idleBlink).toTexture(),
-    walk: REAL_HERO_POSES.walk.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
-    run: REAL_HERO_POSES.run.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
-    attack: REAL_HERO_POSES.attack.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
-    tool: REAL_HERO_POSES.tool.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
-    dodge: REAL_HERO_POSES.dodge.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
-    parry: REAL_HERO_POSES.parry.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
-    fish: REAL_HERO_POSES.fish.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
-    ride: REAL_HERO_POSES.ride.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
-    row: REAL_HERO_POSES.row.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
-  });
+  const TOOL_KINDS: readonly PlayerToolAnimKind[] = ['axe', 'pickaxe', 'hammer', 'hoe', 'watering_can'];
+  const SWORD_TIERS: readonly PlayerSwordVisualTier[] = ['rustic', 'iron', 'steel', 'silver', 'runic'];
+
+  const buildDir = (data: Uint8ClampedArray, w: number, h: number, facing: 'SE' | 'NE', mirror: boolean) => {
+    const attackByTier = Object.fromEntries(
+      SWORD_TIERS.map((tier) => [
+        tier,
+        REAL_HERO_POSES.attack.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, { ...p, swordVisual: tier }).toTexture()),
+      ]),
+    ) as Record<PlayerSwordVisualTier, Texture[]>;
+    const toolByKind = Object.fromEntries(
+      TOOL_KINDS.map((kind) => [
+        kind,
+        REAL_HERO_POSES.tool.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, { ...p, toolVisual: kind }).toTexture()),
+      ]),
+    ) as Record<PlayerToolAnimKind, Texture[]>;
+
+    return {
+      idle: REAL_HERO_POSES.idle.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
+      idleBlink: warpRealHeroGrid(data, w, h, facing, mirror, REAL_HERO_POSES.idleBlink).toTexture(),
+      walk: REAL_HERO_POSES.walk.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
+      run: REAL_HERO_POSES.run.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
+      attack: attackByTier.rustic,
+      attackByTier,
+      tool: toolByKind.axe,
+      toolByKind,
+      dodge: REAL_HERO_POSES.dodge.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
+      parry: REAL_HERO_POSES.parry.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
+      fish: REAL_HERO_POSES.fish.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
+      ride: REAL_HERO_POSES.ride.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
+      row: REAL_HERO_POSES.row.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
+    };
+  };
 
   const se = buildDir(seData, atlas.heroSE.width, atlas.heroSE.height, 'SE', false);
   const sw = buildDir(seData, atlas.heroSE.width, atlas.heroSE.height, 'SE', true);
   const ne = buildDir(neData, atlas.heroNE.width, atlas.heroNE.height, 'NE', false);
   const nw = buildDir(neData, atlas.heroNE.width, atlas.heroNE.height, 'NE', true);
+
+  const attackByTier = Object.fromEntries(
+    SWORD_TIERS.map((tier) => [
+      tier,
+      { SE: se.attackByTier[tier], SW: sw.attackByTier[tier], NE: ne.attackByTier[tier], NW: nw.attackByTier[tier] },
+    ]),
+  ) as Record<PlayerSwordVisualTier, Record<FacingDir, Texture[]>>;
+
+  const toolByKind = Object.fromEntries(
+    TOOL_KINDS.map((kind) => [
+      kind,
+      { SE: se.toolByKind[kind], SW: sw.toolByKind[kind], NE: ne.toolByKind[kind], NW: nw.toolByKind[kind] },
+    ]),
+  ) as Record<PlayerToolAnimKind, Record<FacingDir, Texture[]>>;
 
   return {
     idle: { SE: se.idle, SW: sw.idle, NE: ne.idle, NW: nw.idle },
@@ -436,7 +541,9 @@ export function buildPlayerTextures(atlas: RawImageAtlas): PlayerTextureSet {
     walk: { SE: se.walk, SW: sw.walk, NE: ne.walk, NW: nw.walk },
     run: { SE: se.run, SW: sw.run, NE: ne.run, NW: nw.run },
     attack: { SE: se.attack, SW: sw.attack, NE: ne.attack, NW: nw.attack },
+    attackByTier,
     tool: { SE: se.tool, SW: sw.tool, NE: ne.tool, NW: nw.tool },
+    toolByKind,
     dodge: { SE: se.dodge, SW: sw.dodge, NE: ne.dodge, NW: nw.dodge },
     parry: { SE: se.parry, SW: sw.parry, NE: ne.parry, NW: nw.parry },
     fish: { SE: se.fish, SW: sw.fish, NE: ne.fish, NW: nw.fish },

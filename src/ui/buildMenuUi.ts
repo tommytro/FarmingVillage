@@ -23,7 +23,7 @@ const BLUEPRINT_THUMBNAILS: Partial<Record<BuildingDefId, string>> = {
   horse_stable: '/assets/sprites/horse_stable.png',
   beehive: '/assets/sprites/beehive.png',
   waystone: '/assets/sprites/waystone_active.png',
-  paved_road: '/assets/icons/icon_stone.png',
+  paved_road: '/assets/terrain/cobble.png',
   lake_dock: '/assets/sprites/lake_dock.png',
   palisade_wall: '/assets/sprites/palisade_wall.png',
   palisade_gate: '/assets/sprites/bandit_gate_closed.png',

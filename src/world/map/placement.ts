@@ -262,12 +262,16 @@ export function updatePlacementPreviewOnMap(
   const gAnchorX = tTarget.exteriorPropKind === 'guardPost' ? 0.31 : 0.5;
   const gAnchorY =
     tTarget.exteriorPropKind === 'smallHouse' ||
+    tTarget.exteriorPropKind === 'smallHouseT2' ||
     tTarget.exteriorPropKind === 'timberLonghouse' ||
+    tTarget.exteriorPropKind === 'timberLonghouseT2' ||
     tTarget.exteriorPropKind === 'blacksmithForge' ||
     tTarget.exteriorPropKind === 'infirmary' ||
+    tTarget.exteriorPropKind === 'infirmaryT2' ||
     tTarget.exteriorPropKind === 'granary' ||
     tTarget.exteriorPropKind === 'chickenCoop' ||
     tTarget.exteriorPropKind === 'livestockBarn' ||
+    tTarget.exteriorPropKind === 'livestockBarnT2' ||
     tTarget.exteriorPropKind === 'horseStable'
       ? 0.86
       : tTarget.exteriorPropKind === 'palisadeWall'
@@ -292,7 +296,7 @@ export function updatePlacementPreviewOnMap(
                           ? 0.82
                           : tTarget.exteriorPropKind === 'tradeShip'
                             ? 0.64
-                            : tTarget.exteriorPropKind === 'lakeDock'
+                            : tTarget.exteriorPropKind === 'lakeDock' || tTarget.exteriorPropKind === 'lakeDockT2'
                             ? 0.62
                             : 0.92;
   ctx.placementGhostSprite.texture = ghostTex;

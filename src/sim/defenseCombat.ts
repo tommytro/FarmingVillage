@@ -46,6 +46,7 @@ function getBuildingCenter(inst: ReturnType<BuildingManager['getAll']>[number], 
 
 export class DefenseCombatSystem {
   readonly projectiles: FriendlyProjectile[] = [];
+  readonly lastBallistaFiredIds: string[] = [];
   private readonly towerCooldowns = new Map<string, number>();
   private readonly trapPairCooldowns = new Map<string, number>();
   private nextProjectileId = 1;
@@ -85,6 +86,7 @@ export class DefenseCombatSystem {
     damageMult = 1.0,
   ): DefenseCombatEvent[] {
     const events: DefenseCombatEvent[] = [];
+    this.lastBallistaFiredIds.length = 0;
 
     // Tick per-pair trap cooldowns
     for (const [k, cd] of this.trapPairCooldowns) {
@@ -146,6 +148,7 @@ export class DefenseCombatSystem {
           lifeSec: 1.5,
           isBolt: isBallista,
         });
+        if (isBallista) this.lastBallistaFiredIds.push(inst.id);
         this.towerCooldowns.set(inst.id, cooldown);
       } else if (inst.defId === 'spike_trap') {
         const center = getBuildingCenter(inst, buildings);

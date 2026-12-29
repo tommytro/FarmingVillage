@@ -1,11 +1,13 @@
 import { Container, Graphics, Sprite, type Texture } from 'pixi.js';
 import {
   buildAllLivestockAnimSets,
+  buildRollingCartFrames,
+  buildShipSailFrames,
   buildVillagerAnimSet,
   type LivestockAnimSet,
   type VillagerAnimSet,
 } from '../art/entityAnimations';
-import { buildSpriteTextureFromImage, type RawImageAtlas } from '../art/spriteLoader';
+import type { RawImageAtlas } from '../art/spriteLoader';
 import { isoDepth, tileToScreen } from '../engine/iso';
 import { PALETTE } from '../engine/palette';
 import type { DiplomacyManager, DiplomaticStance } from '../sim/diplomacy';
@@ -26,8 +28,8 @@ const STANCE_COLORS: Record<DiplomaticStance, number> = {
 export class DiplomacyRenderer {
   private readonly textures: Record<'male' | 'female', VillagerAnimSet>;
   private readonly livestockAnims: Record<'donkey' | 'horse', LivestockAnimSet>;
-  private readonly shipTex: { se: Texture; ne: Texture };
-  private readonly cartTex: Texture;
+  private readonly shipFrames: { se: Texture[]; ne: Texture[] };
+  private readonly cartFrames: Texture[];
   private readonly envoySprites = new Map<string, Sprite>();
   private readonly caravanSprites = new Map<string, Sprite>();
   private readonly caravanPackSprites = new Map<string, Sprite[]>();
@@ -39,16 +41,16 @@ export class DiplomacyRenderer {
 
   constructor(atlas: RawImageAtlas, hostLayer: Container) {
     this.hostLayer = hostLayer;
-    this.cartTex = buildSpriteTextureFromImage(atlas.tradeCart, {
-      shadow: { rx: 16, ry: 6.5, offsetX: 0, offsetY: -1, alpha: 0.3 },
+    this.cartFrames = buildRollingCartFrames(atlas.tradeCart, {
+      rx: 16,
+      ry: 6.5,
+      offsetX: 0,
+      offsetY: -1,
+      alpha: 0.3,
     });
-    this.shipTex = {
-      se: buildSpriteTextureFromImage(atlas.tradeShipSE, {
-        shadow: { rx: 28, ry: 11, offsetX: 0, offsetY: 2, alpha: 0.22 },
-      }),
-      ne: buildSpriteTextureFromImage(atlas.tradeShipNE, {
-        shadow: { rx: 28, ry: 11, offsetX: 0, offsetY: 2, alpha: 0.22 },
-      }),
+    this.shipFrames = {
+      se: buildShipSailFrames(atlas.tradeShipSE),
+      ne: buildShipSailFrames(atlas.tradeShipNE),
     };
     const allLivestock = buildAllLivestockAnimSets(atlas);
     this.livestockAnims = {
@@ -187,14 +189,15 @@ export class DiplomacyRenderer {
       if (c.transportMode === 'sea') {
         let spr = this.caravanSprites.get(c.id);
         if (!spr) {
-          spr = new Sprite(this.shipTex.se);
+          spr = new Sprite(this.shipFrames.se[0]);
           spr.anchor.set(0.5, 0.72);
           this.hostLayer.addChild(spr);
           this.caravanSprites.set(c.id, spr);
         }
         const useNE = c.facing === 'NE' || c.facing === 'NW';
         const flipX = c.facing === 'SW' || c.facing === 'NW';
-        spr.texture = useNE ? this.shipTex.ne : this.shipTex.se;
+        const sFrames = useNE ? this.shipFrames.ne : this.shipFrames.se;
+        spr.texture = sFrames[Math.floor(timeSec * 3.2 + c.tx * 0.4) % sFrames.length];
         spr.scale.set(flipX ? -1 : 1, 1);
         spr.tint = c.underAmbush ? 0xff9a8a : 0xffffff;
         const pos = tileToScreen(c.tx, c.ty, 0);
@@ -325,7 +328,7 @@ export class DiplomacyRenderer {
         rem.destroy();
       }
       while (cartList.length < cartCount) {
-        const cs = new Sprite(this.cartTex);
+        const cs = new Sprite(this.cartFrames[0]);
         cs.anchor.set(0.5, 0.8);
         this.hostLayer.addChild(cs);
         cartList.push(cs);
@@ -344,6 +347,10 @@ export class DiplomacyRenderer {
         }
         const cPos = tileToScreen(ctx, cty, 0);
         const cBob = c.state !== 'parked' ? Math.abs(Math.sin(c.walkPhase + 0.5)) * (c.handPushed ? 1.4 : 1.0) : 0;
+        cs.texture =
+          c.state !== 'parked'
+            ? this.cartFrames[Math.abs(Math.floor(c.walkPhase * 2 + ci)) % this.cartFrames.length]
+            : this.cartFrames[0];
         // Strict 1x integer unit scale (zero-mixel rule)
         cs.scale.set(flipX ? -1 : 1, 1);
         cs.tint = 0xffffff;

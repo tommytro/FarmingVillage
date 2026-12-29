@@ -7,7 +7,16 @@ import {
   buildMeadowGrassTuftTextures,
   type GroundShadowAsset,
 } from './grounding';
-import { buildAnimatedFlameFrames } from './entityAnimations';
+import {
+  buildAnimatedFlameFrames,
+  buildBallistaFireFrames,
+  buildBannerWaveFrames,
+  buildForgeHearthFrames,
+  buildReedSwayFrames,
+  buildShipSailFrames,
+  buildWatchtowerLanternFrames,
+  buildWaystoneShimmerFrames,
+} from './entityAnimations';
 import { buildSpriteTextureFromImage, type RawImageAtlas } from './spriteLoader';
 
 export type EnvPropKind =
@@ -15,7 +24,9 @@ export type EnvPropKind =
   | 'largeTent'
   | 'constructionScaffolding'
   | 'smallHouse'
+  | 'smallHouseT2'
   | 'timberLonghouse'
+  | 'timberLonghouseT2'
   | 'campfire'
   | 'campBench'
   | 'campSupplies'
@@ -35,15 +46,18 @@ export type EnvPropKind =
   | 'guardPost'
   | 'blacksmithForge'
   | 'infirmary'
+  | 'infirmaryT2'
   | 'granary'
   | 'pavedRoad'
   | 'chickenCoop'
   | 'livestockBarn'
+  | 'livestockBarnT2'
   | 'horseStable'
   | 'marketChest'
   | 'tradeCart'
   | 'tradeShip'
   | 'lakeDock'
+  | 'lakeDockT2'
   | 'banditTreasureChest'
   | 'caveEntranceMossy'
   | 'caveEntranceCrag'
@@ -84,8 +98,12 @@ export interface EnvTextureSet {
   constructionScaffolding: Texture;
   smallHouse: Texture;
   smallHouseGlow: Texture;
+  smallHouseT2: Texture;
+  smallHouseT2Glow: Texture;
   timberLonghouse: Texture;
   timberLonghouseGlow: Texture;
+  timberLonghouseT2: Texture;
+  timberLonghouseT2Glow: Texture;
   campfire: Texture;
   campfireFrames: Texture[];
   campfireGlow: Texture;
@@ -102,29 +120,40 @@ export interface EnvTextureSet {
   stoneGateClosed: Texture;
   stoneGateOpen: Texture;
   watchtower: Texture;
+  watchtowerFrames: Texture[];
   watchtowerGlow: Texture;
   ballistaTower: Texture;
+  ballistaFrames: Texture[];
   spikeTrap: Texture;
   guardPost: Texture;
+  guardPostFrames: Texture[];
   blacksmithForge: Texture;
+  blacksmithForgeFrames: Texture[];
   blacksmithForgeGlow: Texture;
   infirmary: Texture;
   infirmaryGlow: Texture;
+  infirmaryT2: Texture;
+  infirmaryT2Glow: Texture;
   granary: Texture;
   pavedRoad: Texture;
   chickenCoop: Texture;
   livestockBarn: Texture;
+  livestockBarnT2: Texture;
   horseStable: Texture;
   marketChest: Texture;
   tradeCart: Texture;
   tradeShip: Texture;
+  tradeShipFrames: Texture[];
   lakeDock: Texture;
+  lakeDockT2: Texture;
+  lakeDockT2Glow: Texture;
   banditTreasureChest: Texture;
   caveEntranceMossy: Texture;
   caveEntranceCrag: Texture;
   mountainCragMossy: Texture;
   mountainCragSlate: Texture;
   pondCattails: Texture;
+  pondCattailsFrames: Texture[];
   pondLilyPads: Texture;
   forestPond: Texture;
   boulderCluster: Texture;
@@ -145,6 +174,7 @@ export interface EnvTextureSet {
   ancientShrineGlow: Texture;
   waystoneDormant: Texture;
   waystoneActive: Texture;
+  waystoneActiveFrames: Texture[];
   waystoneActiveGlow: Texture;
   beehive: Texture;
   terraceRampSE: Texture;
@@ -170,24 +200,33 @@ export interface EnvTextureSet {
   shadows: Record<EnvPropKind, GroundShadowAsset>;
 }
 
-/** Smooth radial warm window glows for Small House (`cottage_tier1.png`, 284x260 1:1 human scale) at dusk & night */
-function buildSmallHouseGlow(w: number, h: number): Texture {
+/** Helper to paint smooth radial warm glows on measured window/lantern centers */
+function buildMeasuredAmberGlow(
+  w: number,
+  h: number,
+  lights: ReadonlyArray<{ cx: number; cy: number; rx: number; ry: number; strength?: number }>,
+): Texture {
   const glow = new PixelBuffer(w, h);
-  const windows = [
-    { cx: 150, cy: 188, rx: 20, ry: 20 },
-    { cx: 243, cy: 146, rx: 30, ry: 26 },
-  ];
-  for (const win of windows) {
-    for (let y = win.cy - win.ry; y <= win.cy + win.ry; y++) {
-      for (let x = win.cx - win.rx; x <= win.cx + win.rx; x++) {
+  for (const win of lights) {
+    const s = win.strength ?? 0.74;
+    for (let y = Math.max(0, win.cy - win.ry); y <= Math.min(h - 1, win.cy + win.ry); y++) {
+      for (let x = Math.max(0, win.cx - win.rx); x <= Math.min(w - 1, win.cx + win.rx); x++) {
         const d = Math.hypot((x - win.cx) / win.rx, (y - win.cy) / win.ry);
         if (d >= 1) continue;
         const col = d < 0.28 ? PALETTE.ivory : PALETTE.amberBase;
-        glow.px(x, y, col, Math.pow(1 - d, 1.7) * 0.72);
+        glow.px(x, y, col, Math.pow(1 - d, 1.7) * s);
       }
     }
   }
   return glow.toTexture();
+}
+
+/** Smooth radial warm window glows for Small House (`cottage_tier1.png`, 284x260 1:1 human scale) at dusk & night */
+function buildSmallHouseGlow(w: number, h: number): Texture {
+  return buildMeasuredAmberGlow(w, h, [
+    { cx: 150, cy: 188, rx: 20, ry: 20, strength: 0.72 },
+    { cx: 243, cy: 146, rx: 30, ry: 26, strength: 0.72 },
+  ]);
 }
 
 /** Smooth radial warm glow for Village Infirmary (`infirmary.png`, 275x250) amber windows */
@@ -369,6 +408,11 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     groundContactAO: true,
   });
 
+  const smallHouseT2 = buildSpriteTextureFromImage(atlas.smallHouseT2, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+
   const campfire = buildSpriteTextureFromImage(atlas.campfire, {
     groundContactAO: true,
   });
@@ -438,11 +482,13 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     winterRoofSnow: isWinter,
     groundContactAO: true,
   });
+  const watchtowerFrames = buildWatchtowerLanternFrames(atlas.watchtower);
 
   const ballistaTower = buildSpriteTextureFromImage(atlas.ballistaTower, {
     winterRoofSnow: isWinter,
     groundContactAO: true,
   });
+  const ballistaFrames = buildBallistaFireFrames(atlas.ballistaTower);
 
   const spikeTrap = buildSpriteTextureFromImage(atlas.spikeTrap, {
     winterRoofSnow: isWinter,
@@ -453,13 +499,19 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     winterRoofSnow: isWinter,
     groundContactAO: true,
   });
+  const guardPostFrames = buildBannerWaveFrames(atlas.guardPost);
 
   const blacksmithForge = buildSpriteTextureFromImage(atlas.blacksmithForge, {
     winterRoofSnow: isWinter,
     groundContactAO: true,
   });
+  const blacksmithForgeFrames = buildForgeHearthFrames(atlas.blacksmithForge);
 
   const infirmary = buildSpriteTextureFromImage(atlas.infirmary, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+  const infirmaryT2 = buildSpriteTextureFromImage(atlas.infirmaryT2, {
     winterRoofSnow: isWinter,
     groundContactAO: true,
   });
@@ -473,12 +525,20 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     winterRoofSnow: isWinter,
     groundContactAO: true,
   });
+  const timberLonghouseT2 = buildSpriteTextureFromImage(atlas.timberLonghouseT2, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
 
   const chickenCoop = buildSpriteTextureFromImage(atlas.chickenCoop, {
     winterRoofSnow: isWinter,
     groundContactAO: true,
   });
   const livestockBarn = buildSpriteTextureFromImage(atlas.livestockBarn, {
+    winterRoofSnow: isWinter,
+    groundContactAO: true,
+  });
+  const livestockBarnT2 = buildSpriteTextureFromImage(atlas.livestockBarnT2, {
     winterRoofSnow: isWinter,
     groundContactAO: true,
   });
@@ -496,9 +556,14 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     winterRoofSnow: isWinter,
     groundContactAO: false,
   });
+  const lakeDockT2 = buildSpriteTextureFromImage(atlas.lakeDockT2, {
+    winterRoofSnow: isWinter,
+    groundContactAO: false,
+  });
   const tradeShip = buildSpriteTextureFromImage(atlas.tradeShipSE, {
     groundContactAO: false,
   });
+  const tradeShipFrames = buildShipSailFrames(atlas.tradeShipSE);
 
   // Paved roads render as baked 'stones' terrain tiles once completed; fallback texture satisfies PropDef map.
   const pavedRoad = buildSpriteTextureFromImage(atlas.constructionScaffolding, {
@@ -537,6 +602,7 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     seasonFoliage: season,
     winterRoofSnow: isWinter,
   });
+  const pondCattailsFrames = buildReedSwayFrames(atlas.pondCattails);
 
   const pondLilyPads = buildSpriteTextureFromImage(atlas.pondLilyPads, {
     seasonFoliage: season,
@@ -646,6 +712,7 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     winterRoofSnow: isWinter,
     groundContactAO: true,
   });
+  const waystoneActiveFrames = buildWaystoneShimmerFrames(atlas.waystoneActive);
   const beehive = buildSpriteTextureFromImage(atlas.beehive, {
     winterRoofSnow: isWinter,
     groundContactAO: true,
@@ -824,6 +891,13 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
           fillAlpha: 156,
         },
       ],
+    }),
+    smallHouseT2: buildGroundShadowAsset(atlas.smallHouseT2, 0.5, 0.86, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.18,
+      maxCastHeight: 168,
+      southShadowDepth: 12,
     }),
     campfire: buildGroundShadowAsset(atlas.campfire, 0.5, 0.92, {
       mode: 'grounded',
@@ -1235,6 +1309,13 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
       maxCastHeight: 170,
       southShadowDepth: 12,
     }),
+    infirmaryT2: buildGroundShadowAsset(atlas.infirmaryT2, 0.5, 0.86, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.2,
+      maxCastHeight: 184,
+      southShadowDepth: 12,
+    }),
     granary: buildGroundShadowAsset(atlas.granary, 0.5, 0.86, {
       mode: 'grounded',
       sunDx: 0.36,
@@ -1247,6 +1328,13 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
       sunDx: 0.36,
       sunDy: 0.2,
       maxCastHeight: 172,
+      southShadowDepth: 12,
+    }),
+    timberLonghouseT2: buildGroundShadowAsset(atlas.timberLonghouseT2, 0.5, 0.86, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.2,
+      maxCastHeight: 184,
       southShadowDepth: 12,
     }),
     pavedRoad: buildGroundShadowAsset(atlas.constructionScaffolding, 0.5, 0.88, {
@@ -1268,6 +1356,13 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
       sunDx: 0.36,
       sunDy: 0.2,
       maxCastHeight: 172,
+      southShadowDepth: 12,
+    }),
+    livestockBarnT2: buildGroundShadowAsset(atlas.livestockBarnT2, 0.5, 0.86, {
+      mode: 'grounded',
+      sunDx: 0.36,
+      sunDy: 0.2,
+      maxCastHeight: 184,
       southShadowDepth: 12,
     }),
     horseStable: buildGroundShadowAsset(atlas.horseStable, 0.5, 0.86, {
@@ -1296,6 +1391,13 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
       sunDx: 0.25,
       sunDy: 0.14,
       maxCastHeight: 16,
+      southShadowDepth: 4,
+    }),
+    lakeDockT2: buildGroundShadowAsset(atlas.lakeDockT2, 0.5, 0.72, {
+      mode: 'grounded',
+      sunDx: 0.25,
+      sunDy: 0.14,
+      maxCastHeight: 18,
       southShadowDepth: 4,
     }),
     tradeShip: buildGroundShadowAsset(atlas.tradeShipSE, 0.5, 0.72, {
@@ -1364,8 +1466,19 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     constructionScaffolding,
     smallHouse,
     smallHouseGlow: buildSmallHouseGlow(smallHouse.width, smallHouse.height),
+    smallHouseT2,
+    smallHouseT2Glow: buildMeasuredAmberGlow(smallHouseT2.width, smallHouseT2.height, [
+      { cx: 224, cy: 132, rx: 22, ry: 20, strength: 0.72 },
+      { cx: 64, cy: 160, rx: 20, ry: 20, strength: 0.72 },
+      { cx: 140, cy: 172, rx: 24, ry: 22, strength: 0.74 },
+    ]),
     timberLonghouse,
     timberLonghouseGlow: buildTimberLonghouseGlow(timberLonghouse.width, timberLonghouse.height),
+    timberLonghouseT2,
+    timberLonghouseT2Glow: buildMeasuredAmberGlow(timberLonghouseT2.width, timberLonghouseT2.height, [
+      { cx: 42, cy: 172, rx: 22, ry: 22, strength: 0.72 },
+      { cx: 92, cy: 196, rx: 24, ry: 22, strength: 0.72 },
+    ]),
     campfire,
     campfireFrames,
     campfireGlow: buildCampfireGlow(campfire.width, campfire.height),
@@ -1382,29 +1495,48 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     stoneGateClosed,
     stoneGateOpen,
     watchtower,
+    watchtowerFrames,
     watchtowerGlow: buildWatchtowerGlow(watchtower.width, watchtower.height),
     ballistaTower,
+    ballistaFrames,
     spikeTrap,
     guardPost,
+    guardPostFrames,
     blacksmithForge,
+    blacksmithForgeFrames,
     blacksmithForgeGlow: buildBlacksmithForgeGlow(blacksmithForge.width, blacksmithForge.height),
     infirmary,
     infirmaryGlow: buildInfirmaryGlow(infirmary.width, infirmary.height),
+    infirmaryT2,
+    infirmaryT2Glow: buildMeasuredAmberGlow(infirmaryT2.width, infirmaryT2.height, [
+      { cx: 32, cy: 140, rx: 18, ry: 18, strength: 0.7 },
+      { cx: 73, cy: 162, rx: 20, ry: 20, strength: 0.7 },
+      { cx: 191, cy: 183, rx: 20, ry: 20, strength: 0.7 },
+      { cx: 119, cy: 215, rx: 18, ry: 18, strength: 0.68 },
+      { cx: 59, cy: 219, rx: 24, ry: 22, strength: 0.78 },
+    ]),
     granary,
     pavedRoad,
     chickenCoop,
     livestockBarn,
+    livestockBarnT2,
     horseStable,
     marketChest,
     tradeCart,
     tradeShip,
+    tradeShipFrames,
     lakeDock,
+    lakeDockT2,
+    lakeDockT2Glow: buildMeasuredAmberGlow(lakeDockT2.width, lakeDockT2.height, [
+      { cx: 118, cy: 25, rx: 24, ry: 24, strength: 0.85 },
+    ]),
     banditTreasureChest,
     caveEntranceMossy,
     caveEntranceCrag,
     mountainCragMossy,
     mountainCragSlate,
     pondCattails,
+    pondCattailsFrames,
     pondLilyPads,
     forestPond,
     boulderCluster,
@@ -1425,6 +1557,7 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     ancientShrineGlow,
     waystoneDormant,
     waystoneActive,
+    waystoneActiveFrames,
     waystoneActiveGlow,
     beehive,
     terraceRampSE,

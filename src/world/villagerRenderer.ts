@@ -1,10 +1,14 @@
 import { Container, Graphics, Sprite, type Texture } from 'pixi.js';
-import { buildVillagerAnimSet, type VillagerAnimSet } from '../art/entityAnimations';
-import { buildSpriteTextureFromImage, type RawImageAtlas } from '../art/spriteLoader';
+import {
+  buildAllVillagerAnimSets,
+  buildRollingCartFrames,
+  type VillagerStageAnimAtlas,
+} from '../art/entityAnimations';
 import { isoDepth, tileToScreen } from '../engine/iso';
 import { PALETTE } from '../engine/palette';
 import { isPlayerSpouseId } from '../sim/family';
-import type { VillagerGender, VillagerRecord } from '../sim/villagers';
+import type { RawImageAtlas } from '../art/spriteLoader';
+import type { VillagerRecord } from '../sim/villagers';
 
 interface VillagerVisual {
   sprite: Sprite;
@@ -17,21 +21,22 @@ interface VillagerVisual {
  * rescue/visitor beacons, overhead carried-material bundles, and `F3` wireframe colliders.
  */
 export class VillagerRenderer {
-  private readonly textures: Record<VillagerGender, VillagerAnimSet>;
-  private readonly cartTex: Texture;
+  private readonly textures: VillagerStageAnimAtlas;
+  private readonly cartFrames: Texture[];
   private readonly visuals = new Map<string, VillagerVisual>();
   private readonly overlayGfx = new Graphics();
   private hostLayer: Container;
 
   constructor(atlas: RawImageAtlas, hostLayer: Container) {
     this.hostLayer = hostLayer;
-    this.cartTex = buildSpriteTextureFromImage(atlas.tradeCart, {
-      shadow: { rx: 16, ry: 6.5, offsetX: 0, offsetY: -1, alpha: 0.3 },
+    this.cartFrames = buildRollingCartFrames(atlas.tradeCart, {
+      rx: 16,
+      ry: 6.5,
+      offsetX: 0,
+      offsetY: -1,
+      alpha: 0.3,
     });
-    this.textures = {
-      female: buildVillagerAnimSet(atlas.villagerFemaleSE, atlas.villagerFemaleNE, 9.5),
-      male: buildVillagerAnimSet(atlas.villagerMaleSE, atlas.villagerMaleNE, 10),
-    };
+    this.textures = buildAllVillagerAnimSets(atlas);
     this.overlayGfx.zIndex = 999997;
     this.hostLayer.addChild(this.overlayGfx);
   }
@@ -81,7 +86,7 @@ export class VillagerRenderer {
 
     for (const v of filtered) {
       let vis = this.visuals.get(v.id);
-      const animSet = this.textures[v.gender];
+      const animSet = this.textures[v.lifeStage][v.gender];
       if (!vis) {
         const spr = new Sprite(animSet.idle.SE[0]);
         spr.anchor.set(0.5, animSet.anchorY);
@@ -91,10 +96,9 @@ export class VillagerRenderer {
       }
 
       const flipX = v.facing === 'SW' || v.facing === 'NW';
-      const stageScale =
-        v.lifeStage === 'baby' ? 0.58 : v.lifeStage === 'child' ? 0.72 : v.lifeStage === 'teenager' ? 0.86 : 1.0;
-      // Pre-mirrored directional textures -> keep scale.x positive!
-      vis.sprite.scale.set(stageScale, stageScale);
+      // Dedicated 1x life-stage sprites + pre-mirrored directions -> strictly (1, 1), ZERO mixels!
+      vis.sprite.anchor.set(0.5, animSet.anchorY);
+      vis.sprite.scale.set(1, 1);
 
       const drawTx = caveIdFilter !== null ? v.caveTx : v.tx;
       const drawTy = caveIdFilter !== null ? v.caveTy : v.ty;
@@ -163,7 +167,7 @@ export class VillagerRenderer {
         caveIdFilter === null && (v.activity === 'trade_hitch_animals' || v.activity === 'trade_load_cart');
       if (showPushedCart) {
         if (!vis.cartSprite) {
-          const cs = new Sprite(this.cartTex);
+          const cs = new Sprite(this.cartFrames[0]);
           cs.anchor.set(0.5, 0.8);
           this.hostLayer.addChild(cs);
           vis.cartSprite = cs;
@@ -175,6 +179,7 @@ export class VillagerRenderer {
         const cPos = tileToScreen(ctx, cty, 0);
         const cBob = Math.abs(Math.sin(v.walkPhase + 0.4)) * 1.1;
         vis.cartSprite.visible = true;
+        vis.cartSprite.texture = this.cartFrames[isMoving ? Math.abs(Math.floor(v.walkPhase * 2)) % this.cartFrames.length : 0];
         // Strict 1x integer unit scale (zero-mixel rule)
         vis.cartSprite.scale.set(flipX ? -1 : 1, 1);
         vis.cartSprite.tint = 0xffffff;
@@ -198,7 +203,9 @@ export class VillagerRenderer {
                   ? 0xe0ecf8
                   : 0xffffff;
 
-      const headY = Math.round(pos.y - 48);
+      const stageHeadH =
+        v.lifeStage === 'baby' ? 22 : v.lifeStage === 'child' ? 32 : v.lifeStage === 'teenager' ? 42 : 48;
+      const headY = Math.round(pos.y - stageHeadH);
 
       // 0. Duty Crest for Assigned Healers, Ranchers, Traders, Fishers, Guards & Soldiers
       if (
@@ -269,9 +276,8 @@ export class VillagerRenderer {
         this.overlayGfx.rect(hx - 1, hy + 2, 2, 1).fill({ color: 0xc24a44 });
         this.overlayGfx.rect(hx - 2, hy - 2, 1, 1).fill({ color: PALETTE.amberBase });
       } else if (isPlayersKid && !v.carryItem && !v.ailment) {
-        const stageScaleY = v.lifeStage === 'baby' ? 0.58 : v.lifeStage === 'child' ? 0.72 : v.lifeStage === 'teenager' ? 0.86 : 1.0;
         const kx = Math.round(pos.x);
-        const ky = Math.round(pos.y - 46 * stageScaleY - 5);
+        const ky = Math.round(headY - 5);
         this.overlayGfx.poly([kx, ky - 4, kx + 4, ky, kx, ky + 4, kx - 4, ky]).fill({ color: PALETTE.ink });
         this.overlayGfx.poly([kx, ky - 2, kx + 2, ky, kx, ky + 2, kx - 2, ky]).fill({ color: PALETTE.amberBase });
       }

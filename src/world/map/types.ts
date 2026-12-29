@@ -41,7 +41,9 @@ export interface PropDef {
     | 'largeTent'
     | 'constructionScaffolding'
     | 'smallHouse'
+    | 'smallHouseT2'
     | 'timberLonghouse'
+    | 'timberLonghouseT2'
     | 'campfire'
     | 'campBench'
     | 'campSupplies'
@@ -61,14 +63,17 @@ export interface PropDef {
     | 'guardPost'
     | 'blacksmithForge'
     | 'infirmary'
+    | 'infirmaryT2'
     | 'granary'
     | 'marketChest'
     | 'tradeCart'
     | 'tradeShip'
     | 'lakeDock'
+    | 'lakeDockT2'
     | 'pavedRoad'
     | 'chickenCoop'
     | 'livestockBarn'
+    | 'livestockBarnT2'
     | 'horseStable'
     | 'banditTreasureChest'
     | 'caveEntranceMossy'
@@ -117,7 +122,9 @@ export const SPRITE_COLLIDERS: Partial<Record<PropDef['kind'], RawColliderSpec>>
   largeTent: { cx: 113, cy: 124, rx: 77, ry: 37 },
   constructionScaffolding: { cx: 95, cy: 142, rx: 68, ry: 32 },
   smallHouse: { cx: 154, cy: 189, rx: 117, ry: 54 },
+  smallHouseT2: { cx: 138, cy: 230, rx: 108, ry: 50 },
   timberLonghouse: { cx: 142, cy: 222, rx: 94, ry: 44 },
+  timberLonghouseT2: { cx: 146, cy: 224, rx: 98, ry: 46 },
   campfire: { cx: 21, cy: 45, rx: 17, ry: 8 },
   campBench: { cx: 34, cy: 31, rx: 28, ry: 13 },
   campSupplies: { cx: 28, cy: 32, rx: 21, ry: 11 },
@@ -129,11 +136,13 @@ export const SPRITE_COLLIDERS: Partial<Record<PropDef['kind'], RawColliderSpec>>
   guardPost: { cx: 13, cy: 80, rx: 10, ry: 5 },
   blacksmithForge: { cx: 100, cy: 138, rx: 68, ry: 32 },
   infirmary: { cx: 142, cy: 222, rx: 94, ry: 44 },
+  infirmaryT2: { cx: 118, cy: 226, rx: 92, ry: 44 },
   granary: { cx: 142, cy: 222, rx: 94, ry: 44 },
   marketChest: { cx: 17, cy: 25, rx: 16, ry: 8 },
   tradeCart: { cx: 28, cy: 32, rx: 21, ry: 11 },
   chickenCoop: { cx: 100, cy: 138, rx: 62, ry: 28 },
   livestockBarn: { cx: 142, cy: 222, rx: 96, ry: 46 },
+  livestockBarnT2: { cx: 124, cy: 226, rx: 96, ry: 46 },
   horseStable: { cx: 100, cy: 138, rx: 68, ry: 32 },
   captivePost: { cx: 11.5, cy: 38, rx: 10, ry: 5 },
   banditTreasureChest: { cx: 17, cy: 25, rx: 16, ry: 8 },

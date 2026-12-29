@@ -266,6 +266,7 @@ export class CaveScene implements WalkableWorld {
   private readonly torchFrames: Texture[];
   private readonly chestVisuals: CaveChestVisual[] = [];
   private readonly critters: CaveCritterVisual[] = [];
+  private readonly puddleCenters: Array<{ x: number; y: number; phase: number }> = [];
   private readonly dustMotes: DustMote[] = [];
   private readonly overlayGfx = new Graphics();
   private readonly debugLayer = new Graphics();
@@ -822,6 +823,12 @@ export class CaveScene implements WalkableWorld {
       if (Math.hypot(tx - bp.exitArchTx, ty - bp.exitArchTy) < 2.4) continue;
       if (puddles.some((pd) => Math.hypot(tx - pd.cx, ty - pd.cy) < 4.0)) continue;
       puddles.push({ cx: tx, cy: ty, rx: 0.45 + pRand() * 0.35, ry: 0.42 + pRand() * 0.32 });
+    }
+    this.puddleCenters.length = 0;
+    for (let pi = 0; pi < puddles.length; pi++) {
+      const pd = puddles[pi];
+      const sc = tileToScreen(pd.cx, pd.cy, 0);
+      this.puddleCenters.push({ x: Math.round(sc.x), y: Math.round(sc.y), phase: pi * 1.9 + 0.4 });
     }
     for (const pd of puddles) {
       const scr = tileToScreen(pd.cx, pd.cy, 0);
@@ -1625,8 +1632,40 @@ export class CaveScene implements WalkableWorld {
         alpha: Math.max(0, 0.72 * (1 - rise / 18)),
       });
     }
-    for (const ov of this.oreVisuals) {
+    // Periodic concentric ceiling-drip ripples on damp cavern puddles
+    for (const pd of this.puddleCenters) {
+      const cyc = (timeSec * 0.55 + pd.phase) % 1.0;
+      if (cyc < 0.55) {
+        const t = cyc / 0.55;
+        const rx = Math.round(2 + t * 9);
+        const ry = Math.max(1, Math.round(rx * 0.48));
+        this.overlayGfx
+          .ellipse(pd.x, pd.y, rx, ry)
+          .stroke({ color: t < 0.25 ? PALETTE.ivory : PALETTE.waterLight, width: 1, alpha: (1 - t) * 0.52 });
+      }
+    }
+    for (let oi = 0; oi < this.oreVisuals.length; oi++) {
+      const ov = this.oreVisuals[oi];
       if (ov.removed) continue;
+      // Crystalline sparkle glints on Silver, Gold & Crystal veins
+      if (ov.spec.kind !== 'ironOreNode') {
+        const gPhase = Math.sin(timeSec * 2.6 + oi * 2.17);
+        if (gPhase > 0.78) {
+          const sx = Math.round(ov.colX + Math.cos(oi * 3.7) * 9);
+          const sy = Math.round(ov.colY - 12 + Math.sin(oi * 2.3) * 6);
+          const gCol =
+            ov.spec.kind === 'goldOreNode'
+              ? PALETTE.amberBase
+              : ov.spec.kind === 'crystalNode'
+                ? PALETTE.waterLight
+                : PALETTE.ivory;
+          this.overlayGfx.rect(sx, sy, 1, 1).fill({ color: PALETTE.ivory, alpha: 0.95 });
+          this.overlayGfx.rect(sx - 1, sy, 1, 1).fill({ color: gCol, alpha: 0.7 });
+          this.overlayGfx.rect(sx + 1, sy, 1, 1).fill({ color: gCol, alpha: 0.7 });
+          this.overlayGfx.rect(sx, sy - 1, 1, 1).fill({ color: gCol, alpha: 0.7 });
+          this.overlayGfx.rect(sx, sy + 1, 1, 1).fill({ color: gCol, alpha: 0.7 });
+        }
+      }
       const base = tileToScreen(ov.spec.tx, ov.spec.ty, 0);
       if (ov.shakeTimer > 0) {
         ov.shakeTimer = Math.max(0, ov.shakeTimer - dt);

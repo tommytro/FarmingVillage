@@ -1,4 +1,5 @@
-import { Container, Graphics, Sprite, type Texture } from 'pixi.js';
+import { Container, Graphics, Sprite } from 'pixi.js';
+import { buildAllVillagerAnimSets, type VillagerStageAnimAtlas } from '../art/entityAnimations';
 import type { FacingDir } from '../art/playerSprites';
 import { buildSpriteTextureFromImage, type RawImageAtlas, type SpriteKey } from '../art/spriteLoader';
 import type { CameraBounds } from '../engine/camera';
@@ -277,23 +278,19 @@ export class InteriorScene implements WalkableWorld {
 
   private readonly debugLayer = new Graphics();
   private readonly residentOverlayGfx = new Graphics();
-  private readonly residentTextures: Record<VillagerGender, Texture>;
+  private readonly residentAnims: VillagerStageAnimAtlas;
   private readonly residentVisuals = new Map<string, Sprite>();
   private renderedResidents: Array<{ info: InteriorResidentDisplay; tx: number; ty: number }> = [];
   private readonly warmGlow: Sprite;
+  private readonly hearthGlow: Sprite | null = null;
+  private readonly hearthPos: { x: number; y: number } | null = null;
+  private readonly hearthFxGfx = new Graphics();
   showDebugHitboxes = false;
 
   constructor(atlas: RawImageAtlas, def: InteriorRoomDef) {
     this.def = def;
     this.objectLayer.sortableChildren = true;
-    this.residentTextures = {
-      female: buildSpriteTextureFromImage(atlas.villagerFemaleSE, {
-        shadow: { rx: 9.5, ry: 4.2, offsetX: 0, offsetY: -1, alpha: 0.32 },
-      }),
-      male: buildSpriteTextureFromImage(atlas.villagerMaleSE, {
-        shadow: { rx: 10, ry: 4.5, offsetX: 0, offsetY: -1, alpha: 0.32 },
-      }),
-    };
+    this.residentAnims = buildAllVillagerAnimSets(atlas);
 
     const roomTex = buildSpriteTextureFromImage(atlas[def.textureKey]);
     const roomSprite = new Sprite(roomTex);
@@ -308,10 +305,23 @@ export class InteriorScene implements WalkableWorld {
     this.warmGlow.alpha = 0;
     this.glowLayer.addChild(this.warmGlow);
 
+    if (def.id === 'small-house') {
+      const hPos = tileToScreen(3.25, 1.15, 0);
+      this.hearthPos = { x: Math.round(hPos.x), y: Math.round(hPos.y - 16) };
+      this.hearthGlow = buildInteriorWarmGlow();
+      this.hearthGlow.scale.set(0.65, 0.72);
+      this.hearthGlow.x = this.hearthPos.x;
+      this.hearthGlow.y = this.hearthPos.y;
+      this.hearthGlow.alpha = 0.65;
+      this.glowLayer.addChild(this.hearthGlow);
+    }
+
     this.root.addChild(roomSprite);
     this.root.addChild(this.objectLayer);
+    this.hearthFxGfx.zIndex = 999995;
     this.debugLayer.zIndex = 1000000;
     this.residentOverlayGfx.zIndex = 999996;
+    this.objectLayer.addChild(this.hearthFxGfx);
     this.objectLayer.addChild(this.residentOverlayGfx);
     this.objectLayer.addChild(this.debugLayer);
 
@@ -372,27 +382,38 @@ export class InteriorScene implements WalkableWorld {
     for (let i = 0; i < list.length; i++) {
       const info = list[i];
       const slot = SMALL_HOUSE_RESIDENT_SLOTS[i];
+      const animSet = this.residentAnims[info.lifeStage][info.gender];
       let spr = this.residentVisuals.get(info.id);
       if (!spr) {
-        spr = new Sprite(this.residentTextures[info.gender]);
-        spr.anchor.set(0.5, 0.84);
+        spr = new Sprite(animSet.idle.SE[0]);
+        spr.anchor.set(0.5, animSet.anchorY);
         this.objectLayer.addChild(spr);
         this.residentVisuals.set(info.id, spr);
       }
-      spr.texture = this.residentTextures[info.gender];
-      const stageScale =
-        info.lifeStage === 'baby' ? 0.58 : info.lifeStage === 'child' ? 0.72 : info.lifeStage === 'teenager' ? 0.86 : 1.0;
-      const faceLeft = playerTx < slot.tx;
-      spr.scale.set(faceLeft ? -stageScale : stageScale, stageScale);
+      const dxP = playerTx - slot.tx;
+      const dyP = playerTy - slot.ty;
+      const faceDir: FacingDir =
+        dyP < -0.25 ? (dxP < 0 ? 'NW' : 'NE') : dxP < 0 ? 'SW' : 'SE';
+      const idSeed = info.id.charCodeAt(info.id.length - 1) * 1.4 + i * 1.1;
+      const blinkPhase = (timeSec + idSeed) % 4.4;
+      if ((faceDir === 'SE' || faceDir === 'SW') && blinkPhase > 4.25) {
+        spr.texture = animSet.idleBlink[faceDir];
+      } else {
+        const frames = animSet.idle[faceDir];
+        spr.texture = frames[Math.floor(timeSec * 2.5 + idSeed) % frames.length];
+      }
+      spr.anchor.set(0.5, animSet.anchorY);
+      spr.scale.set(1, 1);
       spr.tint = info.tintHex !== 0xffffff ? info.tintHex : 0xffffff;
       const pos = tileToScreen(slot.tx, slot.ty, 0);
-      const bob = Math.sin(timeSec * 2.2 + i * 1.3) * 0.5;
       spr.x = Math.round(pos.x);
-      spr.y = Math.round(pos.y - bob);
+      spr.y = Math.round(pos.y);
       spr.zIndex = isoDepth(slot.tx, slot.ty, 0, 18);
       this.renderedResidents.push({ info, tx: slot.tx, ty: slot.ty });
 
-      const headY = Math.round(pos.y - 46 * stageScale);
+      const headH =
+        info.lifeStage === 'baby' ? 22 : info.lifeStage === 'child' ? 32 : info.lifeStage === 'teenager' ? 42 : 46;
+      const headY = Math.round(pos.y - headH);
       if (info.isPlayerSpouse) {
         const cx = Math.round(pos.x);
         const cy = headY - 4;
@@ -451,6 +472,22 @@ export class InteriorScene implements WalkableWorld {
     const flicker = 0.92 + Math.sin(timeSec * 5.2) * 0.05;
     // Cozy warm interior tent glow when it's dusk/night outside
     this.warmGlow.alpha = emissiveStrength * flicker * 0.85;
+
+    // Flickering Small House fireplace hearth glow + rising 1px amber embers
+    this.hearthFxGfx.clear();
+    if (this.hearthGlow && this.hearthPos) {
+      const hFlicker = 0.86 + Math.sin(timeSec * 9.5) * 0.08 + Math.sin(timeSec * 16.2) * 0.05;
+      this.hearthGlow.alpha = (0.48 + emissiveStrength * 0.42) * hFlicker;
+      for (let i = 0; i < 4; i++) {
+        const rise = (timeSec * 14 + i * 4.5) % 18;
+        const ex = Math.round(this.hearthPos.x + Math.sin(timeSec * 5 + i * 1.7) * 5);
+        const ey = Math.round(this.hearthPos.y + 4 - rise);
+        this.hearthFxGfx.rect(ex, ey, 1, 1).fill({
+          color: i % 2 === 0 ? PALETTE.ivory : PALETTE.amberBase,
+          alpha: Math.max(0, 0.8 * (1 - rise / 18)),
+        });
+      }
+    }
 
     this.debugLayer.clear();
     if (this.showDebugHitboxes) {

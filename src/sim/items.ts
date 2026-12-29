@@ -550,7 +550,7 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     category: 'tool',
     toolKind: 'fishing_rod',
     maxStack: 1,
-    iconPath: '/assets/icons/icon_fishing_rod.png',
+    iconPath: '/assets/icons/icon_highland_fishing_rod.png',
     description: 'Spider-silk rigged ironwood rod. Attracts faster bites, widens the reel bar & boosts rare lake catches!',
     fishPower: 2,
   },
@@ -559,7 +559,7 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     name: 'Highland Rowboat',
     category: 'placeable',
     maxStack: 1,
-    iconPath: '/assets/sprites/wooden_rowboat_se.png',
+    iconPath: '/assets/icons/icon_wooden_rowboat.png',
     description: 'Hand-crafted cedar rowboat with oars. Select on your Quickbar and click shoreline or dock water to launch!',
   },
   brook_trout: {

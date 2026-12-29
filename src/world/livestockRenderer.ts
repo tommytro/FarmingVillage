@@ -1,5 +1,9 @@
 import { Container, Graphics, Sprite } from 'pixi.js';
-import { buildAllLivestockAnimSets, type LivestockAnimSet } from '../art/entityAnimations';
+import {
+  buildAllLivestockAnimSets,
+  buildJuvenileLivestockAnimSets,
+  type LivestockAnimSet,
+} from '../art/entityAnimations';
 import type { RawImageAtlas } from '../art/spriteLoader';
 import { isoDepth, tileToScreen } from '../engine/iso';
 import { PALETTE } from '../engine/palette';
@@ -12,6 +16,7 @@ import { LIVESTOCK_DEFS, type LivestockRecord, type LivestockSpecies } from '../
  */
 export class LivestockRenderer {
   private readonly textures: Record<LivestockSpecies, LivestockAnimSet>;
+  private readonly juvenileTextures: Record<LivestockSpecies, LivestockAnimSet>;
   private readonly sprites = new Map<string, Sprite>();
   private readonly overlayGfx = new Graphics();
   private hostLayer: Container;
@@ -19,6 +24,7 @@ export class LivestockRenderer {
   constructor(atlas: RawImageAtlas, hostLayer: Container) {
     this.hostLayer = hostLayer;
     this.textures = buildAllLivestockAnimSets(atlas);
+    this.juvenileTextures = buildJuvenileLivestockAnimSets(atlas);
     this.overlayGfx.zIndex = 999995;
     this.hostLayer.addChild(this.overlayGfx);
   }
@@ -52,7 +58,7 @@ export class LivestockRenderer {
     }
 
     for (const a of visible) {
-      const animSet = this.textures[a.species];
+      const animSet = a.lifeStage === 'juvenile' ? this.juvenileTextures[a.species] : this.textures[a.species];
       let spr = this.sprites.get(a.id);
       if (!spr) {
         spr = new Sprite(animSet.idle.SE[0]);
@@ -60,6 +66,7 @@ export class LivestockRenderer {
         this.hostLayer.addChild(spr);
         this.sprites.set(a.id, spr);
       }
+      spr.anchor.set(0.5, animSet.anchorY);
 
       const pos = tileToScreen(a.tx, a.ty, 0);
       const isMounted = mountedAnimalId === a.id;
@@ -86,7 +93,19 @@ export class LivestockRenderer {
       spr.zIndex = isoDepth(a.tx, a.ty, 0, isMounted ? 19 : 17);
 
       const cx = Math.round(pos.x);
-      const topY = Math.round(pos.y - (a.species === 'horse' ? 46 : a.species === 'chicken' ? 24 : 36));
+      const topH =
+        a.lifeStage === 'juvenile'
+          ? a.species === 'horse'
+            ? 34
+            : a.species === 'chicken'
+              ? 17
+              : 26
+          : a.species === 'horse'
+            ? 46
+            : a.species === 'chicken'
+              ? 24
+              : 36;
+      const topY = Math.round(pos.y - topH);
 
       // Saddlebag / Saddle 1x pixel indicators so Donkeys & Horses read clearly at a glance
       if (a.species === 'donkey' && a.owned) {

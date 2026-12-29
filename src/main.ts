@@ -2835,6 +2835,9 @@ async function bootstrap(): Promise<void> {
         (tx, ty) => world.resolveMovement(tx, ty),
         skillBonuses.towerDamageMult,
       );
+      for (const bid of defenseCombat.lastBallistaFiredIds) {
+        world.triggerBallistaRecoil(bid);
+      }
       for (const ev of defEvents) {
         const evPos = tileToScreen(ev.tx, ev.ty, 0);
         if (ev.trapBreached) {

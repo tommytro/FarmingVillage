@@ -4,6 +4,7 @@ import type { RawImageAtlas } from './spriteLoader.ts';
 import type { FacingDir } from './playerSprites.ts';
 import type { EnemyKind } from '../sim/enemies.ts';
 import type { LivestockSpecies } from '../sim/livestock.ts';
+import type { VillagerGender, VillagerLifeStage } from '../sim/villagers.ts';
 
 /**
  * Pure continuous inverse-warp sprite animator (`src/art/entityAnimations.ts`).
@@ -499,12 +500,37 @@ function makeEnemySet(
   };
 }
 
+export type VillagerStageAnimAtlas = Record<VillagerLifeStage, Record<VillagerGender, VillagerAnimSet>>;
+
+export function buildAllVillagerAnimSets(atlas: RawImageAtlas): VillagerStageAnimAtlas {
+  const babySet = buildVillagerAnimSet(atlas.villagerBabySE, atlas.villagerBabyNE, 6.5);
+  return {
+    adult: {
+      female: buildVillagerAnimSet(atlas.villagerFemaleSE, atlas.villagerFemaleNE, 9.5),
+      male: buildVillagerAnimSet(atlas.villagerMaleSE, atlas.villagerMaleNE, 10),
+    },
+    teenager: {
+      female: buildVillagerAnimSet(atlas.villagerTeenFemaleSE, atlas.villagerTeenFemaleNE, 8.5),
+      male: buildVillagerAnimSet(atlas.villagerTeenMaleSE, atlas.villagerTeenMaleNE, 8.5),
+    },
+    child: {
+      female: buildVillagerAnimSet(atlas.villagerChildFemaleSE, atlas.villagerChildFemaleNE, 7.5),
+      male: buildVillagerAnimSet(atlas.villagerChildMaleSE, atlas.villagerChildMaleNE, 7.5),
+    },
+    baby: {
+      female: babySet,
+      male: babySet,
+    },
+  };
+}
+
 export function buildAllEnemyAnimSets(atlas: RawImageAtlas): Record<EnemyKind, EnemyAnimSet> {
   const bandit = makeEnemySet(atlas.enemyBanditSE, atlas.enemyBanditNE, 'humanoid', 10);
+  const scout = makeEnemySet(atlas.enemyBanditScoutSE, atlas.enemyBanditScoutNE, 'humanoid', 9.5);
   return {
     wild_boar: makeEnemySet(atlas.enemyBoarSE, atlas.enemyBoarNE, 'quadruped', 14),
     highland_wolf: makeEnemySet(atlas.enemyWolfSE, atlas.enemyWolfNE, 'quadruped', 14),
-    bandit_scout: bandit,
+    bandit_scout: scout,
     bandit_swordsman: bandit,
     bandit_archer: makeEnemySet(atlas.enemyArcherSE, atlas.enemyArcherNE, 'humanoid', 10.5),
     bandit_knight: makeEnemySet(atlas.enemyBanditKnightSE, atlas.enemyBanditKnightNE, 'humanoid', 14),
@@ -577,6 +603,39 @@ export function buildAllLivestockAnimSets(atlas: RawImageAtlas): Record<Livestoc
   };
 }
 
+export function buildJuvenileLivestockAnimSets(atlas: RawImageAtlas): Record<LivestockSpecies, LivestockAnimSet> {
+  const make = (se: HTMLImageElement, ne: HTMLImageElement, rx: number, isBird = false): LivestockAnimSet => {
+    const built = buildDirectionalTextures(
+      se,
+      ne,
+      {
+        archetype: 'quadruped',
+        neckYRatio: 0.35,
+        hipYRatio: isBird ? 0.68 : 0.62,
+        footYRatio: 0.96,
+        splitXRatio: 0.5,
+        padX: 5,
+        padTop: 3,
+      },
+      LIVESTOCK_POSES,
+      { rx, ry: rx * 0.44, offsetY: 0, alpha: 0.3 },
+    );
+    return {
+      anchorY: built.anchorY,
+      idle: built.idle,
+      graze: built.extraA,
+      walk: built.move,
+    };
+  };
+  return {
+    chicken: make(atlas.animalChickenJuvSE, atlas.animalChickenJuvNE, 5.5, true),
+    sheep: make(atlas.animalSheepJuvSE, atlas.animalSheepJuvNE, 8.5),
+    cow: make(atlas.animalCowJuvSE, atlas.animalCowJuvNE, 10.5),
+    donkey: make(atlas.animalDonkeyJuvSE, atlas.animalDonkeyJuvNE, 9.5),
+    horse: make(atlas.animalHorseJuvSE, atlas.animalHorseJuvNE, 10.5),
+  };
+}
+
 // ---------- 4. Ambient Flame Dance Frames (`campfire.png` & `cave_torch.png`) ----------
 
 /**
@@ -632,6 +691,313 @@ export function buildAnimatedFlameFrames(img: HTMLImageElement, flameMaxY: numbe
         out.data[di] = r;
         out.data[di + 1] = g;
         out.data[di + 2] = b;
+        out.data[di + 3] = 255;
+      }
+    }
+    return out.toTexture();
+  });
+}
+
+// ---------- 5. Living Prop Pixel-Warp Animators (Clear-Sky Highland 40 Locked) ----------
+
+/** 4 frames flickering only the warm amber/ivory hearth fire pixels inside `blacksmith_forge.png`. */
+export function buildForgeHearthFrames(img: HTMLImageElement): Texture[] {
+  const w = img.width;
+  const h = img.height;
+  const src = imageToRgba(img);
+  const shifts = [
+    { sway: 0, lift: 0 },
+    { sway: 1, lift: -1 },
+    { sway: -1, lift: 0 },
+    { sway: 0, lift: -2 },
+  ];
+  return shifts.map((sh, f) => {
+    const out = new RgbaGrid(w, h);
+    out.data.set(src);
+    for (let y = 124; y <= 162 && y < h; y++) {
+      for (let x = 84; x <= 122 && x < w; x++) {
+        const di = (y * w + x) * 4;
+        const r0 = src[di];
+        const g0 = src[di + 1];
+        const b0 = src[di + 2];
+        if (src[di + 3] < 128) continue;
+        // Only animate bright warm hearth flame pixels inside the furnace opening
+        if (r0 > 180 && g0 > 110 && b0 < 230 && r0 > b0 + 25) {
+          const sx = Math.max(84, Math.min(122, x - sh.sway + (y % 2 === f % 2 ? 0 : 0)));
+          const sy = Math.max(124, Math.min(162, y - sh.lift));
+          const si = (sy * w + sx) * 4;
+          if (src[si + 3] >= 128 && src[si] > 150) {
+            out.data[di] = src[si];
+            out.data[di + 1] = src[si + 1];
+            out.data[di + 2] = src[si + 2];
+          }
+          // Subtle warm peak highlight twinkle using locked Clear-Sky Highland amber/ivory tones
+          if (f === 1 && (x + y) % 5 === 0) {
+            out.data[di] = 0xf5;
+            out.data[di + 1] = 0xf2;
+            out.data[di + 2] = 0xe0;
+          } else if (f === 3 && (x + y) % 4 === 0) {
+            out.data[di] = 0xf6;
+            out.data[di + 1] = 0xd8;
+            out.data[di + 2] = 0x78;
+          }
+        }
+      }
+    }
+    return out.toTexture();
+  });
+}
+
+/** 4 frames gently waving the Frontier Cobalt cloth banner on `guard_post.png` (post & shield locked!). */
+export function buildBannerWaveFrames(img: HTMLImageElement): Texture[] {
+  const w = img.width;
+  const h = img.height;
+  const src = imageToRgba(img);
+  const topClothY = Math.round(h * 0.22);
+  const botClothY = Math.round(h * 0.64);
+  const clothMinX = Math.round(w * 0.45);
+  return [0, 1, 2, 3].map((f) => {
+    const out = new RgbaGrid(w, h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let sx = x;
+        let sy = y;
+        if (x >= clothMinX && y >= topClothY && y <= botClothY) {
+          const t = (y - topClothY) / Math.max(1, botClothY - topClothY);
+          const wave = Math.sin(t * Math.PI * 1.4 - f * (Math.PI * 0.5)) * 1.3 * t;
+          sx = Math.round(x - wave);
+          sy = Math.round(y - Math.cos(t * Math.PI - f * 1.57) * 0.45 * t);
+        }
+        if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
+        const si = (sy * w + sx) * 4;
+        if (src[si + 3] < 128) continue;
+        const di = (y * w + x) * 4;
+        out.data[di] = src[si];
+        out.data[di + 1] = src[si + 1];
+        out.data[di + 2] = src[si + 2];
+        out.data[di + 3] = 255;
+      }
+    }
+    return out.toTexture();
+  });
+}
+
+/** 4 frames gently billowing sails & top mast pennant on `trade_ship_se.png` & `trade_ship_ne.png`. */
+export function buildShipSailFrames(img: HTMLImageElement): Texture[] {
+  const w = img.width;
+  const h = img.height;
+  const src = imageToRgba(img);
+  return [0, 1, 2, 3].map((f) => {
+    const out = new RgbaGrid(w, h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let sx = x;
+        let sy = y;
+        // Top mast pennant flutter
+        if (y < Math.round(h * 0.14) && x >= Math.round(w * 0.42)) {
+          const tx = Math.max(0, (x - w * 0.46) / Math.max(1, w * 0.22));
+          sy = Math.round(y - Math.sin(tx * Math.PI * 1.6 - f * 1.57) * 1.15 * tx);
+        } else if (y >= Math.round(h * 0.18) && y <= Math.round(h * 0.62) && x >= Math.round(w * 0.28) && x <= Math.round(w * 0.78)) {
+          // Gentle sail billow on cream/ivory & cobalt cloth pixels only
+          const origI = (y * w + x) * 4;
+          const r = src[origI];
+          const g = src[origI + 1];
+          const b = src[origI + 2];
+          const isCloth = (r > 195 && g > 188 && b > 155) || (b > r + 28 && b > 105);
+          if (isCloth) {
+            const ty = (y - h * 0.18) / (h * 0.44);
+            const billow = Math.sin(ty * Math.PI) * Math.sin(f * Math.PI * 0.5) * 1.1;
+            sx = Math.round(x - billow);
+          }
+        }
+        if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
+        const si = (sy * w + sx) * 4;
+        if (src[si + 3] < 128) continue;
+        const di = (y * w + x) * 4;
+        out.data[di] = src[si];
+        out.data[di + 1] = src[si + 1];
+        out.data[di + 2] = src[si + 2];
+        out.data[di + 3] = 255;
+      }
+    }
+    return out.toTexture();
+  });
+}
+
+/** 4 frames cycling wooden wheel spoke highlights on `trade_cart.png` while cart body stays rock-solid. */
+export function buildRollingCartFrames(
+  img: HTMLImageElement,
+  shadow?: { rx: number; ry: number; offsetX?: number; offsetY?: number; alpha?: number },
+): Texture[] {
+  const w = img.width;
+  const h = img.height;
+  const src = imageToRgba(img);
+  const wheelCx = Math.round(w * 0.25);
+  const wheelCy = Math.round(h * 0.62);
+  const wheelR = Math.round(Math.min(w, h) * 0.24);
+  const padBottom = shadow ? Math.ceil(shadow.ry) + 4 : 0;
+
+  return [0, 1, 2, 3].map((f) => {
+    const out = new RgbaGrid(w, h + padBottom);
+    if (shadow) {
+      out.ellipse(
+        Math.round(w / 2 + (shadow.offsetX ?? 0)),
+        Math.round(h - 2 + (shadow.offsetY ?? 0)),
+        shadow.rx,
+        shadow.ry,
+        '#1E2024',
+        shadow.alpha ?? 0.3,
+      );
+    }
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let sx = x;
+        let sy = y;
+        const dx = x - wheelCx;
+        const dy = y - wheelCy;
+        const dist = Math.hypot(dx, dy);
+        if (dist >= 2 && dist <= wheelR - 1) {
+          // Rotate wooden spoke pixels cleanly by subtle 90°/45° visual cadence inside rim
+          const ang = Math.atan2(dy, dx) - f * (Math.PI / 6);
+          sx = Math.round(wheelCx + Math.cos(ang) * dist);
+          sy = Math.round(wheelCy + Math.sin(ang) * dist);
+        }
+        if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
+        const si = (sy * w + sx) * 4;
+        if (src[si + 3] < 128) continue;
+        const di = (y * w + x) * 4;
+        out.data[di] = src[si];
+        out.data[di + 1] = src[si + 1];
+        out.data[di + 2] = src[si + 2];
+        out.data[di + 3] = 255;
+      }
+    }
+    return out.toTexture();
+  });
+}
+
+/** 4 frames gently shimmering the active teal/ivory runes inside `waystone_active.png`. */
+export function buildWaystoneShimmerFrames(img: HTMLImageElement): Texture[] {
+  const w = img.width;
+  const h = img.height;
+  const src = imageToRgba(img);
+  return [0, 1, 2, 3].map((f) => {
+    const out = new RgbaGrid(w, h);
+    out.data.set(src);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const di = (y * w + x) * 4;
+        if (src[di + 3] < 128) continue;
+        const r = src[di];
+        const g = src[di + 1];
+        const b = src[di + 2];
+        const isRuneTeal = b > r + 24 && g > r + 20 && b >= 140;
+        if (!isRuneTeal) continue;
+        const band = ((Math.floor(y / 14) + f) % 4);
+        if (band === 0) {
+          // Bright ivory pulse wave climbing up the obelisk spiral!
+          out.data[di] = 0xf5;
+          out.data[di + 1] = 0xf2;
+          out.data[di + 2] = 0xe0;
+        } else if (band === 1) {
+          out.data[di] = 0x92;
+          out.data[di + 1] = 0xc8;
+          out.data[di + 2] = 0xc8;
+        }
+      }
+    }
+    return out.toTexture();
+  });
+}
+
+/** 4 frames gently swaying the upper reed heads of `pond_cattails.png` (waterline stems locked!). */
+export function buildReedSwayFrames(img: HTMLImageElement): Texture[] {
+  const w = img.width;
+  const h = img.height;
+  const src = imageToRgba(img);
+  const shifts = [0, 1, 0, -1];
+  return shifts.map((sh) => {
+    const out = new RgbaGrid(w, h);
+    for (let y = 0; y < h; y++) {
+      const t = Math.max(0, 1 - y / Math.max(1, h - 4));
+      const dx = Math.round(sh * t * t);
+      for (let x = 0; x < w; x++) {
+        const sx = x - dx;
+        if (sx < 0 || sx >= w) continue;
+        const si = (y * w + sx) * 4;
+        if (src[si + 3] < 128) continue;
+        const di = (y * w + x) * 4;
+        out.data[di] = src[si];
+        out.data[di + 1] = src[si + 1];
+        out.data[di + 2] = src[si + 2];
+        out.data[di + 3] = 255;
+      }
+    }
+    return out.toTexture();
+  });
+}
+
+/** 4 frames subtly flickering the hanging amber lantern on `watchtower.png`. */
+export function buildWatchtowerLanternFrames(img: HTMLImageElement): Texture[] {
+  const w = img.width;
+  const h = img.height;
+  const src = imageToRgba(img);
+  return [0, 1, 2, 3].map((f) => {
+    const out = new RgbaGrid(w, h);
+    out.data.set(src);
+    for (let y = 52; y <= 82 && y < h; y++) {
+      for (let x = 18; x <= 44 && x < w; x++) {
+        const di = (y * w + x) * 4;
+        if (src[di + 3] < 128) continue;
+        const r = src[di];
+        const g = src[di + 1];
+        const b = src[di + 2];
+        if (r > 195 && g > 130 && b < 220) {
+          if (f === 1 && (x + y) % 3 === 0) {
+            out.data[di] = 0xf5;
+            out.data[di + 1] = 0xf2;
+            out.data[di + 2] = 0xe0;
+          } else if (f === 2) {
+            out.data[di] = 0xea;
+            out.data[di + 1] = 0xb4;
+            out.data[di + 2] = 0x44;
+          }
+        }
+      }
+    }
+    return out.toTexture();
+  });
+}
+
+/** 3 frames (`ready`, `firing recoil`, `recover`) warped cleanly on `ballista_tower.png`. */
+export function buildBallistaFireFrames(img: HTMLImageElement): Texture[] {
+  const w = img.width;
+  const h = img.height;
+  const src = imageToRgba(img);
+  const poses = [
+    { shiftX: 0, shiftY: 0, squash: 0 },
+    { shiftX: -2, shiftY: -1, squash: 2 },
+    { shiftX: -1, shiftY: 0, squash: 1 },
+  ];
+  return poses.map((p) => {
+    const out = new RgbaGrid(w, h);
+    const pivotY = Math.round(h * 0.62);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let sx = x;
+        let sy = y;
+        if (y < pivotY) {
+          const t = Math.max(0, (pivotY - y) / Math.max(1, pivotY));
+          sx = Math.round(x - p.shiftX * t);
+          sy = Math.round(y - p.shiftY * t + p.squash * (1 - t) * 0.4);
+        }
+        if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
+        const si = (sy * w + sx) * 4;
+        if (src[si + 3] < 128) continue;
+        const di = (y * w + x) * 4;
+        out.data[di] = src[si];
+        out.data[di + 1] = src[si + 1];
+        out.data[di + 2] = src[si + 2];
         out.data[di + 3] = 255;
       }
     }

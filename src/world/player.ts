@@ -6,7 +6,9 @@ import {
   PLAYER_ANCHOR_Y,
   type FacingDir,
   type PlayerAnimState,
+  type PlayerSwordVisualTier,
   type PlayerTextureSet,
+  type PlayerToolAnimKind,
 } from '../art/playerSprites';
 import type { RawImageAtlas } from '../art/spriteLoader';
 import type { InputManager } from '../engine/input';
@@ -61,6 +63,8 @@ export class Player {
 
   facing: FacingDir = 'SE';
   state: PlayerAnimState = 'idle';
+  activeToolKind: PlayerToolAnimKind = 'axe';
+  activeSwordTier: PlayerSwordVisualTier = 'rustic';
   mounted = false;
   boating = false;
   fishing = false;
@@ -152,8 +156,18 @@ export class Player {
     }
   }
 
-  triggerAction(action: 'attack' | 'tool' | 'dodge', input: InputManager): void {
+  triggerAction(
+    action: 'attack' | 'tool' | 'dodge',
+    input: InputManager,
+    visualOverride?: PlayerToolAnimKind | PlayerSwordVisualTier,
+  ): void {
     if (action === 'dodge' && this.dodgeCooldown > 0) return;
+
+    if (action === 'tool' && visualOverride && (visualOverride === 'axe' || visualOverride === 'pickaxe' || visualOverride === 'hammer' || visualOverride === 'hoe' || visualOverride === 'watering_can')) {
+      this.activeToolKind = visualOverride;
+    } else if (action === 'attack' && visualOverride && (visualOverride === 'rustic' || visualOverride === 'iron' || visualOverride === 'steel' || visualOverride === 'silver' || visualOverride === 'runic')) {
+      this.activeSwordTier = visualOverride;
+    }
 
     // Buffer action cleanly if we're near the end of an active animation
     if (this.state === 'attack' || this.state === 'tool' || this.state === 'dodge') {
@@ -622,7 +636,12 @@ export class Player {
       }
 
       if (this.state === 'attack' || this.state === 'tool' || this.state === 'dodge') {
-        const frames = this.textures[this.state][this.facing];
+        const frames =
+          this.state === 'tool'
+            ? this.textures.toolByKind[this.activeToolKind][this.facing]
+            : this.state === 'attack'
+              ? this.textures.attackByTier[this.activeSwordTier][this.facing]
+              : this.textures[this.state][this.facing];
         this.sprite.texture = frames[Math.min(this.animFrame, frames.length - 1)];
         this.syncVisualPosition();
         this.updateVfx(dt);
@@ -700,6 +719,7 @@ export class Player {
     }
 
     // Override locomotion/idle sprite with specialized Parry, Fish, Ride & Row animation poses
+    const wasSprinting = this.state === 'run';
     if (this.parryWindowTimer > 0) {
       this.state = 'parry';
       const pf = this.parryWindowTimer > 0.16 ? 0 : 1;
@@ -709,7 +729,7 @@ export class Player {
       const ff = Math.floor(performance.now() / 280) % 4;
       this.sprite.texture = this.textures.fish[this.facing][ff];
     } else if (this.mounted) {
-      const speedMs = this.state === 'run' ? 120 : isMoving ? 165 : 380;
+      const speedMs = wasSprinting ? 120 : isMoving ? 165 : 380;
       this.state = 'ride';
       const rf = Math.floor(performance.now() / speedMs) % 4;
       this.sprite.texture = this.textures.ride[this.facing][rf];
@@ -720,7 +740,7 @@ export class Player {
       this.sprite.texture = this.textures.row[this.facing][wf];
     }
 
-    if ((this.mounted || this.boating) && (this.state === 'walk' || this.state === 'run')) {
+    if ((this.mounted || this.boating) && isMoving) {
       this.mountBobPhase += dt * (this.boating ? 6.5 : 11);
     } else if (this.mounted || this.boating) {
       this.mountBobPhase = this.boating ? this.mountBobPhase + dt * 2.4 : 0;
