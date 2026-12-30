@@ -188,3 +188,11 @@
   - **Mentorship Focus** (`Build / Farm / Heal / Herd / Trade / Fish / Wood / Guard`): player children earn **`+6` role XP every `20s`** through `Child` & `Teenager` stages (plus inline Rename in Talk modal & growth progress bars in `Town [V]`). Close-relative marriage checks (`areCloseRelatives`) protect family trees and grandchildren surface in the Family card.
 - **Interior Family Presence**: Entering a **Small House** renders residents living there (spouse & children, excluding anyone away on caravans or following you) in fixed non-colliding indoor slots with `[E]` Talk prompts.
 - **Debug & Save/Load**: `F3` **`+Family`** button prepares a Small House, `5♥` resident, Promise Ring & Stew for 1-click testing. Full `playerFamily` state, `ownedHouseId`, `parentIds`, and `mentorshipFocus` persist in delta JSON Save/Load.
+
+## 12. Seasonal World Events & Village Festivals (`src/sim/festivals.ts`, `src/world/festivalRenderer.ts`, `src/ui/festivalUi.ts`)
+- **4 Peaceful Rotating Festivals** (automatic on season change, `240s` duration, zero passive stat debuffs):
+  - **Spring Blossom Fair** (*Merchant Flora*): `Blossom Cake`, turnip seeds, apple saplings, honey, poultices + 3 peaceful bounties.
+  - **Summer Solstice Market** (*Merchant Bramwell*): `Solstice Punch`, melon seeds, Highland Rod, Rowboat, silver ingots + 3 peaceful bounties.
+  - **Autumn Harvest Festival** (*Merchant Maren*): `Harvest Pie`, pumpkin seeds, pear saplings, spiced cider, cheese + 3 peaceful bounties.
+  - **Winter Frosttide Market** (*Merchant Torvald*): `Frosttide Loaf`, frostroot seeds, Frostroot Elixir, Highland crystals, gold ingots + 3 peaceful bounties.
+- **Festival Grounds & Rewards**: Genuine Clear-Sky Highland 40 `festival_stall`, 2 season-tinted `festival_banner` poles (dusk/night lantern glows), and traveling merchant (`[E]` opens `FestivalUi`). Offers limited stock purchases (Coins), **Seasonal Bounties** (Pack + Town Chests → Coins, XP, `+10♥` village cheer, bonus items), once-per-season **Celebrate Together** (`+8♥` + complimentary delicacy), clickable HUD festival pill, `M` map diamond marker, `F3` **`+Festival`** debug button, and Save/Load persistence (`world.festivals`).

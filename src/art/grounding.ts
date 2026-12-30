@@ -486,9 +486,10 @@ export function buildGroundShadowAsset(
     }
   }
 
-  // Deep Highland forest-slate shadow (#122020) keeps sunlit grass rich shaded pine and sand warm shaded earth
+  // Deep Highland forest-slate shadow (#122020) keeps sunlit grass rich shaded pine and sand warm shaded earth.
+  // Cast shadows are now projected live from real sprite silhouettes onto the unified GPU shadow buffer.
   const contactTexture = alphaBufferToShadowTexture(contactBuf, outW, outH, 16, 30, 28);
-  const castTexture = alphaBufferToShadowTexture(castBuf, outW, outH, 18, 32, 32);
+  const castTexture = Texture.EMPTY;
 
   return {
     contactTexture,

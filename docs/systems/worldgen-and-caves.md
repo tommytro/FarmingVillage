@@ -3,7 +3,7 @@
 > Part of *FarmingVillage* docs. See [game-design.md](../game-design.md) & [architecture.md](../architecture.md).
 
 ## 1. Seeded Procedural World Generation (`src/sim/worldGen.ts` + `src/sim/worldgen/*`)
-- **Deterministic Open Map**: Every new world starts from a shareable random or custom **`worldSeed`** + `WORLD_GEN_VERSION = 8` across selectable **Map Size Presets** (`Standard 180×180`, `Large 240×240`, `Huge 300×300`, viewport-streamed `800 × 800` chunks). Pure TypeScript (zero PixiJS/DOM), deterministic PRNG (`SeededRng`) + 2D value noise. Dynamic `TOWN_CENTER_TX`/`TY` (`setTownCenter`) and `OceanCoastSpec.worldCenterTx/Ty` scale cleanly across all 3 presets.
+- **Deterministic Open Map**: Every new world starts from a shareable random or custom **`worldSeed`** + `WORLD_GEN_VERSION = 9` across selectable **Map Size Presets** (`Standard 180×180`, `Large 240×240`, `Huge 300×300`, viewport-streamed `800 × 800` chunks) and 4 **World-Gen Tuning Sliders** (`Cave Density`, `Strongholds/Bandits`, `Lakes & Water`, `Wildlife & Orchards` — `Low / Normal / High` in `Menu [Esc]`). Pure TypeScript (zero PixiJS/DOM), deterministic PRNG (`SeededRng`) + 2D value noise. Dynamic `TOWN_CENTER_TX`/`TY` (`setTownCenter`) and `OceanCoastSpec.worldCenterTx/Ty` scale cleanly across all 3 presets.
 - **Distance-Ring & Guarantee Architecture**:
   1. **Center Safe Hub**: Forest Clearing Camp (Tent, Campfire, Bench, Supplies, Town Task Board, flat buildable meadow, and spring-fed Camp Pond) with guaranteed safe radius free of hostile spawns.
   2. **Procedural Water Bodies (`WaterBodySpec[]`)**: Variable multi-lobe organic shapes/sizes — guaranteed reachable Camp Pond plus outer woodland ponds and sprawling **Highland Lakes** (shallow bank + deep boat-ready basin) baked via `forest_water.png` + `forest_water_shore.png` swatches in `ForestTerrainStreamer`.
@@ -55,5 +55,15 @@
 - **Outer-Ring Ironfang Stronghold & World Boss**: Stone-walled bastion guarded by Knights, Crossbowmen, and the horned battleaxe **`Ironfang Warlord`** boss (`dread_warlord`, `260 HP`, `26 ATK`, `320 XP`), protecting the **Ironfang Reliquary Chest** (`knight_plate_armor`, rare seeds, orchard saplings, gold, crystals & honey).
 - **Wild Orchard Glades**: `2–4` sunlit fruit groves (plus starter camp-rim trees) bearing harvestable **Highland Apples** & **Golden Pears** (`[E]`, regrows `90s` paused in Winter, boosted by nearby beehives).
 
-## 5. Planned World-Gen Plug-Ins
-- Additional outer-ring faction strongholds, underground biomes/boss chambers, and seasonal world events.
+## 5. Cave Biomes, Dedicated Boss Chambers & Extra Outer-Ring Strongholds (`WORLD_GEN_VERSION = 9`)
+- **3 Underground Cave Biomes (`src/sim/caveGen.ts`, `src/world/caveScene.ts`)**: Guaranteed across worlds with `≥ 3` caves; purely visual/atmosphere grading with **zero passive debuffs**:
+  - **Fungal Grotto** (`mossy_grotto`): richer mossy floors, bioluminescent `cave_glow_shroom` clusters w/ teal additive glow, expanded Boss Chamber guarded by **Broodmother Spider** (`cave_broodmother`, vault holds **`Spiderfang Blade`** `22 ATK`).
+  - **Goblin Mine Warren** (`winding_mine`): warm ochre rock floor tint, `cave_mine_cart` props, expanded Boss Chamber guarded by **Goblin Warchief** (`goblin_warchief`, vault holds **`Warchief's Cleaver`** `25 ATK`).
+  - **Crystal Sanctum** (`crystal_cavern` / `abyssal_depths`): deep cobalt/slate stone floor, shimmering crystal shards, expanded Boss Chamber guarded by **Crystal Golem** (`crystal_golem`, vault holds **`Crystal Aegis Armor`** `+85 Max HP, 46% DEF`).
+- **2 Additional Outer-Ring Faction Strongholds (`src/sim/worldgen/exploration.ts`)**:
+  - **Briarwood Marauder Keep**: Timber palisade ranger citadel commanded by **Briar Captain** (`briar_captain`, ranged warbow boss) + archers & scouts; guards **`Briarwood Ranger Vault`** (**`Briar Longblade`** `23 ATK`, orchard saplings, melon seeds, honey, silver, hides).
+  - **Frostpeak Raider Bastion**: Alpine stone fortress held by **Frostpeak Champion** (`frostpeak_champion`, twin-bladed greataxe boss) + knights & crossbowmen; guards **`Frostpeak Raider Vault`** (**`Frostpeak Battleaxe`** `27 ATK`, frostroot seeds, gold/silver, crystals, Frostroot Elixir).
+- **World-Gen Tuning Sliders (`WorldGenTuning`)**: Persisted in `world.worldGenTuning` across Save/Load — `caveDensity` (`2–3` / `3–5` / `5–7`), `banditDensity` (`3–4` / `4–7` / `6–9` camps), `waterAbundance` (`0–1` / `1–2` / `2–3` outer lakes/ponds), `wildlifeAbundance` (pasture glades `2/3/4`, orchards, wild boar/wolf counts).
+
+## 6. Planned World-Gen Plug-Ins
+- Further regional landmarks, deep dungeon floors, and multi-stage exploration chains.

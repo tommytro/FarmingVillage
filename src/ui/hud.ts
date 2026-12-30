@@ -1,12 +1,13 @@
 import type { ZoomTier } from '../engine/camera';
 import type { Season } from '../engine/palette';
 import type { RaidHudSnapshot } from '../sim/raids';
-import type { TimePreset, WeatherKind } from '../world/environment';
+import type { DaySpeed, TimePreset, WeatherKind } from '../world/environment';
 
 export interface HudCallbacks {
   onSeasonChange: (season: Season) => void;
   onTimePreset: (preset: TimePreset) => void;
   onToggleAutoCycle: () => void;
+  onCycleSpeed: () => void;
   onWeatherChange: (weather: WeatherKind) => void;
   onZoomChange: (tier: ZoomTier) => void;
   onOpenSystemMenu: () => void;
@@ -15,6 +16,7 @@ export interface HudCallbacks {
   onOpenDiplomacy?: () => void;
   onOpenLivestock?: () => void;
   onOpenSkills?: () => void;
+  onOpenFestival?: () => void;
   onStartRaidNow?: () => void;
   onDebugDamage?: (amount: number) => void;
   onDebugGrantXp?: () => void;
@@ -30,12 +32,17 @@ export interface HudCallbacks {
   onDebugWarpTerrace?: () => void;
   onDebugWarpShrine?: () => void;
   onDebugWarpStronghold?: () => void;
+  onDebugWarpBriar?: () => void;
+  onDebugWarpFrost?: () => void;
+  onDebugWarpCave?: () => void;
+  onDebugStartFestival?: () => void;
 }
 
 export class PrototypeHud {
   private readonly root: HTMLElement;
   private readonly seasonButtons = new Map<Season, HTMLButtonElement>();
   private readonly timeButtons = new Map<TimePreset | 'auto', HTMLButtonElement>();
+  private speedButton!: HTMLButtonElement;
   private readonly weatherButtons = new Map<WeatherKind, HTMLButtonElement>();
   private readonly zoomButtons = new Map<ZoomTier, HTMLButtonElement>();
 
@@ -51,6 +58,7 @@ export class PrototypeHud {
   private readonly xpTextEl: HTMLElement;
   private readonly mountedPillEl: HTMLElement;
   private readonly familyPillEl: HTMLButtonElement;
+  private readonly festivalPillEl: HTMLButtonElement;
   private readonly healthAlertPillEl: HTMLButtonElement;
   private readonly debugHpStripEl: HTMLElement;
   private readonly raidBannerEl: HTMLElement;
@@ -309,6 +317,42 @@ export class PrototypeHud {
       strongBtn.blur();
       callbacks.onDebugWarpStronghold?.();
     });
+    const briarBtn = document.createElement('button');
+    briarBtn.type = 'button';
+    briarBtn.className = 'pixel-btn hud-dbg-btn';
+    briarBtn.textContent = 'TP Briar';
+    briarBtn.title = 'F3 Debug: Warp outside Briarwood Marauder Keep';
+    briarBtn.addEventListener('click', () => {
+      briarBtn.blur();
+      callbacks.onDebugWarpBriar?.();
+    });
+    const frostBtn = document.createElement('button');
+    frostBtn.type = 'button';
+    frostBtn.className = 'pixel-btn hud-dbg-btn';
+    frostBtn.textContent = 'TP Frost';
+    frostBtn.title = 'F3 Debug: Warp outside Frostpeak Raider Bastion';
+    frostBtn.addEventListener('click', () => {
+      frostBtn.blur();
+      callbacks.onDebugWarpFrost?.();
+    });
+    const caveBtn = document.createElement('button');
+    caveBtn.type = 'button';
+    caveBtn.className = 'pixel-btn hud-dbg-btn';
+    caveBtn.textContent = 'TP Cave';
+    caveBtn.title = 'F3 Debug: Warp outside the nearest procedural Cave Entrance';
+    caveBtn.addEventListener('click', () => {
+      caveBtn.blur();
+      callbacks.onDebugWarpCave?.();
+    });
+    const festBtn = document.createElement('button');
+    festBtn.type = 'button';
+    festBtn.className = 'pixel-btn hud-dbg-btn';
+    festBtn.textContent = '+Festival';
+    festBtn.title = 'F3 Debug: Start the current season’s Festival in town';
+    festBtn.addEventListener('click', () => {
+      festBtn.blur();
+      callbacks.onDebugStartFestival?.();
+    });
     this.debugHpStripEl.append(
       dmg25,
       faintBtn,
@@ -325,6 +369,10 @@ export class PrototypeHud {
       terraceBtn,
       shrineBtn,
       strongBtn,
+      briarBtn,
+      frostBtn,
+      caveBtn,
+      festBtn,
     );
     this.hpBarPanelEl.appendChild(this.debugHpStripEl);
 
@@ -360,6 +408,15 @@ export class PrototypeHud {
       callbacks.onOpenTownBoard?.();
     });
 
+    this.festivalPillEl = document.createElement('button');
+    this.festivalPillEl.type = 'button';
+    this.festivalPillEl.className = 'pixel-btn hud-festival-pill hidden';
+    this.festivalPillEl.title = 'Visit Active Seasonal Festival in Town';
+    this.festivalPillEl.addEventListener('click', () => {
+      this.festivalPillEl.blur();
+      callbacks.onOpenFestival?.();
+    });
+
     this.healthAlertPillEl = document.createElement('button');
     this.healthAlertPillEl.type = 'button';
     this.healthAlertPillEl.className = 'pixel-btn hud-health-alert-pill hidden';
@@ -368,7 +425,15 @@ export class PrototypeHud {
       callbacks.onOpenTownBoard?.();
     });
 
-    topLeftStack.append(titlePanel, this.hpBarPanelEl, xpPanel, this.mountedPillEl, this.familyPillEl, this.healthAlertPillEl);
+    topLeftStack.append(
+      titlePanel,
+      this.hpBarPanelEl,
+      xpPanel,
+      this.mountedPillEl,
+      this.familyPillEl,
+      this.festivalPillEl,
+      this.healthAlertPillEl,
+    );
 
     // Top-Right: Environment Controls (Season, Time, Weather, Zoom)
     const envPanel = document.createElement('div');
@@ -415,21 +480,34 @@ export class PrototypeHud {
         this.seasonButtons,
         callbacks.onSeasonChange,
       ),
-      makeGroup<TimePreset | 'auto'>(
-        'Time',
-        [
-          { id: 'dawn', text: 'Dawn' },
-          { id: 'day', text: 'Day' },
-          { id: 'dusk', text: 'Dusk' },
-          { id: 'night', text: 'Night' },
-          { id: 'auto', text: 'Cycle' },
-        ],
-        this.timeButtons,
-        (id) => {
-          if (id === 'auto') callbacks.onToggleAutoCycle();
-          else callbacks.onTimePreset(id);
-        },
-      ),
+      (() => {
+        const g = makeGroup<TimePreset | 'auto'>(
+          'Time',
+          [
+            { id: 'dawn', text: 'Dawn' },
+            { id: 'day', text: 'Day' },
+            { id: 'dusk', text: 'Dusk' },
+            { id: 'night', text: 'Night' },
+            { id: 'auto', text: 'Cycle' },
+          ],
+          this.timeButtons,
+          (id) => {
+            if (id === 'auto') callbacks.onToggleAutoCycle();
+            else callbacks.onTimePreset(id);
+          },
+        );
+        this.speedButton = document.createElement('button');
+        this.speedButton.className = 'pixel-btn active';
+        this.speedButton.type = 'button';
+        this.speedButton.textContent = '1×';
+        this.speedButton.title = 'Cycle day/night speed (1× / 4× / 16×)';
+        this.speedButton.addEventListener('click', () => {
+          this.speedButton.blur();
+          callbacks.onCycleSpeed();
+        });
+        g.querySelector('.btn-strip')?.appendChild(this.speedButton);
+        return g;
+      })(),
       makeGroup<WeatherKind>(
         'Weather',
         [
@@ -519,9 +597,13 @@ export class PrototypeHud {
     }
   }
 
-  setActiveTime(mode: TimePreset | 'auto'): void {
+  setActiveTime(mode: TimePreset | 'auto', daySpeed?: DaySpeed): void {
     for (const [k, btn] of this.timeButtons) {
       btn.classList.toggle('active', k === mode);
+    }
+    if (daySpeed !== undefined && this.speedButton) {
+      this.speedButton.textContent = `${daySpeed}×`;
+      this.speedButton.classList.toggle('active', mode === 'auto');
     }
   }
 
@@ -625,6 +707,20 @@ export class PrototypeHud {
     this.familyPillEl.classList.toggle('blessed', blessingSec > 0);
   }
 
+  updateFestivalStatus(name: string | null, timeRemainingSec: number): void {
+    if (!name || timeRemainingSec <= 0) {
+      this.festivalPillEl.classList.add('hidden');
+      return;
+    }
+    this.festivalPillEl.classList.remove('hidden');
+    const mins = Math.floor(Math.ceil(timeRemainingSec) / 60);
+    const secs = Math.ceil(timeRemainingSec) % 60;
+    const text = `✦ ${name} · ${mins}:${String(secs).padStart(2, '0')}`;
+    if (this.festivalPillEl.textContent !== text) {
+      this.festivalPillEl.textContent = text;
+    }
+  }
+
   updateVillageHealthAlert(sickCount: number, criticalCount: number): void {
     if (sickCount <= 0) {
       this.healthAlertPillEl.classList.add('hidden');
@@ -687,8 +783,10 @@ export class PrototypeHud {
     z: number,
     facing: string,
     animState: string,
+    isNight = false,
   ): void {
-    this.clockEl.innerHTML = `Clock <strong>${timeStr}</strong>`;
+    const icon = isNight ? '☾' : '☀';
+    this.clockEl.innerHTML = `${icon} <strong>${timeStr}</strong>`;
     this.posEl.innerHTML = `Tile <strong>${tx.toFixed(1)}, ${ty.toFixed(1)}</strong> · Elev <strong>${z.toFixed(1)}</strong> · <strong>${facing}</strong> · <strong>${animState}</strong>`;
   }
 }

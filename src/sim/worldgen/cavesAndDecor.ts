@@ -1,4 +1,4 @@
-import type { CaveTier } from '../caveGen';
+import { getCaveBiomeForTier, type CaveTier } from '../caveGen';
 import { buildCurvedRoad, compassLabelFromScreen, sampleProceduralWaterAt } from './math';
 import { isPropSpotClear, PROP_SPACING_RADIUS } from './spacing';
 import type { EnemySpawnSpec, PlacedSectorPoint, WorldGenContext, WorldPropKind } from './types';
@@ -41,16 +41,28 @@ export function generateResourceAndWildlifeZones(
     { cx: boarGladeB.tx, cy: boarGladeB.ty, rx: 3.8, ry: 3.8 },
   );
 
+  const wildCount = ctx.tuning.wildlifeAbundance;
   enemySpawns.push(
     { id: 'boar-west-1', kind: 'wild_boar', tx: timberGlade.tx, ty: timberGlade.ty - 0.5 },
     { id: 'boar-nw-1', kind: 'wild_boar', tx: boarHollow.tx, ty: boarHollow.ty },
-    { id: 'boar-nw-2', kind: 'wild_boar', tx: boarHollow.tx - 2.2, ty: boarHollow.ty + 2.4 },
-    { id: 'boar-sw-1', kind: 'wild_boar', tx: boarGladeB.tx, ty: boarGladeB.ty },
     { id: 'wolf-se-1', kind: 'highland_wolf', tx: wolfThicketA.tx, ty: wolfThicketA.ty },
     { id: 'wolf-south-1', kind: 'highland_wolf', tx: wolfThicketB.tx, ty: wolfThicketB.ty },
-    { id: 'wolf-south-2', kind: 'highland_wolf', tx: wolfThicketB.tx + 2.6, ty: wolfThicketB.ty + 1.8 },
-    { id: 'wolf-east-1', kind: 'highland_wolf', tx: ironRidge.tx + 0.5, ty: ironRidge.ty - 0.5 },
   );
+  if (wildCount !== 'low') {
+    enemySpawns.push(
+      { id: 'boar-nw-2', kind: 'wild_boar', tx: boarHollow.tx - 2.2, ty: boarHollow.ty + 2.4 },
+      { id: 'boar-sw-1', kind: 'wild_boar', tx: boarGladeB.tx, ty: boarGladeB.ty },
+      { id: 'wolf-south-2', kind: 'highland_wolf', tx: wolfThicketB.tx + 2.6, ty: wolfThicketB.ty + 1.8 },
+      { id: 'wolf-east-1', kind: 'highland_wolf', tx: ironRidge.tx + 0.5, ty: ironRidge.ty - 0.5 },
+    );
+  }
+  if (wildCount === 'high') {
+    enemySpawns.push(
+      { id: 'boar-sw-2', kind: 'wild_boar', tx: boarGladeB.tx + 2.4, ty: boarGladeB.ty - 1.6 },
+      { id: 'wolf-se-2', kind: 'highland_wolf', tx: wolfThicketA.tx - 2.2, ty: wolfThicketA.ty + 1.8 },
+      { id: 'boar-west-2', kind: 'wild_boar', tx: timberGlade.tx - 2.2, ty: timberGlade.ty + 1.6 },
+    );
+  }
 
   pois.push(
     {
@@ -123,7 +135,12 @@ export function generateCavesAndMountainRidges(ctx: WorldGenContext): void {
     pois,
   } = ctx;
 
-  const caveCount = rng.int(3, 5);
+  const caveCount =
+    ctx.tuning.caveDensity === 'low'
+      ? rng.int(2, 3)
+      : ctx.tuning.caveDensity === 'high'
+        ? rng.int(5, 7)
+        : rng.int(3, 5);
   const tierPool: readonly CaveTier[] = ['mossy_grotto', 'winding_mine', 'crystal_cavern', 'abyssal_depths'];
   const seamRolls: boolean[] = [];
 
@@ -135,7 +152,10 @@ export function generateCavesAndMountainRidges(ctx: WorldGenContext): void {
         ? rng.next() < 0.5
           ? 'abyssal_depths'
           : 'crystal_cavern'
-        : rng.pick(tierPool);
+        : ci === 2
+          ? 'winding_mine'
+          : rng.pick(tierPool);
+    const biome = getCaveBiomeForTier(tier);
     const propKind: 'caveEntranceMossy' | 'caveEntranceCrag' =
       tier === 'crystal_cavern' || tier === 'abyssal_depths'
         ? 'caveEntranceCrag'
@@ -154,7 +174,7 @@ export function generateCavesAndMountainRidges(ctx: WorldGenContext): void {
       0.42,
       isStarterGrotto ? 0.34 : 0.52,
       isStarterGrotto ? 0.5 : 0.84,
-      11.5,
+      13.5,
       false,
     );
     const caveId = `cave-${ci + 1}`;
@@ -250,6 +270,7 @@ export function generateCavesAndMountainRidges(ctx: WorldGenContext): void {
       id: caveId,
       name: caveName,
       tier,
+      biome,
       caveSeed: `${seed}:${caveId}`,
       propKind,
       tx: loc.tx,

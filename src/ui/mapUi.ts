@@ -20,6 +20,7 @@ import {
 import { isPlayerSpouseId } from '../sim/family';
 import { VILLAGER_TRAITS, type VillagerManager } from '../sim/villagers';
 import type { ExplorationManager } from '../sim/exploration';
+import type { FestivalManager } from '../sim/festivals';
 import {
   BIOME_DEFS,
   sampleBiomeAt,
@@ -48,6 +49,7 @@ export interface MapSnapshot {
   mapWidth?: number;
   terraces?: readonly ElevationTerraceSpec[];
   exploration?: ExplorationManager;
+  festivals?: FestivalManager;
   fortressOutlines: readonly FortressOutlineSpec[];
   sampleGroundAtWorld: (wx: number, wy: number) => GroundKind;
   trees: Array<{ tx: number; ty: number; isYoung: boolean }>;
@@ -1001,6 +1003,40 @@ export class MapUi {
           radius: 7,
           title: `${a.name} (${LIVESTOCK_DEFS[a.species].label})`,
           detail: `${a.assignment.replace('_', ' ')} · Tile ${Math.floor(a.tx)}, ${Math.floor(a.ty)}`,
+        });
+      }
+    }
+
+    // 7d. Active Seasonal Festival Grounds Marker
+    if (snap.festivals?.isActive) {
+      const fDef = snap.festivals.getActiveDef();
+      if (fDef) {
+        const fScr = tileToScreen(snap.festivals.stallTx, snap.festivals.stallTy, 0);
+        const fPt = this.worldToCanvas(fScr.x, fScr.y);
+        const fx = Math.round(fPt.x);
+        const fy = Math.round(fPt.y);
+        ctx.fillStyle = '#1E2024';
+        ctx.beginPath();
+        ctx.moveTo(fx, fy - 7);
+        ctx.lineTo(fx + 6, fy);
+        ctx.lineTo(fx, fy + 7);
+        ctx.lineTo(fx - 6, fy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#F6D878';
+        ctx.beginPath();
+        ctx.moveTo(fx, fy - 5);
+        ctx.lineTo(fx + 4, fy);
+        ctx.lineTo(fx, fy + 5);
+        ctx.lineTo(fx - 4, fy);
+        ctx.closePath();
+        ctx.fill();
+        this.hitTargets.push({
+          x: fx,
+          y: fy,
+          radius: 9,
+          title: fDef.name,
+          detail: `Merchant ${fDef.merchantName} · Visit the festival stall in town!`,
         });
       }
     }

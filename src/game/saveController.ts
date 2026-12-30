@@ -7,6 +7,7 @@ import type { DefenseCombatSystem } from '../sim/defenseCombat';
 import type { DiplomacyManager } from '../sim/diplomacy';
 import type { EnemyManager } from '../sim/enemies';
 import type { ExplorationManager } from '../sim/exploration';
+import type { FestivalManager } from '../sim/festivals';
 import type { FarmManager } from '../sim/farming';
 import type { FishingManager } from '../sim/fishing';
 import type { PlayerInventory } from '../sim/inventory';
@@ -21,6 +22,7 @@ import {
   generateWorldBlueprint,
   WORLD_GEN_VERSION,
   type GeneratedWorldBlueprint,
+  type WorldGenTuning,
   type WorldSizePreset,
 } from '../sim/worldGen';
 import type { WorldMapState } from '../sim/worldMapState';
@@ -71,6 +73,9 @@ export interface SaveControllerDeps {
   fishing: FishingManager;
   fishingRenderer: FishingRenderer;
   exploration?: ExplorationManager;
+  festivals?: FestivalManager;
+  festivalRenderer?: import('../world/festivalRenderer').FestivalRenderer;
+  festivalUi?: import('../ui/festivalUi').FestivalUi;
   raids: RaidManager;
   defenseCombat: DefenseCombatSystem;
   buildings: BuildingManager;
@@ -177,7 +182,9 @@ export function createSaveController(deps: SaveControllerDeps) {
         livestock: deps.livestock.serialize(),
         fishing: deps.fishing.serialize(),
         exploration: deps.exploration?.serialize(),
+        festivals: deps.festivals?.serialize(),
         worldSizePreset: currentBlueprint.sizePreset,
+        worldGenTuning: currentBlueprint.tuning,
         caves: deps.scenes.serializeAllCaves(),
       },
       buildings: deps.buildings.serialize(),
@@ -231,6 +238,7 @@ export function createSaveController(deps: SaveControllerDeps) {
     if (deps.villageUi.isOpen) deps.villageUi.close();
     if (deps.diplomacyUi.isOpen) deps.diplomacyUi.close();
     if (deps.livestockUi?.isOpen) deps.livestockUi.close();
+    if (deps.festivalUi?.isOpen) deps.festivalUi.close();
     if (deps.skillTreeUi?.isOpen) deps.skillTreeUi.close();
     deps.clearPreviewCaches();
 
@@ -240,7 +248,7 @@ export function createSaveController(deps: SaveControllerDeps) {
 
     deps.env.restoreState(data.environment.timeHours, data.environment.autoCycle, data.environment.weather);
     deps.hud()?.setActiveSeason(data.environment.season);
-    deps.hud()?.setActiveTime(deps.env.getClosestTimePreset());
+    deps.hud()?.setActiveTime(deps.env.getClosestTimePreset(), deps.env.daySpeed);
     deps.hud()?.setActiveWeather(deps.env.weather);
 
     const savedMapW = data.world.mapWidth ?? 56;
@@ -250,7 +258,7 @@ export function createSaveController(deps: SaveControllerDeps) {
 
     const loadedSeed = data.world.worldSeed ?? data.meta.worldSeed ?? 'HIGHLAND-CLASSIC';
     const loadedPreset: WorldSizePreset = data.world.worldSizePreset ?? 'standard';
-    const bp = generateWorldBlueprint(loadedSeed, loadedPreset);
+    const bp = generateWorldBlueprint(loadedSeed, loadedPreset, data.world.worldGenTuning);
     setTownCenter(bp.centerTx, bp.centerTy);
     deps.mapState.resize(bp.width, bp.height);
     deps.setCurrentBlueprint(bp);
@@ -377,6 +385,16 @@ export function createSaveController(deps: SaveControllerDeps) {
     deps.diplomacyRenderer.reattachToLayer(deps.world.objectLayer);
     deps.livestockRenderer.reattachToLayer(deps.world.objectLayer);
     deps.fishingRenderer.reattachToLayer(deps.world.objectLayer);
+    deps.festivalRenderer?.reattachToLayer(deps.world.objectLayer, deps.world.glowLayer);
+    if (deps.festivals) {
+      if (isLegacySmallMap || isPreProceduralSave) {
+        deps.festivals.startFestival(data.environment.season, bp.centerTx, bp.centerTy, (tx, ty) =>
+          deps.world.findSafeSpawnPosition(tx, ty),
+        );
+      } else {
+        deps.festivals.deserialize(data.world.festivals);
+      }
+    }
     deps.enemies.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));
     deps.villagers.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));
     deps.livestock.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));
@@ -491,7 +509,11 @@ export function createSaveController(deps: SaveControllerDeps) {
     }
   };
 
-  const resetToNewWorld = (customSeed?: string, sizePreset: WorldSizePreset = 'standard'): void => {
+  const resetToNewWorld = (
+    customSeed?: string,
+    sizePreset: WorldSizePreset = 'standard',
+    tuning?: WorldGenTuning,
+  ): void => {
     if (deps.isPlacementActive()) deps.exitPlacementMode();
     if (deps.storageUi.isOpen) deps.storageUi.close();
     if (deps.craftingUi.isOpen) deps.craftingUi.close();
@@ -499,18 +521,20 @@ export function createSaveController(deps: SaveControllerDeps) {
     if (deps.villageUi.isOpen) deps.villageUi.close();
     if (deps.diplomacyUi.isOpen) deps.diplomacyUi.close();
     if (deps.livestockUi?.isOpen) deps.livestockUi.close();
+    if (deps.festivalUi?.isOpen) deps.festivalUi.close();
     if (deps.skillTreeUi?.isOpen) deps.skillTreeUi.close();
     deps.clearPreviewCaches();
     deps.saveStorage.clearMostRecentPointer();
     deps.setTotalPlayTimeSec(0);
     deps.setAutoSaveTimer(0);
     deps.setCurrentSeason('summer');
-    deps.env.restoreState(12.5, false, 'clear');
+    deps.env.setDaySpeed(1);
+    deps.env.restoreState(9.5, true, 'clear');
     deps.hud()?.setActiveSeason('summer');
-    deps.hud()?.setActiveTime('day');
+    deps.hud()?.setActiveTime('auto', 1);
     deps.hud()?.setActiveWeather('clear');
 
-    const bp = generateWorldBlueprint(customSeed ?? createRandomWorldSeed(), sizePreset);
+    const bp = generateWorldBlueprint(customSeed ?? createRandomWorldSeed(), sizePreset, tuning);
     setTownCenter(bp.centerTx, bp.centerTy);
     deps.mapState.resize(bp.width, bp.height);
     deps.setCurrentBlueprint(bp);
@@ -546,6 +570,10 @@ export function createSaveController(deps: SaveControllerDeps) {
     deps.diplomacyRenderer.reattachToLayer(deps.world.objectLayer);
     deps.livestockRenderer.reattachToLayer(deps.world.objectLayer);
     deps.fishingRenderer.reattachToLayer(deps.world.objectLayer);
+    deps.festivalRenderer?.reattachToLayer(deps.world.objectLayer, deps.world.glowLayer);
+    deps.festivals?.startFestival('summer', bp.centerTx, bp.centerTy, (tx, ty) =>
+      deps.world.findSafeSpawnPosition(tx, ty),
+    );
     deps.enemies.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));
     deps.villagers.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));
     deps.livestock.sanitizePositions((tx, ty) => deps.world.findSafeSpawnPosition(tx, ty));

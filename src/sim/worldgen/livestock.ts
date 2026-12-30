@@ -66,14 +66,35 @@ function isClearOfWaterAndWalls(ctx: WorldGenContext, tx: number, ty: number): b
   return true;
 }
 
+const HIGH_ABUNDANCE_GLADE: PastureGladeDef = {
+  id: 'frontier_meadow_pasture',
+  nameSuffix: 'Highland Frontier Meadow',
+  description: 'Abundant highland glade where wild Horses, Cows, Sheep & Chickens graze together.',
+  angleOffset: Math.PI * 0.78,
+  minNormR: 0.42,
+  maxNormR: 0.74,
+  herd: [
+    { species: 'horse', dx: -1.6, dy: 0.5 },
+    { species: 'cow', dx: 1.5, dy: 0.8 },
+    { species: 'sheep', dx: 0.2, dy: -1.5 },
+    { species: 'chicken', dx: -0.9, dy: -0.7 },
+  ],
+};
+
 /**
- * Generates 3 deterministic Wild Pasture Glades per world seed with tameable farm animals,
- * pack donkeys, and highland horses — emitting dynamic `WorldPoiDef` markers for the `M` World Map.
+ * Generates deterministic Wild Pasture Glades per world seed (2 Low / 3 Normal / 4 High)
+ * with tameable farm animals, pack donkeys, and highland horses — emitting dynamic POIs.
  */
 export function generateWildLivestockGlades(ctx: WorldGenContext): void {
   const { baseRotation, placeInSector, meadowGlades, treeExclusionCircles, wildAnimalSpawns, pois } = ctx;
+  const activeGlades =
+    ctx.tuning.wildlifeAbundance === 'low'
+      ? PASTURE_GLADES.slice(0, 2)
+      : ctx.tuning.wildlifeAbundance === 'high'
+        ? [...PASTURE_GLADES, HIGH_ABUNDANCE_GLADE]
+        : PASTURE_GLADES;
 
-  for (const glade of PASTURE_GLADES) {
+  for (const glade of activeGlades) {
     const loc = placeInSector(
       baseRotation + glade.angleOffset,
       0.38,

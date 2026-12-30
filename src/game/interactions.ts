@@ -14,6 +14,7 @@ import {
 } from '../sim/buildings';
 import type { DiplomacyManager } from '../sim/diplomacy';
 import type { ExplorationManager } from '../sim/exploration';
+import type { FestivalManager } from '../sim/festivals';
 import { isCropSeedItem, WATERING_CAN_MAX_CHARGES, type FarmManager } from '../sim/farming';
 import { MAX_FISHING_CAST_RANGE, type FishingManager } from '../sim/fishing';
 import type { PlayerInventory } from '../sim/inventory';
@@ -54,6 +55,9 @@ export interface InteractionControllerDeps {
   livestock?: LivestockManager;
   fishing: FishingManager;
   exploration?: ExplorationManager;
+  festivals?: FestivalManager;
+  festivalRenderer?: import('../world/festivalRenderer').FestivalRenderer;
+  festivalUi?: { isOpen: boolean; open: () => void };
   pickups: PickupSystem;
   scenes: SceneController;
   inventoryUi: InventoryUi;
@@ -120,7 +124,8 @@ export function createInteractionController(deps: InteractionControllerDeps) {
       deps.saveMenuUi().isOpen ||
       deps.villageUi.isOpen ||
       deps.diplomacyUi.isOpen ||
-      deps.livestockUi?.isOpen
+      deps.livestockUi?.isOpen ||
+      deps.festivalUi?.isOpen
     ) {
       return;
     }
@@ -135,6 +140,10 @@ export function createInteractionController(deps: InteractionControllerDeps) {
       const nearPack = deps.world.findNearbyDroppedPack(deps.player.tx, deps.player.ty, deps.getDroppedPacks());
       if (nearPack) {
         deps.recoverDroppedPack(nearPack);
+        return;
+      }
+      if (deps.festivals && deps.festivalRenderer?.getInteractTarget(deps.festivals, deps.player.tx, deps.player.ty)) {
+        deps.festivalUi?.open();
         return;
       }
       const nearCaravan = deps.diplomacy.findNearbyCaravan(deps.player.tx, deps.player.ty);

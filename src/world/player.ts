@@ -1,5 +1,4 @@
 import { Container, Graphics, Sprite, Text } from 'pixi.js';
-import { buildGroundShadowAsset } from '../art/grounding';
 import {
   buildPlayerTextures,
   PLAYER_ANCHOR_X,
@@ -16,6 +15,7 @@ import { isoDepth, tileToScreen } from '../engine/iso';
 import { PALETTE } from '../engine/palette';
 import type { ShadowLightState } from './environment';
 import type { WalkableWorld } from './interiorScene';
+import { setSpriteShadowProfile } from './lightingSystem';
 
 interface PixelParticle {
   x: number;
@@ -103,28 +103,21 @@ export class Player {
     this.sprite = new Sprite(this.textures.idle.SE[0]);
     this.sprite.anchor.set(PLAYER_ANCHOR_X, PLAYER_ANCHOR_Y);
 
-    // Dynamic ground-projected hero cast shadow (lives on world.shadowLayer beneath all sprites!)
-    const sh = buildGroundShadowAsset(atlas.heroSE, 0.5, 58 / 64, {
-      mode: 'canopy',
-      sunDx: 0.42,
-      sunDy: 0.2,
-      maxCastHeight: 44,
-      trunkCx: 32,
-      trunkCy: 58,
-      trunkRx: 8,
-      trunkRy: 3.5,
+    // Legacy shadowSprite kept hidden for scene-graph compatibility; shadows are rendered live on GPU!
+    this.shadowSprite = new Sprite();
+    this.shadowSprite.visible = false;
+    setSpriteShadowProfile(this.sprite, {
+      kind: 'standard',
+      contactRx: 11,
+      contactRy: 5,
     });
-    this.shadowSprite = new Sprite(sh.castTexture);
-    this.shadowSprite.pivot.set(sh.pivotX, sh.pivotY);
 
     this.vfxLayer.addChild(this.particleGraphics);
     this.syncVisualPosition();
   }
 
-  updateShadowLight(state: ShadowLightState): void {
-    this.shadowSprite.skew.x = state.skewX;
-    this.shadowSprite.scale.y = state.scaleY;
-    this.shadowSprite.alpha = state.alpha * 0.88;
+  updateShadowLight(_state: ShadowLightState): void {
+    this.shadowSprite.visible = false;
   }
 
   get screenPos(): { x: number; y: number } {
@@ -856,8 +849,12 @@ export class Player {
     this.sprite.x = pos.x;
     this.sprite.y = pos.y + mountOffsetY;
     this.sprite.zIndex = isoDepth(this.tx, this.ty, this.z, this.mounted || this.boating ? 21 : 20);
-    this.shadowSprite.visible = !this.boating;
-    this.shadowSprite.x = pos.x;
-    this.shadowSprite.y = pos.y;
+    setSpriteShadowProfile(this.sprite, {
+      kind: this.boating ? 'none' : 'standard',
+      contactRx: this.mounted || this.boating ? 0 : 11,
+      contactRy: 5,
+      liftY: this.mounted ? 11 : 0,
+    });
+    this.shadowSprite.visible = false;
   }
 }

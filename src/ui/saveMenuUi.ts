@@ -1,5 +1,12 @@
 import type { SaveSlotId } from '../sim/saveSchema';
-import { createRandomWorldSeed, WORLD_SIZE_PRESETS, type WorldSizePreset } from '../sim/worldGen';
+import {
+  createRandomWorldSeed,
+  DEFAULT_WORLD_GEN_TUNING,
+  WORLD_SIZE_PRESETS,
+  type WorldGenDensity,
+  type WorldGenTuning,
+  type WorldSizePreset,
+} from '../sim/worldGen';
 import type { SlotSummary } from '../engine/saveStorage';
 
 export interface SaveMenuCallbacks {
@@ -11,7 +18,7 @@ export interface SaveMenuCallbacks {
   onDeleteSlot: (slotId: SaveSlotId) => void;
   onExportSlot: (slotId: SaveSlotId) => void;
   onImportJsonText: (jsonText: string) => void;
-  onNewWorld: (customSeed?: string, sizePreset?: WorldSizePreset) => void;
+  onNewWorld: (customSeed?: string, sizePreset?: WorldSizePreset, tuning?: WorldGenTuning) => void;
 }
 
 const SLOT_TITLES: Record<SaveSlotId, string> = {
@@ -58,6 +65,8 @@ export class SaveMenuUi {
   private readonly currentSeedEl: HTMLElement;
   private readonly seedInput: HTMLInputElement;
   private readonly sizeSelect: HTMLSelectElement;
+  private readonly tuningInputs: Record<keyof WorldGenTuning, HTMLInputElement>;
+  private readonly tuningLabels: Record<keyof WorldGenTuning, HTMLElement>;
   private readonly fileInput: HTMLInputElement;
   private readonly newWorldBtn: HTMLButtonElement;
   private confirmNewWorld = false;
@@ -139,7 +148,47 @@ export class SaveMenuUi {
     });
 
     seedControls.append(this.seedInput, this.sizeSelect, randomSeedBtn);
-    seedBar.append(curSeedWrap, seedControls);
+
+    const tuningGrid = document.createElement('div');
+    tuningGrid.className = 'save-tuning-grid';
+    const densityNames: readonly WorldGenDensity[] = ['low', 'normal', 'high'];
+    const tuningMeta: Array<{ key: keyof WorldGenTuning; label: string }> = [
+      { key: 'caveDensity', label: 'Caves' },
+      { key: 'banditDensity', label: 'Strongholds' },
+      { key: 'waterAbundance', label: 'Lakes/Water' },
+      { key: 'wildlifeAbundance', label: 'Wilds/Orchards' },
+    ];
+    this.tuningInputs = {} as Record<keyof WorldGenTuning, HTMLInputElement>;
+    this.tuningLabels = {} as Record<keyof WorldGenTuning, HTMLElement>;
+    for (const meta of tuningMeta) {
+      const wrap = document.createElement('div');
+      wrap.className = 'save-tuning-item';
+      const lbl = document.createElement('label');
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = meta.label;
+      const valSpan = document.createElement('span');
+      valSpan.textContent = 'Normal';
+      lbl.append(nameSpan, valSpan);
+
+      const slider = document.createElement('input');
+      slider.type = 'range';
+      slider.min = '0';
+      slider.max = '2';
+      slider.step = '1';
+      slider.value = '1';
+      slider.addEventListener('input', () => {
+        const d = densityNames[Number(slider.value)] ?? 'normal';
+        valSpan.textContent = d.charAt(0).toUpperCase() + d.slice(1);
+        this.confirmNewWorld = false;
+        this.newWorldBtn.textContent = 'Generate New World';
+      });
+      this.tuningInputs[meta.key] = slider;
+      this.tuningLabels[meta.key] = valSpan;
+      wrap.append(lbl, slider);
+      tuningGrid.appendChild(wrap);
+    }
+
+    seedBar.append(curSeedWrap, seedControls, tuningGrid);
 
     this.fileInput = document.createElement('input');
     this.fileInput.type = 'file';
@@ -174,6 +223,13 @@ export class SaveMenuUi {
     this.newWorldBtn.addEventListener('click', () => {
       const typed = this.seedInput.value.trim();
       const preset = (this.sizeSelect.value as WorldSizePreset) || 'standard';
+      const densityNames: readonly WorldGenDensity[] = ['low', 'normal', 'high'];
+      const tuning: WorldGenTuning = {
+        caveDensity: densityNames[Number(this.tuningInputs.caveDensity.value)] ?? DEFAULT_WORLD_GEN_TUNING.caveDensity,
+        banditDensity: densityNames[Number(this.tuningInputs.banditDensity.value)] ?? DEFAULT_WORLD_GEN_TUNING.banditDensity,
+        waterAbundance: densityNames[Number(this.tuningInputs.waterAbundance.value)] ?? DEFAULT_WORLD_GEN_TUNING.waterAbundance,
+        wildlifeAbundance: densityNames[Number(this.tuningInputs.wildlifeAbundance.value)] ?? DEFAULT_WORLD_GEN_TUNING.wildlifeAbundance,
+      };
       if (!this.confirmNewWorld) {
         this.confirmNewWorld = true;
         const pLbl = WORLD_SIZE_PRESETS[preset].label;
@@ -186,7 +242,7 @@ export class SaveMenuUi {
       this.newWorldBtn.textContent = 'Generate New World';
       this.seedInput.value = '';
       this.setOpen(false);
-      this.callbacks.onNewWorld(typed || undefined, preset);
+      this.callbacks.onNewWorld(typed || undefined, preset, tuning);
     });
 
     const footerHint = document.createElement('span');

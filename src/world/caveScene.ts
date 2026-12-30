@@ -1,6 +1,7 @@
 import { Container, Graphics, Sprite, Texture } from 'pixi.js';
 import { buildAnimatedFlameFrames } from '../art/entityAnimations';
 import { buildGroundShadowAsset } from '../art/grounding';
+import { setSpriteShadowProfile, type PointLightDesc, type SceneAmbientOverride } from './lightingSystem';
 import { buildSpriteTextureFromImage, type RawImageAtlas } from '../art/spriteLoader';
 import type { FacingDir } from '../art/playerSprites';
 import type { CameraBounds } from '../engine/camera';
@@ -8,6 +9,7 @@ import { isoDepth, screenToTile, tileToScreen } from '../engine/iso';
 import { PALETTE } from '../engine/palette';
 import { hash2D, PixelBuffer } from '../engine/pixelCanvas';
 import {
+  CAVE_BIOME_DEFS,
   sampleCaveFloorAt,
   type CaveBlueprint,
   type CaveChestSpec,
@@ -252,6 +254,7 @@ export class CaveScene implements WalkableWorld {
   readonly entrance: CaveEntranceSpec;
   readonly root = new Container();
   readonly groundLayer = new Container();
+  readonly shadowLayer = new Container();
   readonly objectLayer = new Container();
   readonly glowLayer = new Container();
   readonly cameraBounds: CameraBounds;
@@ -295,6 +298,7 @@ export class CaveScene implements WalkableWorld {
     }
 
     this.root.addChild(this.groundLayer);
+    this.root.addChild(this.shadowLayer);
     this.root.addChild(this.objectLayer);
 
     // 1. Bake clean unobstructed cutaway cavern floor slab with crisp slate bevel lip
@@ -321,6 +325,7 @@ export class CaveScene implements WalkableWorld {
     exitSpr.x = Math.round(this.exitPos.x);
     exitSpr.y = Math.round(this.exitPos.y);
     exitSpr.zIndex = isoDepth(blueprint.exitArchTx, blueprint.exitArchTy, 0, 10);
+    setSpriteShadowProfile(exitSpr, { kind: 'none', hasStaticContactAO: true });
     this.objectLayer.addChild(exitSpr);
 
     this.daylightGlow = new Sprite(buildDaylightExitGlow());
@@ -339,6 +344,7 @@ export class CaveScene implements WalkableWorld {
       const p = tileToScreen(t.tx, t.ty, 0);
       const spr = new Sprite(this.torchFrames[0]);
       spr.anchor.set(0.5, 0.92);
+      setSpriteShadowProfile(spr, { kind: 'standard', contactRx: 9, contactRy: 4 });
       spr.x = Math.round(p.x);
       spr.y = Math.round(p.y);
       spr.zIndex = isoDepth(t.tx, t.ty, 0, 18);
@@ -401,10 +407,11 @@ export class CaveScene implements WalkableWorld {
       shSpr.pivot.set(sh.pivotX, sh.pivotY);
       shSpr.x = Math.round(p.x);
       shSpr.y = Math.round(p.y);
-      this.groundLayer.addChild(shSpr);
+      this.shadowLayer.addChild(shSpr);
 
       const spr = new Sprite(oreTextures[spec.kind]);
       spr.anchor.set(0.5, 0.92);
+      setSpriteShadowProfile(spr, { kind: 'standard', hasStaticContactAO: true, heightScale: 0.85 });
       spr.x = Math.round(p.x);
       spr.y = Math.round(p.y);
       spr.zIndex = isoDepth(spec.tx, spec.ty, 0, 14);
@@ -444,11 +451,12 @@ export class CaveScene implements WalkableWorld {
       shSpr.pivot.set(sh.pivotX, sh.pivotY);
       shSpr.x = Math.round(p.x);
       shSpr.y = Math.round(p.y);
-      this.groundLayer.addChild(shSpr);
+      this.shadowLayer.addChild(shSpr);
 
       const spr = new Sprite(oreTextures[seam.kind]);
       spr.anchor.set(0.5, 0.92);
       spr.scale.set(1.18, 1.18);
+      setSpriteShadowProfile(spr, { kind: 'standard', hasStaticContactAO: true, heightScale: 0.9 });
       spr.x = Math.round(p.x);
       spr.y = Math.round(p.y);
       spr.zIndex = isoDepth(seam.tx, seam.ty, 0, 15);
@@ -500,6 +508,8 @@ export class CaveScene implements WalkableWorld {
       cave_fern: buildSpriteTextureFromImage(atlas.fernFlowers, { groundContactAO: true }),
       cave_rubble: buildSpriteTextureFromImage(atlas.boulderCluster, { groundContactAO: true }),
       cave_crystal_shard: buildSpriteTextureFromImage(atlas.crystalNode, { groundContactAO: true }),
+      cave_glow_shroom: buildSpriteTextureFromImage(atlas.caveGlowShroom, { groundContactAO: true }),
+      cave_mine_cart: buildSpriteTextureFromImage(atlas.caveMineCart, { groundContactAO: true }),
     };
     const shardGlowTex = buildTorchGlow(34);
     for (const sc of blueprint.scenery ?? []) {
@@ -511,17 +521,23 @@ export class CaveScene implements WalkableWorld {
       spr.y = Math.round(p.y);
       if (sc.kind === 'cave_fern') spr.tint = 0xbfd4c8;
       else if (sc.kind === 'cave_rubble') spr.tint = 0xa8aeb4;
-      spr.zIndex = isoDepth(sc.tx, sc.ty, 0, 8);
+      setSpriteShadowProfile(
+        spr,
+        sc.kind === 'cave_rubble'
+          ? { kind: 'none', hasStaticContactAO: true }
+          : { kind: 'standard', contactRx: sc.kind === 'cave_mine_cart' ? 14 : 7, contactRy: sc.kind === 'cave_mine_cart' ? 6.5 : 3.2 },
+      );
+      spr.zIndex = isoDepth(sc.tx, sc.ty, 0, sc.kind === 'cave_mine_cart' ? 12 : 8);
       this.objectLayer.addChild(spr);
 
-      if (sc.kind === 'cave_crystal_shard') {
+      if (sc.kind === 'cave_crystal_shard' || sc.kind === 'cave_glow_shroom') {
         const g = new Sprite(shardGlowTex);
         g.anchor.set(0.5, 0.5);
-        g.tint = 0x92c8c8;
+        g.tint = sc.kind === 'cave_glow_shroom' ? 0x6fd8c4 : 0x92c8c8;
         g.blendMode = 'add';
         g.x = Math.round(p.x);
-        g.y = Math.round(p.y - 9);
-        g.alpha = 0.42;
+        g.y = Math.round(p.y - (sc.kind === 'cave_glow_shroom' ? 11 : 9));
+        g.alpha = sc.kind === 'cave_glow_shroom' ? 0.52 : 0.42;
         this.glowLayer.addChild(g);
       }
     }
@@ -562,6 +578,7 @@ export class CaveScene implements WalkableWorld {
       const frames = critterTex[kind];
       const spr = new Sprite(frames[0]);
       spr.anchor.set(0.5, kind === 'glowmoth' ? 0.5 : 0.85);
+      setSpriteShadowProfile(spr, { kind: 'none', hasStaticContactAO: true });
       const p = tileToScreen(spot.tx, spot.ty, 0);
       spr.x = Math.round(p.x);
       spr.y = Math.round(p.y - (kind === 'glowmoth' ? 14 : 0));
@@ -674,8 +691,10 @@ export class CaveScene implements WalkableWorld {
     const d = out.data;
     const mask = new Uint8Array(w * h);
     const depthBuf = new Uint8Array(w * h);
-    const isMossyTier = bp.entrance.tier === 'mossy_grotto' || bp.entrance.tier === 'winding_mine';
-    const mossThreshold = isMossyTier ? 0.56 : 0.66;
+    const isMossyTier = bp.biome === 'fungal_grotto';
+    const isWarrenTier = bp.biome === 'goblin_warren';
+    const isCrystalTier = bp.biome === 'crystal_sanctum';
+    const mossThreshold = isMossyTier ? 0.5 : isWarrenTier ? 0.68 : 0.72;
 
     // Pass 1: Continuous organic floor pixels + smooth fBM moss blending + rim shading
     for (let py = 0; py < h; py++) {
@@ -720,6 +739,21 @@ export class CaveScene implements WalkableWorld {
           r = Math.min(255, r + 6);
           g = Math.min(255, g + 6);
           b = Math.min(255, b + 5);
+        }
+
+        // Subtle biome floor color grading (purely atmospheric, zero gameplay penalties!)
+        if (isMossyTier) {
+          r = Math.max(0, r - 6);
+          g = Math.min(255, g + 6);
+          b = Math.min(255, b + 4);
+        } else if (isWarrenTier) {
+          r = Math.min(255, r + 10);
+          g = Math.min(255, g + 3);
+          b = Math.max(0, b - 8);
+        } else if (isCrystalTier) {
+          r = Math.max(0, r - 8);
+          g = Math.min(255, g + 2);
+          b = Math.min(255, b + 12);
         }
 
         const oi = mIdx * 4;
@@ -1523,15 +1557,15 @@ export class CaveScene implements WalkableWorld {
       this.pickups.update(dt, playerTx, playerTy, inventory, onCollected);
     }
 
-    this.daylightGlow.alpha = 0.65 + Math.sin(timeSec * 0.9) * 0.06;
+    this.daylightGlow.alpha = 0.34 + Math.sin(timeSec * 0.9) * 0.04;
     for (const tv of this.torchVisuals) {
       const flicker = 0.88 + Math.sin(timeSec * 8.4 + tv.phase) * 0.08 + Math.sin(timeSec * 15.2 + tv.phase) * 0.04;
-      tv.glow.alpha = 0.72 * flicker;
+      tv.glow.alpha = 0.36 * flicker;
       const fIdx = Math.floor(timeSec * 7.5 + tv.phase) % this.torchFrames.length;
       if (tv.sprite.texture !== this.torchFrames[fIdx]) tv.sprite.texture = this.torchFrames[fIdx];
     }
     if (this.seamGlow) {
-      const pulse = 0.55 + Math.sin(timeSec * 2.8) * 0.2;
+      const pulse = 0.3 + Math.sin(timeSec * 2.8) * 0.1;
       this.seamGlow.alpha = this.seamClaimed ? pulse * 1.1 : pulse;
       this.seamGlow.tint = this.seamClaimed ? 0x62f28a : 0xf6d878;
     }
@@ -1613,13 +1647,14 @@ export class CaveScene implements WalkableWorld {
 
     this.overlayGfx.clear();
 
-    // Sunlit drifting dust motes near Daylight Exit Arch
+    // Sunlit drifting dust motes / biome spores near Daylight Exit Arch
+    const dustColor = CAVE_BIOME_DEFS[this.blueprint.biome].dustHex;
     for (const m of this.dustMotes) {
       const mx = Math.round(this.exitPos.x + m.offsetX + Math.sin(timeSec * m.speed + m.phase) * 9);
       const my = Math.round(this.exitPos.y + m.offsetY + Math.cos(timeSec * m.speed * 0.7 + m.phase) * 5);
       this.overlayGfx.rect(mx, my, 1, 1).fill({
-        color: PALETTE.ivory,
-        alpha: 0.28 + Math.sin(timeSec * 1.9 + m.phase) * 0.16,
+        color: dustColor,
+        alpha: 0.34 + Math.sin(timeSec * 1.9 + m.phase) * 0.16,
       });
     }
     // Tiny rising amber embers above standing cavern torches
@@ -1726,6 +1761,60 @@ export class CaveScene implements WalkableWorld {
     }
 
     return strikes;
+  }
+
+  getBiomeAmbient(): SceneAmbientOverride {
+    const biome = this.entrance.biome ?? 'fungal_grotto';
+    if (biome === 'crystal_sanctum') {
+      return { ambientRgb: [0.24, 0.32, 0.46], shadowColor: 0x0e1828, shadowAlpha: 0.45, penumbra: 0.42 };
+    }
+    if (biome === 'goblin_warren') {
+      return { ambientRgb: [0.28, 0.24, 0.26], shadowColor: 0x161218, shadowAlpha: 0.45, penumbra: 0.42 };
+    }
+    return { ambientRgb: [0.24, 0.29, 0.34], shadowColor: 0x101820, shadowAlpha: 0.45, penumbra: 0.42 };
+  }
+
+  collectPointLights(out: PointLightDesc[], timeSec: number, exteriorDaylight: number): void {
+    const dayCol = exteriorDaylight > 0.2 ? 0xdbeeff : 0x6b84b8;
+    out.push({
+      x: this.exitPos.x,
+      y: this.exitPos.y - 16,
+      radius: 145,
+      color: dayCol,
+      intensity: 0.36 + exteriorDaylight * 0.66,
+    });
+    for (const tv of this.torchVisuals) {
+      const flick = 0.9 + Math.sin(timeSec * 8.4 + tv.phase) * 0.07 + Math.sin(timeSec * 15.2 + tv.phase) * 0.03;
+      out.push({
+        x: tv.sprite.x,
+        y: tv.sprite.y - 20,
+        radius: 138 * (0.94 + flick * 0.06),
+        color: 0xffaa52,
+        intensity: 0.92 * flick,
+      });
+    }
+    if (this.seamVisual && this.seamGlow) {
+      const pulse = 0.85 + Math.sin(timeSec * 2.8) * 0.15;
+      out.push({
+        x: this.seamVisual.sprite.x,
+        y: this.seamVisual.sprite.y - 14,
+        radius: 112,
+        color: this.seamClaimed ? 0x62f28a : 0xf6d878,
+        intensity: 0.72 * pulse,
+      });
+    }
+    for (const cr of this.critters) {
+      if (cr.kind === 'glowmoth') {
+        out.push({
+          x: cr.sprite.x,
+          y: cr.sprite.y,
+          radius: 42,
+          color: 0x92d8d8,
+          intensity: 0.42,
+          squashY: 0.9,
+        });
+      }
+    }
   }
 
   serializeState(): CaveSaveState {

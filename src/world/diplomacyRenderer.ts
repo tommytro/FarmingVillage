@@ -12,6 +12,7 @@ import { isoDepth, tileToScreen } from '../engine/iso';
 import { PALETTE } from '../engine/palette';
 import type { DiplomacyManager, DiplomaticStance } from '../sim/diplomacy';
 import type { NeighborCitySpec } from '../sim/worldGen';
+import { setSpriteShadowProfile } from './lightingSystem';
 
 const STANCE_COLORS: Record<DiplomaticStance, number> = {
   allied: 0x62f28a,
@@ -120,6 +121,7 @@ export class DiplomacyRenderer {
       if (!spr) {
         spr = new Sprite(eSet.idle.SE[0]);
         spr.anchor.set(0.5, eSet.anchorY);
+        setSpriteShadowProfile(spr, { kind: 'standard', contactRx: 9.5, contactRy: 4.5 });
         this.hostLayer.addChild(spr);
         this.envoySprites.set(city.id, spr);
       }
@@ -191,6 +193,7 @@ export class DiplomacyRenderer {
         if (!spr) {
           spr = new Sprite(this.shipFrames.se[0]);
           spr.anchor.set(0.5, 0.72);
+          setSpriteShadowProfile(spr, { kind: 'standard', contactRx: 24, contactRy: 10 });
           this.hostLayer.addChild(spr);
           this.caravanSprites.set(c.id, spr);
         }
@@ -252,6 +255,7 @@ export class DiplomacyRenderer {
       if (!spr) {
         spr = new Sprite(dSet.idle.SE[0]);
         spr.anchor.set(0.5, dSet.anchorY);
+        setSpriteShadowProfile(spr, { kind: 'standard', contactRx: 9.5, contactRy: 4.5 });
         this.hostLayer.addChild(spr);
         this.caravanSprites.set(c.id, spr);
       }
@@ -292,6 +296,7 @@ export class DiplomacyRenderer {
       while (packList.length < wantPack.length) {
         const ps = new Sprite(this.livestockAnims.donkey.idle.SE[0]);
         ps.anchor.set(0.5, this.livestockAnims.donkey.anchorY);
+        setSpriteShadowProfile(ps, { kind: 'standard', contactRx: 11, contactRy: 5 });
         this.hostLayer.addChild(ps);
         packList.push(ps);
       }
@@ -330,6 +335,7 @@ export class DiplomacyRenderer {
       while (cartList.length < cartCount) {
         const cs = new Sprite(this.cartFrames[0]);
         cs.anchor.set(0.5, 0.8);
+        setSpriteShadowProfile(cs, { kind: 'standard', contactRx: 16, contactRy: 7 });
         this.hostLayer.addChild(cs);
         cartList.push(cs);
       }
@@ -387,6 +393,7 @@ export class DiplomacyRenderer {
       while (escList.length < escorts.length) {
         const es = new Sprite(this.textures.male.idle.SE[0]);
         es.anchor.set(0.5, this.textures.male.anchorY);
+        setSpriteShadowProfile(es, { kind: 'standard', contactRx: 9.5, contactRy: 4.5 });
         this.hostLayer.addChild(es);
         escList.push(es);
       }
@@ -455,6 +462,7 @@ export class DiplomacyRenderer {
       if (!spr) {
         spr = new Sprite(sSet.idle.SE[0]);
         spr.anchor.set(0.5, sSet.anchorY);
+        setSpriteShadowProfile(spr, { kind: 'standard', contactRx: 9.5, contactRy: 4.5 });
         this.hostLayer.addChild(spr);
         this.cityScoutSprites.set(sc.id, spr);
       }

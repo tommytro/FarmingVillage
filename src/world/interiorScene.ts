@@ -6,6 +6,7 @@ import type { CameraBounds } from '../engine/camera';
 import { isoDepth, tileToScreen } from '../engine/iso';
 import { PALETTE } from '../engine/palette';
 import { PixelBuffer } from '../engine/pixelCanvas';
+import { setSpriteShadowProfile, type PointLightDesc, type SceneAmbientOverride } from './lightingSystem';
 import type { VillagerGender, VillagerLifeStage } from '../sim/villagers';
 
 export interface InteriorResidentDisplay {
@@ -272,6 +273,7 @@ function buildInteriorWarmGlow(): Sprite {
 export class InteriorScene implements WalkableWorld {
   readonly def: InteriorRoomDef;
   readonly root = new Container();
+  readonly shadowLayer = new Container();
   readonly objectLayer = new Container();
   readonly glowLayer = new Container();
   readonly cameraBounds: CameraBounds;
@@ -317,6 +319,7 @@ export class InteriorScene implements WalkableWorld {
     }
 
     this.root.addChild(roomSprite);
+    this.root.addChild(this.shadowLayer);
     this.root.addChild(this.objectLayer);
     this.hearthFxGfx.zIndex = 999995;
     this.debugLayer.zIndex = 1000000;
@@ -387,6 +390,7 @@ export class InteriorScene implements WalkableWorld {
       if (!spr) {
         spr = new Sprite(animSet.idle.SE[0]);
         spr.anchor.set(0.5, animSet.anchorY);
+        setSpriteShadowProfile(spr, { kind: 'standard', contactRx: 9, contactRy: 4.2 });
         this.objectLayer.addChild(spr);
         this.residentVisuals.set(info.id, spr);
       }
@@ -470,14 +474,14 @@ export class InteriorScene implements WalkableWorld {
 
   update(emissiveStrength: number, timeSec: number, playerScreenX: number, playerScreenY: number): void {
     const flicker = 0.92 + Math.sin(timeSec * 5.2) * 0.05;
-    // Cozy warm interior tent glow when it's dusk/night outside
-    this.warmGlow.alpha = emissiveStrength * flicker * 0.85;
+    // Restrained post-multiply bloom accent (deferred lightmap carves the main cozy room glow!)
+    this.warmGlow.alpha = emissiveStrength * flicker * 0.38;
 
     // Flickering Small House fireplace hearth glow + rising 1px amber embers
     this.hearthFxGfx.clear();
     if (this.hearthGlow && this.hearthPos) {
       const hFlicker = 0.86 + Math.sin(timeSec * 9.5) * 0.08 + Math.sin(timeSec * 16.2) * 0.05;
-      this.hearthGlow.alpha = (0.48 + emissiveStrength * 0.42) * hFlicker;
+      this.hearthGlow.alpha = (0.24 + emissiveStrength * 0.22) * hFlicker;
       for (let i = 0; i < 4; i++) {
         const rise = (timeSec * 14 + i * 4.5) % 18;
         const ex = Math.round(this.hearthPos.x + Math.sin(timeSec * 5 + i * 1.7) * 5);
@@ -524,6 +528,53 @@ export class InteriorScene implements WalkableWorld {
       this.debugLayer
         .ellipse(playerScreenX, playerScreenY, 7, 3.5)
         .stroke({ color: 0x62f28a, width: 1, alpha: 1 });
+    }
+  }
+
+  getInteriorAmbient(emissiveStrength: number): SceneAmbientOverride {
+    const dim = emissiveStrength * 0.28;
+    return {
+      ambientRgb: [0.76 - dim, 0.72 - dim, 0.70 - dim * 0.8],
+      shadowColor: 0x221a1e,
+      shadowAlpha: 0.42,
+      penumbra: 0.45,
+    };
+  }
+
+  collectPointLights(
+    out: PointLightDesc[],
+    emissiveStrength: number,
+    timeSec: number,
+    exteriorAmbientHex: number,
+    exteriorDaylight: number,
+  ): void {
+    const flick = 0.92 + Math.sin(timeSec * 6.2) * 0.05;
+    out.push({
+      x: this.warmGlow.x,
+      y: this.warmGlow.y,
+      radius: 170,
+      color: 0xffc67c,
+      intensity: (0.22 + emissiveStrength * 0.56) * flick,
+    });
+    if (this.hearthPos) {
+      const hFlick = 0.88 + Math.sin(timeSec * 9.5) * 0.07 + Math.sin(timeSec * 16.2) * 0.05;
+      out.push({
+        x: this.hearthPos.x,
+        y: this.hearthPos.y + 8,
+        radius: 148 * (0.94 + hFlick * 0.06),
+        color: 0xff9f4e,
+        intensity: (0.58 + emissiveStrength * 0.38) * hFlick,
+      });
+    }
+    if (exteriorDaylight > 0.12) {
+      const doorPos = tileToScreen(this.def.spawnTx, this.def.spawnTy, 0);
+      out.push({
+        x: doorPos.x,
+        y: doorPos.y,
+        radius: 112,
+        color: exteriorAmbientHex,
+        intensity: exteriorDaylight * 0.42,
+      });
     }
   }
 

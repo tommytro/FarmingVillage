@@ -802,9 +802,7 @@ export function buildEnvTextures(atlas: RawImageAtlas, season: Season): EnvTextu
     buildSpriteTextureFromImage(atlas.cropFrostroot3, { groundContactAO: true }),
   ];
 
-  const droppedPack = buildSpriteTextureFromImage(atlas.droppedPack, {
-    shadow: { rx: 9, ry: 4, offsetX: 0, offsetY: -1, alpha: 0.36 },
-  });
+  const droppedPack = buildSpriteTextureFromImage(atlas.droppedPack);
 
   // Dedicated dual-layer 2.5D ground shadows (rigid Contact AO / under-object occlusion + unified 2:1 Sun Cast!)
   const shadows: Record<EnvPropKind, GroundShadowAsset> = {

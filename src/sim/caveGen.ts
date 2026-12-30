@@ -21,8 +21,72 @@ import type { ItemId } from './items';
  */
 
 export type CaveTier = 'mossy_grotto' | 'winding_mine' | 'crystal_cavern' | 'abyssal_depths';
+export type CaveBiomeId = 'fungal_grotto' | 'goblin_warren' | 'crystal_sanctum';
 export type CaveOreKind = 'ironOreNode' | 'silverOreNode' | 'goldOreNode' | 'crystalNode';
-export type CaveSceneryKind = 'cave_mushroom' | 'cave_fern' | 'cave_rubble' | 'cave_crystal_shard';
+export type CaveSceneryKind =
+  | 'cave_mushroom'
+  | 'cave_fern'
+  | 'cave_rubble'
+  | 'cave_crystal_shard'
+  | 'cave_glow_shroom'
+  | 'cave_mine_cart';
+
+export interface CaveBiomeDef {
+  readonly id: CaveBiomeId;
+  readonly name: string;
+  readonly bossKind: EnemyKind;
+  readonly bossName: string;
+  readonly signatureLoot: ItemId;
+  readonly dustHex: number;
+}
+
+export const CAVE_BIOME_DEFS: Record<CaveBiomeId, CaveBiomeDef> = {
+  fungal_grotto: {
+    id: 'fungal_grotto',
+    name: 'Fungal Grotto',
+    bossKind: 'cave_broodmother',
+    bossName: 'Broodmother Spider',
+    signatureLoot: 'spiderfang_blade',
+    dustHex: 0x92c8c8,
+  },
+  goblin_warren: {
+    id: 'goblin_warren',
+    name: 'Goblin Mine Warren',
+    bossKind: 'goblin_warchief',
+    bossName: 'Goblin Warchief',
+    signatureLoot: 'warchief_cleaver',
+    dustHex: 0xeab444,
+  },
+  crystal_sanctum: {
+    id: 'crystal_sanctum',
+    name: 'Crystal Sanctum',
+    bossKind: 'crystal_golem',
+    bossName: 'Crystal Golem',
+    signatureLoot: 'crystal_aegis_armor',
+    dustHex: 0xc2e6e6,
+  },
+};
+
+export function getCaveBiomeForTier(tier: CaveTier): CaveBiomeId {
+  switch (tier) {
+    case 'mossy_grotto':
+      return 'fungal_grotto';
+    case 'winding_mine':
+      return 'goblin_warren';
+    case 'crystal_cavern':
+    case 'abyssal_depths':
+      return 'crystal_sanctum';
+  }
+}
+
+export interface CaveBossChamberSpec {
+  readonly tx: number;
+  readonly ty: number;
+  readonly radius: number;
+  readonly biome: CaveBiomeId;
+  readonly bossKind: EnemyKind;
+  readonly bossName: string;
+}
 
 export interface CaveScenerySpec {
   readonly id: string;
@@ -47,6 +111,7 @@ export interface CaveEntranceSpec {
   readonly id: string;
   readonly name: string;
   readonly tier: CaveTier;
+  readonly biome?: CaveBiomeId;
   readonly caveSeed: string;
   readonly propKind: 'caveEntranceMossy' | 'caveEntranceCrag';
   /** Overworld tile position of the cave outcropping prop */
@@ -99,6 +164,8 @@ export interface CaveEnemySpawnSpec {
 
 export interface CaveBlueprint {
   readonly entrance: CaveEntranceSpec;
+  readonly biome: CaveBiomeId;
+  readonly bossChamber: CaveBossChamberSpec;
   readonly width: number;
   readonly height: number;
   /** Sub-tile resolution multiplier for `fieldGrid` (`2` => `0.5`-tile spacing) */
@@ -300,6 +367,8 @@ function seamInfoForKind(kind: CaveOreKind): { itemId: ItemId; label: string } {
 export function generateCaveBlueprint(entrance: CaveEntranceSpec): CaveBlueprint {
   const seedHash = hashString(entrance.caveSeed);
   const rng = new CaveRng(seedHash);
+  const biome: CaveBiomeId = entrance.biome ?? getCaveBiomeForTier(entrance.tier);
+  const biomeDef = CAVE_BIOME_DEFS[biome];
 
   const dims: Record<CaveTier, { w: number; h: number }> = {
     mossy_grotto: { w: 16, h: 14 },
@@ -452,6 +521,11 @@ export function generateCaveBlueprint(entrance: CaveEntranceSpec): CaveBlueprint
   addLobe(3.8, 3.1, 2.75, 2.45, rng.range(-0.25, 0.25));
   addLobe(3.0, 2.2, 1.55, 1.35, rng.range(-0.2, 0.2));
 
+  // Expand final chamber cleanly into a spacious dedicated Cave Boss Chamber!
+  const finalRoom = chambers[chambers.length - 1];
+  finalRoom.rx += 1.1;
+  finalRoom.ry += 1.0;
+
   // Add rotated multi-lobe organic chambers for all subsequent rooms
   for (let i = 1; i < chambers.length; i++) {
     const ch = chambers[i];
@@ -564,6 +638,15 @@ export function generateCaveBlueprint(entrance: CaveEntranceSpec): CaveBlueprint
   // Construct temporary blueprint view so we can evaluate post-noise `sampleCaveFloorAt`
   const tempBp: CaveBlueprint = {
     entrance,
+    biome,
+    bossChamber: {
+      tx: 0,
+      ty: 0,
+      radius: 4.5,
+      biome,
+      bossKind: biomeDef.bossKind,
+      bossName: biomeDef.bossName,
+    },
     width,
     height,
     fieldScale,
@@ -697,6 +780,7 @@ export function generateCaveBlueprint(entrance: CaveEntranceSpec): CaveBlueprint
       items:
         entrance.tier === 'abyssal_depths'
           ? [
+              [biomeDef.signatureLoot, 1],
               ['highland_crystal', 5],
               ['gold_ore', 10],
               ['silver_ore', 12],
@@ -705,6 +789,7 @@ export function generateCaveBlueprint(entrance: CaveEntranceSpec): CaveBlueprint
             ]
           : entrance.tier === 'crystal_cavern'
             ? [
+                [biomeDef.signatureLoot, 1],
                 ['highland_crystal', 3],
                 ['gold_ore', 6],
                 ['silver_ore', 8],
@@ -713,6 +798,7 @@ export function generateCaveBlueprint(entrance: CaveEntranceSpec): CaveBlueprint
               ]
             : entrance.tier === 'winding_mine'
               ? [
+                  [biomeDef.signatureLoot, 1],
                   ['highland_crystal', 1],
                   ['gold_ore', 4],
                   ['silver_ore', 6],
@@ -720,6 +806,7 @@ export function generateCaveBlueprint(entrance: CaveEntranceSpec): CaveBlueprint
                   ['roasted_meat', 3],
                 ]
               : [
+                  [biomeDef.signatureLoot, 1],
                   ['silver_ore', 5],
                   ['gold_ore', 2],
                   ['iron_ore', 6],
@@ -868,6 +955,29 @@ export function generateCaveBlueprint(entrance: CaveEntranceSpec): CaveBlueprint
 
   const monsterCandidates = rng.shuffle(candidates.filter((c) => isSpawnClear(c.tx, c.ty)));
   const enemySpawns: CaveEnemySpawnSpec[] = [];
+
+  // Place the biome's dedicated Cave Boss inside the spacious final Boss Chamber!
+  const bossRawTx = endChamber.x - 0.8;
+  const bossRawTy = endChamber.y + 1.1;
+  let bossPos = snapToInterior(bossRawTx, bossRawTy, 0.24, 0.6);
+  if (Math.hypot(bossPos.tx - spawnTx, bossPos.ty - spawnTy) < 5.5 || Math.hypot(bossPos.tx - mainChestPos.tx, bossPos.ty - mainChestPos.ty) < 1.6) {
+    bossPos = snapToInterior(endChamber.x + 1.1, endChamber.y + 0.9, 0.2, 0.45);
+  }
+  const bossChamber: CaveBossChamberSpec = {
+    tx: endChamber.x,
+    ty: endChamber.y,
+    radius: Math.max(endChamber.rx, endChamber.ry),
+    biome,
+    bossKind: biomeDef.bossKind,
+    bossName: biomeDef.bossName,
+  };
+  enemySpawns.push({
+    id: `${entrance.id}-boss-${biomeDef.bossKind}`,
+    kind: biomeDef.bossKind,
+    tx: bossPos.tx,
+    ty: bossPos.ty,
+  });
+
   for (const kind of monsterPool) {
     for (const c of monsterCandidates) {
       if (enemySpawns.some((e) => Math.hypot(c.tx - e.tx, c.ty - e.ty) < 1.9)) continue;
@@ -919,13 +1029,19 @@ export function generateCaveBlueprint(entrance: CaveEntranceSpec): CaveBlueprint
     let kind: CaveSceneryKind;
     let scale: number;
     const roll = rng.next();
-    if (c.distSpawn < 6.8 && roll < 0.42) {
+    if (biome === 'fungal_grotto' && roll < 0.36) {
+      kind = 'cave_glow_shroom';
+      scale = rng.range(0.75, 0.98);
+    } else if (biome === 'goblin_warren' && c.depth >= 0.16 && roll < 0.22 && !scenery.some((sc) => sc.kind === 'cave_mine_cart' && Math.hypot(c.tx - sc.tx, c.ty - sc.ty) < 4.5)) {
+      kind = 'cave_mine_cart';
+      scale = rng.range(0.84, 0.98);
+    } else if (c.distSpawn < 6.8 && roll < 0.42) {
       kind = 'cave_fern';
       scale = rng.range(0.58, 0.82);
-    } else if (allowCrystals && c.depth <= 0.34 && roll < 0.32) {
+    } else if ((allowCrystals || biome === 'crystal_sanctum') && c.depth <= 0.36 && roll < 0.44) {
       kind = 'cave_crystal_shard';
       scale = rng.range(0.36, 0.48);
-    } else if (c.depth <= 0.32 && roll < 0.58) {
+    } else if (c.depth <= 0.32 && roll < 0.62) {
       kind = 'cave_rubble';
       scale = rng.range(0.38, 0.56);
     } else {
@@ -944,6 +1060,8 @@ export function generateCaveBlueprint(entrance: CaveEntranceSpec): CaveBlueprint
 
   return {
     entrance,
+    biome,
+    bossChamber,
     width,
     height,
     fieldScale,

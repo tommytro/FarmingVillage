@@ -694,6 +694,67 @@ export const CRAFTING_RECIPES: readonly CraftingRecipe[] = [
     ],
     summary: 'Runeblade Monolith greatsword humming with ancient power (28 ATK!).',
   },
+  {
+    id: 'forge_spiderfang_blade',
+    station: 'forge',
+    outputItemId: 'spiderfang_blade',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'spider_silk', count: 4 },
+      { itemId: 'silver_ingot', count: 2 },
+      { itemId: 'slime_gel', count: 2 },
+    ],
+    summary: 'Serrated fang blade crafted from Fungal Grotto spoils (22 ATK).',
+  },
+  {
+    id: 'forge_warchief_cleaver',
+    station: 'forge',
+    outputItemId: 'warchief_cleaver',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'iron_ingot', count: 4 },
+      { itemId: 'gold_ingot', count: 2 },
+      { itemId: 'wild_hide', count: 2 },
+    ],
+    summary: 'Heavy notched iron cleaver matching the Goblin Warchief (25 ATK).',
+  },
+  {
+    id: 'forge_crystal_aegis_armor',
+    station: 'forge',
+    outputItemId: 'crystal_aegis_armor',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'highland_crystal', count: 4 },
+      { itemId: 'silver_ingot', count: 3 },
+      { itemId: 'iron_ingot', count: 4 },
+      { itemId: 'wild_hide', count: 2 },
+    ],
+    summary: 'Crystal-inlaid slate plate armor (+85 Max HP, 46% DEF).',
+  },
+  {
+    id: 'forge_briar_longblade',
+    station: 'forge',
+    outputItemId: 'briar_longblade',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'silver_ingot', count: 2 },
+      { itemId: 'iron_ingot', count: 2 },
+      { itemId: 'wild_hide', count: 3 },
+    ],
+    summary: 'Slender ranger longblade of the Briarwood Keep (23 ATK).',
+  },
+  {
+    id: 'forge_frostpeak_battleaxe',
+    station: 'forge',
+    outputItemId: 'frostpeak_battleaxe',
+    outputCount: 1,
+    ingredients: [
+      { itemId: 'gold_ingot', count: 2 },
+      { itemId: 'iron_ingot', count: 4 },
+      { itemId: 'winter_frostroot', count: 2 },
+    ],
+    summary: 'Alpine twin-bladed greataxe of Frostpeak Bastion (27 ATK).',
+  },
 ];
 
 export function getRecipesForStation(station: CraftingStationKind): CraftingRecipe[] {

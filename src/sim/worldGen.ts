@@ -26,6 +26,7 @@ import {
 import {
   DEFAULT_WORLD_HEIGHT,
   DEFAULT_WORLD_WIDTH,
+  normalizeWorldGenTuning,
   WORLD_GEN_VERSION,
   WORLD_SIZE_PRESETS,
   type BlueprintPropSpec,
@@ -47,6 +48,7 @@ import {
   type WaterBodySpec,
   type WildWaystoneSpec,
   type WorldGenContext,
+  type WorldGenTuning,
   type WorldRoadSegment,
   type WorldSizePreset,
 } from './worldgen/types';
@@ -68,7 +70,8 @@ export {
 export function generateWorldBlueprint(
   seedInput: string,
   widthOrPreset: number | WorldSizePreset = DEFAULT_WORLD_WIDTH,
-  heightArg = DEFAULT_WORLD_HEIGHT,
+  heightOrTuning: number | Partial<WorldGenTuning> = DEFAULT_WORLD_HEIGHT,
+  tuningArg?: Partial<WorldGenTuning>,
 ): GeneratedWorldBlueprint {
   const sizePreset: WorldSizePreset =
     typeof widthOrPreset === 'string'
@@ -80,7 +83,13 @@ export function generateWorldBlueprint(
           : 'standard';
   const presetCfg = WORLD_SIZE_PRESETS[sizePreset];
   const width = typeof widthOrPreset === 'string' ? presetCfg.width : widthOrPreset;
-  const height = typeof widthOrPreset === 'string' ? presetCfg.height : heightArg;
+  const height =
+    typeof widthOrPreset === 'string'
+      ? presetCfg.height
+      : typeof heightOrTuning === 'number'
+        ? heightOrTuning
+        : presetCfg.height;
+  const tuning = normalizeWorldGenTuning(typeof heightOrTuning === 'object' ? heightOrTuning : tuningArg);
 
   const seed = normalizeWorldSeed(seedInput);
   const seedHash = hashSeedString(seed);
@@ -219,11 +228,18 @@ export function generateWorldBlueprint(
     return { tx: bestTx, ty: bestTy, dxScr: scr.dxScr, dyScr: scr.dyScr };
   };
 
-  // 2. Outer-World Procedural Ponds & Highland Lakes
+  // 2. Outer-World Procedural Ponds & Highland Lakes (tuned by waterAbundance)
   const baseRotation = rng.range(0, Math.PI * 2);
   const lakeRoll = rng.next();
-  const spawnGreatLake = lakeRoll < 0.72;
-  const outerWaterCount = spawnGreatLake ? rng.int(1, 2) : rng.int(1, 2);
+  const greatLakeChance =
+    tuning.waterAbundance === 'low' ? 0.4 : tuning.waterAbundance === 'high' ? 0.92 : 0.72;
+  const spawnGreatLake = lakeRoll < greatLakeChance;
+  const outerWaterCount =
+    tuning.waterAbundance === 'low'
+      ? rng.int(0, 1)
+      : tuning.waterAbundance === 'high'
+        ? rng.int(2, 3)
+        : rng.int(1, 2);
 
   const pois: WorldPoiDef[] = [
     {
@@ -282,8 +298,13 @@ export function generateWorldBlueprint(
     });
   }
 
-  // 3. Bandit Camp Count & Shared Builder Context
-  const totalBanditCamps = rng.int(4, 7);
+  // 3. Bandit Camp Count & Shared Builder Context (tuned by banditDensity)
+  const totalBanditCamps =
+    tuning.banditDensity === 'low'
+      ? rng.int(3, 4)
+      : tuning.banditDensity === 'high'
+        ? rng.int(6, 9)
+        : rng.int(4, 7);
   const primaryIsStoneFort = rng.next() < 0.62;
   const hasSecondaryFort = totalBanditCamps >= 6 && rng.next() < 0.65;
   const secondaryIsStone = hasSecondaryFort && (!primaryIsStoneFort || rng.next() < 0.45);
@@ -340,6 +361,7 @@ export function generateWorldBlueprint(
     cx,
     cy,
     sizePreset,
+    tuning,
     rng,
     baseRotation,
     waterBodies,
@@ -408,6 +430,7 @@ export function generateWorldBlueprint(
     seedHash,
     genVersion: WORLD_GEN_VERSION,
     sizePreset,
+    tuning,
     width,
     height,
     centerTx: cx,

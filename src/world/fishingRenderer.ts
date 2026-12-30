@@ -3,6 +3,7 @@ import { buildSpriteTextureFromImage, type RawImageAtlas } from '../art/spriteLo
 import { isoDepth, tileToScreen } from '../engine/iso';
 import { PALETTE, type Season } from '../engine/palette';
 import type { FishingManager } from '../sim/fishing';
+import { setSpriteShadowProfile } from './lightingSystem';
 
 /**
  * Renders palette-locked Clear-Sky Highland 40 Rowboats, active water Fishing Ripple Spots,
@@ -19,12 +20,8 @@ export class FishingRenderer {
 
   constructor(atlas: RawImageAtlas, hostLayer: Container) {
     this.hostLayer = hostLayer;
-    this.boatTexSE = buildSpriteTextureFromImage(atlas.woodenRowboatSE, {
-      shadow: { rx: 18, ry: 7.5, offsetX: 0, offsetY: 2, alpha: 0.24 },
-    });
-    this.boatTexNE = buildSpriteTextureFromImage(atlas.woodenRowboatNE, {
-      shadow: { rx: 18, ry: 7.5, offsetX: 0, offsetY: 2, alpha: 0.24 },
-    });
+    this.boatTexSE = buildSpriteTextureFromImage(atlas.woodenRowboatSE);
+    this.boatTexNE = buildSpriteTextureFromImage(atlas.woodenRowboatNE);
     this.spotGfx.zIndex = -90000;
     this.lineGfx.zIndex = 999996;
     this.hostLayer.addChild(this.spotGfx);
@@ -102,6 +99,7 @@ export class FishingRenderer {
       if (!spr) {
         spr = new Sprite(this.boatTexSE);
         spr.anchor.set(0.5, 0.62);
+        setSpriteShadowProfile(spr, { kind: 'standard', contactRx: 16, contactRy: 7 });
         this.hostLayer.addChild(spr);
         this.boatSprites.set(b.id, spr);
       }

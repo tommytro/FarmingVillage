@@ -5,6 +5,7 @@ import { isoDepth, tileToScreen } from '../engine/iso';
 import { PALETTE } from '../engine/palette';
 import type { FriendlyProjectile } from '../sim/defenseCombat';
 import { ENEMY_DEFS, type EnemyInstance, type EnemyKind, type EnemyProjectile } from '../sim/enemies';
+import { setSpriteShadowProfile } from './lightingSystem';
 
 interface EnemyVisual {
   sprite: Sprite;
@@ -67,6 +68,8 @@ export class EnemyRenderer {
       if (!vis) {
         const spr = new Sprite(animSet.idle.SE[0]);
         spr.anchor.set(0.5, animSet.anchorY);
+        const rx = def.isBoss ? 17 : e.kind === 'cave_spider' || e.kind === 'wild_boar' || e.kind === 'highland_wolf' ? 12 : e.kind === 'cave_slime' ? 9 : 10;
+        setSpriteShadowProfile(spr, { kind: 'standard', contactRx: rx, contactRy: rx * 0.46 });
         this.hostLayer.addChild(spr);
         vis = { sprite: spr };
         this.visuals.set(e.id, vis);
@@ -119,21 +122,29 @@ export class EnemyRenderer {
 
       const headY = Math.round(
         pos.y -
-          (e.kind === 'dread_warlord'
-            ? 70
-            : e.kind === 'bandit_king'
-            ? 66
-            : e.kind === 'bandit_knight'
-              ? 56
-              : e.kind === 'cave_goblin'
-                ? 42
-                : e.kind === 'cave_spider'
-                  ? 30
-                  : e.kind === 'cave_slime'
-                    ? 28
-                    : e.kind === 'wild_boar' || e.kind === 'highland_wolf'
-                      ? 32
-                      : 46),
+          (e.kind === 'crystal_golem'
+            ? 76
+            : e.kind === 'frostpeak_champion'
+              ? 72
+              : e.kind === 'dread_warlord'
+                ? 70
+                : e.kind === 'bandit_king'
+                  ? 66
+                  : e.kind === 'goblin_warchief' || e.kind === 'briar_captain'
+                    ? 62
+                    : e.kind === 'bandit_knight'
+                      ? 56
+                      : e.kind === 'cave_broodmother'
+                        ? 48
+                        : e.kind === 'cave_goblin'
+                          ? 42
+                          : e.kind === 'cave_spider'
+                            ? 30
+                            : e.kind === 'cave_slime'
+                              ? 28
+                              : e.kind === 'wild_boar' || e.kind === 'highland_wolf'
+                                ? 32
+                                : 46),
       );
 
       // 1. Telegraphed Attack Windup Warning (`!` glint + expanding parry/dodge ring!)

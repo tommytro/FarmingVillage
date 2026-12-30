@@ -42,6 +42,70 @@ import { WorldNavGrid, type NavObstacleCircle, type NavPathOptions } from '../si
 import type { WorldMapState } from '../sim/worldMapState';
 import type { ShadowLightState } from './environment';
 import type { WalkableWorld } from './interiorScene';
+import {
+  getOrMeasureBuildingProfile,
+  setSpriteShadowProfile,
+  type PointLightDesc,
+} from './lightingSystem';
+
+const NO_SHADOW_KINDS = new Set<PropDef['kind']>([
+  'pavedRoad',
+  'pondLilyPads',
+  'spikeTrap',
+  'terraceRampSE',
+  'terraceRampSW',
+]);
+
+const WALL_SHADOW_KINDS = new Set<PropDef['kind']>([
+  'palisadeWall',
+  'banditGateClosed',
+  'banditGateOpen',
+  'stoneFortWall',
+  'stoneGateClosed',
+  'stoneGateOpen',
+]);
+
+const BUILDING_SHADOW_KINDS = new Set<PropDef['kind']>([
+  'campTent',
+  'largeTent',
+  'constructionScaffolding',
+  'smallHouse',
+  'smallHouseT2',
+  'timberLonghouse',
+  'timberLonghouseT2',
+  'watchtower',
+  'ballistaTower',
+  'blacksmithForge',
+  'infirmary',
+  'infirmaryT2',
+  'granary',
+  'chickenCoop',
+  'livestockBarn',
+  'livestockBarnT2',
+  'horseStable',
+  'caveEntranceMossy',
+  'caveEntranceCrag',
+  'mountainCragMossy',
+  'mountainCragSlate',
+  'lakeDock',
+  'lakeDockT2',
+]);
+
+function assignPropShadowProfile(spr: Sprite, kind: PropDef['kind']): void {
+  if (NO_SHADOW_KINDS.has(kind)) {
+    setSpriteShadowProfile(spr, { kind: 'none', hasStaticContactAO: true });
+    return;
+  }
+  if (WALL_SHADOW_KINDS.has(kind)) {
+    setSpriteShadowProfile(spr, getOrMeasureBuildingProfile(spr.texture, 'wall'));
+    return;
+  }
+  if (BUILDING_SHADOW_KINDS.has(kind)) {
+    setSpriteShadowProfile(spr, getOrMeasureBuildingProfile(spr.texture, 'building'));
+    return;
+  }
+  setSpriteShadowProfile(spr, { kind: 'standard', hasStaticContactAO: true });
+}
 import { classifyForestGroundAt, ForestTerrainStreamer } from './terrainBaker';
 import {
   findSafeDisembarkTile,
@@ -189,6 +253,7 @@ export class WorldMap implements WalkableWorld {
     if (!sp || sp.def.kind === 'waystoneActive') return;
     sp.def.kind = 'waystoneActive';
     sp.sprite.texture = this.envTextures.waystoneActive;
+    assignPropShadowProfile(sp.sprite, 'waystoneActive');
     if (!sp.glowSprite) {
       const g = new Sprite(this.envTextures.waystoneActiveGlow);
       g.anchor.set(sp.def.anchorX, sp.def.anchorY);
@@ -624,6 +689,7 @@ export class WorldMap implements WalkableWorld {
     fringe.x = fx;
     fringe.y = fy;
     fringe.zIndex = sp.sprite.zIndex + 2;
+    setSpriteShadowProfile(fringe, { kind: 'none', hasStaticContactAO: true });
     this.objectLayer.addChild(fringe);
     sp.grassFringeSprite = fringe;
     sp.fringeBaseX = fx;
@@ -700,7 +766,6 @@ export class WorldMap implements WalkableWorld {
     for (const sp of this.spawnedProps) {
       this.objectLayer.removeChild(sp.sprite);
       if (sp.contactShadowSprite) this.shadowLayer.removeChild(sp.contactShadowSprite);
-      if (sp.castShadowSprite) this.shadowLayer.removeChild(sp.castShadowSprite);
       if (sp.grassFringeSprite) {
         this.objectLayer.removeChild(sp.grassFringeSprite);
         sp.grassFringeSprite.destroy();
@@ -773,19 +838,11 @@ export class WorldMap implements WalkableWorld {
       spr.x = bx;
       spr.y = by;
       spr.zIndex = isoDepth(def.tx, def.ty, elevZ, def.depthBias ?? 0);
+      assignPropShadowProfile(spr, def.kind);
       this.objectLayer.addChild(spr);
 
-      // Dual-layer ground shadows on dedicated shadowLayer:
-      // 1) castShadowSprite (directional sun cast shadow — softens/shifts with Time of Day & Weather)
-      // 2) contactShadowSprite (rigid 1:1 bottom-contour Contact AO — NEVER skews or detaches from angled walls!)
+      // Static bottom-contour Contact AO only — directional cast shadows are projected live on GPU!
       const shAsset = this.envTextures.shadows[def.kind];
-      const castShadowSprite = new Sprite(shAsset.castTexture);
-      castShadowSprite.pivot.set(shAsset.pivotX, shAsset.pivotY);
-      if (def.flipX) castShadowSprite.scale.x = -1;
-      castShadowSprite.x = bx;
-      castShadowSprite.y = by;
-      this.shadowLayer.addChild(castShadowSprite);
-
       const contactShadowSprite = new Sprite(shAsset.contactTexture);
       contactShadowSprite.pivot.set(shAsset.pivotX, shAsset.pivotY);
       if (def.flipX) contactShadowSprite.scale.x = -1;
@@ -858,7 +915,6 @@ export class WorldMap implements WalkableWorld {
         def,
         sprite: spr,
         contactShadowSprite,
-        castShadowSprite,
         glowSprite,
         baseX: bx,
         baseY: by,
@@ -956,6 +1012,7 @@ export class WorldMap implements WalkableWorld {
         tuft.x = bx;
         tuft.y = by;
         tuft.zIndex = isoDepth(tx, ty, 0, 20);
+        setSpriteShadowProfile(tuft, { kind: 'none', hasStaticContactAO: true });
         this.objectLayer.addChild(tuft);
         this.meadowTufts.push({
           sprite: tuft,
@@ -1013,7 +1070,6 @@ export class WorldMap implements WalkableWorld {
     this.markNavDirty();
     this.objectLayer.removeChild(sp.sprite);
     if (sp.contactShadowSprite) this.shadowLayer.removeChild(sp.contactShadowSprite);
-    if (sp.castShadowSprite) this.shadowLayer.removeChild(sp.castShadowSprite);
     if (sp.grassFringeSprite) {
       this.objectLayer.removeChild(sp.grassFringeSprite);
       sp.grassFringeSprite.destroy();
@@ -1067,16 +1123,13 @@ export class WorldMap implements WalkableWorld {
       drops.push({ itemId: 'wild_berries', count: berryAmt });
       sp.def.kind = 'berryBushEmpty';
       sp.sprite.texture = this.envTextures.berryBushEmpty;
+      assignPropShadowProfile(sp.sprite, 'berryBushEmpty');
       sp.berryRegrowTimer = 45;
       sp.shakeTimer = 0.24;
       const sh = this.envTextures.shadows.berryBushEmpty;
       if (sp.contactShadowSprite) {
         sp.contactShadowSprite.texture = sh.contactTexture;
         sp.contactShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
-      }
-      if (sp.castShadowSprite) {
-        sp.castShadowSprite.texture = sh.castTexture;
-        sp.castShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
       }
       this.attachPropGrassFringe(sp, Math.round(sp.baseX * 3 + sp.baseY));
     } else if (kind === 'appleTree' || kind === 'pearTree') {
@@ -1170,7 +1223,6 @@ export class WorldMap implements WalkableWorld {
       this.syncPropCollider(sp);
       this.objectLayer.removeChild(sp.sprite);
       if (sp.contactShadowSprite) this.shadowLayer.removeChild(sp.contactShadowSprite);
-      if (sp.castShadowSprite) this.shadowLayer.removeChild(sp.castShadowSprite);
       if (sp.grassFringeSprite) {
         this.objectLayer.removeChild(sp.grassFringeSprite);
         sp.grassFringeSprite.destroy();
@@ -1283,18 +1335,13 @@ export class WorldMap implements WalkableWorld {
         sp.maxHp = 2;
         sp.hp = 2;
         this.syncPropCollider(sp);
+        assignPropShadowProfile(sp.sprite, sp.def.kind);
         const sh = this.envTextures.shadows.treeStump;
         if (sp.contactShadowSprite) {
           sp.contactShadowSprite.texture = sh.contactTexture;
           sp.contactShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
           sp.contactShadowSprite.x = sp.baseX;
           sp.contactShadowSprite.y = sp.baseY;
-        }
-        if (sp.castShadowSprite) {
-          sp.castShadowSprite.texture = sh.castTexture;
-          sp.castShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
-          sp.castShadowSprite.x = sp.baseX;
-          sp.castShadowSprite.y = sp.baseY;
         }
         this.attachPropGrassFringe(sp, Math.round(sp.baseX * 3 + sp.baseY));
       } else {
@@ -1674,6 +1721,10 @@ export class WorldMap implements WalkableWorld {
           vis.cropSprite.texture = cropTex;
         }
         vis.cropSprite.anchor.set(0.5, stage === 0 ? 0.62 : 0.86);
+        setSpriteShadowProfile(
+          vis.cropSprite,
+          stage === 0 ? { kind: 'none', hasStaticContactAO: true } : { kind: 'standard', contactRx: 7, contactRy: 3.5 },
+        );
         vis.isMature = stage >= 3;
       } else if (vis.cropSprite) {
         this.objectLayer.removeChild(vis.cropSprite);
@@ -1833,11 +1884,8 @@ export class WorldMap implements WalkableWorld {
     if (sp) {
       sp.def.kind = desiredKind;
       sp.sprite.texture = this.envTextures[desiredKind];
+      assignPropShadowProfile(sp.sprite, desiredKind);
       const shAsset = this.envTextures.shadows[desiredKind];
-      if (sp.castShadowSprite) {
-        sp.castShadowSprite.texture = shAsset.castTexture;
-        sp.castShadowSprite.pivot.set(shAsset.pivotX, shAsset.pivotY);
-      }
       if (sp.contactShadowSprite) {
         sp.contactShadowSprite.texture = shAsset.contactTexture;
         sp.contactShadowSprite.pivot.set(shAsset.pivotX, shAsset.pivotY);
@@ -1924,6 +1972,7 @@ export class WorldMap implements WalkableWorld {
       spr.x = bx;
       spr.y = by;
       spr.zIndex = isoDepth(pack.tx, pack.ty, 0, 16);
+      setSpriteShadowProfile(spr, { kind: 'standard', contactRx: 8, contactRy: 3.5 });
       this.objectLayer.addChild(spr);
       this.droppedPackVisuals.set(pack.id, {
         sprite: spr,
@@ -1977,15 +2026,10 @@ export class WorldMap implements WalkableWorld {
     spr.x = bx;
     spr.y = by;
     spr.zIndex = isoDepth(def.tx, def.ty, z, def.depthBias ?? 0);
+    assignPropShadowProfile(spr, kind);
     this.objectLayer.addChild(spr);
 
     const sh = this.envTextures.shadows[kind];
-    const castShadowSprite = new Sprite(sh.castTexture);
-    castShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
-    castShadowSprite.x = bx;
-    castShadowSprite.y = by;
-    this.shadowLayer.addChild(castShadowSprite);
-
     const contactShadowSprite = new Sprite(sh.contactTexture);
     contactShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
     contactShadowSprite.x = bx;
@@ -1996,7 +2040,6 @@ export class WorldMap implements WalkableWorld {
       def,
       sprite: spr,
       contactShadowSprite,
-      castShadowSprite,
       baseX: bx,
       baseY: by,
       colX: bx,
@@ -2039,15 +2082,10 @@ export class WorldMap implements WalkableWorld {
     spr.x = bx;
     spr.y = by;
     spr.zIndex = isoDepth(def.tx, def.ty, 0, def.depthBias ?? 0);
+    assignPropShadowProfile(spr, 'plantedSapling');
     this.objectLayer.addChild(spr);
 
     const sh = this.envTextures.shadows.plantedSapling;
-    const castShadowSprite = new Sprite(sh.castTexture);
-    castShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
-    castShadowSprite.x = bx;
-    castShadowSprite.y = by;
-    this.shadowLayer.addChild(castShadowSprite);
-
     const contactShadowSprite = new Sprite(sh.contactTexture);
     contactShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
     contactShadowSprite.x = bx;
@@ -2058,7 +2096,6 @@ export class WorldMap implements WalkableWorld {
       def,
       sprite: spr,
       contactShadowSprite,
-      castShadowSprite,
       baseX: bx,
       baseY: by,
       colX: bx,
@@ -2112,17 +2149,12 @@ export class WorldMap implements WalkableWorld {
     }
 
     const sh = this.envTextures.shadows[sp.def.kind];
+    assignPropShadowProfile(sp.sprite, sp.def.kind);
     if (sp.contactShadowSprite) {
       sp.contactShadowSprite.texture = sh.contactTexture;
       sp.contactShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
       sp.contactShadowSprite.x = sp.baseX;
       sp.contactShadowSprite.y = sp.baseY;
-    }
-    if (sp.castShadowSprite) {
-      sp.castShadowSprite.texture = sh.castTexture;
-      sp.castShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
-      sp.castShadowSprite.x = sp.baseX;
-      sp.castShadowSprite.y = sp.baseY;
     }
     this.syncPropCollider(sp);
     if (sp.colRy > 0) {
@@ -2149,7 +2181,6 @@ export class WorldMap implements WalkableWorld {
         this.removedPropIds.add(sp.def.id);
         this.objectLayer.removeChild(sp.sprite);
         if (sp.contactShadowSprite) this.shadowLayer.removeChild(sp.contactShadowSprite);
-        if (sp.castShadowSprite) this.shadowLayer.removeChild(sp.castShadowSprite);
       }
     }
     for (let i = this.meadowTufts.length - 1; i >= 0; i--) {
@@ -2201,7 +2232,6 @@ export class WorldMap implements WalkableWorld {
       sp.removed = true;
       this.objectLayer.removeChild(sp.sprite);
       if (sp.contactShadowSprite) this.shadowLayer.removeChild(sp.contactShadowSprite);
-      if (sp.castShadowSprite) this.shadowLayer.removeChild(sp.castShadowSprite);
       if (sp.glowSprite) this.glowLayer.removeChild(sp.glowSprite);
       if (sp.grassFringeSprite) {
         this.objectLayer.removeChild(sp.grassFringeSprite);
@@ -2296,16 +2326,10 @@ export class WorldMap implements WalkableWorld {
     const by = Math.round(pos.y);
     spr.x = bx;
     spr.y = by;
+    assignPropShadowProfile(spr, def.kind);
     this.objectLayer.addChild(spr);
 
     const sh = this.envTextures.shadows[def.kind];
-    const castShadowSprite = new Sprite(sh.castTexture);
-    castShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
-    if (def.flipX) castShadowSprite.scale.x = -1;
-    castShadowSprite.x = bx;
-    castShadowSprite.y = by;
-    this.shadowLayer.addChild(castShadowSprite);
-
     const contactShadowSprite = new Sprite(sh.contactTexture);
     contactShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
     if (def.flipX) contactShadowSprite.scale.x = -1;
@@ -2317,7 +2341,6 @@ export class WorldMap implements WalkableWorld {
       def,
       sprite: spr,
       contactShadowSprite,
-      castShadowSprite,
       baseX: bx,
       baseY: by,
       colX: bx,
@@ -2434,7 +2457,6 @@ export class WorldMap implements WalkableWorld {
         existing.removed = true;
         this.objectLayer.removeChild(existing.sprite);
         if (existing.contactShadowSprite) this.shadowLayer.removeChild(existing.contactShadowSprite);
-        if (existing.castShadowSprite) this.shadowLayer.removeChild(existing.castShadowSprite);
         if (existing.glowSprite) this.glowLayer.removeChild(existing.glowSprite);
         if (existing.grassFringeSprite) {
           this.objectLayer.removeChild(existing.grassFringeSprite);
@@ -2716,19 +2738,13 @@ export class WorldMap implements WalkableWorld {
       }
 
       const sh = this.envTextures.shadows[desiredKind];
+      assignPropShadowProfile(sp.sprite, desiredKind);
       if (sp.contactShadowSprite) {
         sp.contactShadowSprite.texture = sh.contactTexture;
         sp.contactShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
         sp.contactShadowSprite.scale.x = wantFlipX ? -1 : 1;
         sp.contactShadowSprite.x = sp.baseX;
         sp.contactShadowSprite.y = sp.baseY;
-      }
-      if (sp.castShadowSprite) {
-        sp.castShadowSprite.texture = sh.castTexture;
-        sp.castShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
-        sp.castShadowSprite.scale.x = wantFlipX ? -1 : 1;
-        sp.castShadowSprite.x = sp.baseX;
-        sp.castShadowSprite.y = sp.baseY;
       }
 
       this.syncPropCollider(sp);
@@ -2772,7 +2788,6 @@ export class WorldMap implements WalkableWorld {
           : diplomacy.isCartPhysicallyAway(inst.id);
       sp.sprite.alpha = inUse ? 0.28 : 1;
       if (sp.contactShadowSprite) sp.contactShadowSprite.alpha = inUse ? 0.25 : 1;
-      if (sp.castShadowSprite) sp.castShadowSprite.alpha = inUse ? 0.2 : 1;
     }
   }
 
@@ -2958,7 +2973,15 @@ export class WorldMap implements WalkableWorld {
     shadowState: ShadowLightState,
     playerScreenX: number,
     playerScreenY: number,
+    camX = playerScreenX,
+    camY = playerScreenY,
+    viewW = 640,
+    viewH = 360,
   ): void {
+    const cullCenterX = camX;
+    const cullCenterY = camY;
+    const cullHalfW = viewW * 0.5 + 220;
+    const cullHalfH = viewH * 0.5 + 260;
     this.ambientVfxLayer.clear();
     for (const [bid, rem] of this.ballistaRecoilTimers) {
       const next = rem - dt;
@@ -3005,9 +3028,14 @@ export class WorldMap implements WalkableWorld {
       }
     }
 
-    // Subtle sunlit woodland canopy dapples drifting gently along the forest rim
-    const dappleAlpha = Math.max(0.15, shadowState.alpha * 0.72);
+    // Subtle sunlit woodland canopy dapples drifting gently along the forest rim (frustum culled)
+    const dappleAlpha = Math.max(0.08, shadowState.alpha * 0.42);
     for (const d of this.canopyDapples) {
+      const near =
+        Math.abs(d.baseX - cullCenterX) <= cullHalfW &&
+        Math.abs(d.baseY - cullCenterY) <= cullHalfH;
+      d.sprite.visible = near;
+      if (!near) continue;
       d.sprite.x = Math.round(d.baseX + Math.sin(timeSec * 0.65 + d.phase) * 2.5);
       d.sprite.y = Math.round(d.baseY + Math.cos(timeSec * 0.5 + d.phase) * 1.2);
       d.sprite.alpha = dappleAlpha;
@@ -3084,15 +3112,12 @@ export class WorldMap implements WalkableWorld {
                 : 'pearTree';
           sp.def.kind = nextKind;
           sp.sprite.texture = this.envTextures[nextKind];
+          assignPropShadowProfile(sp.sprite, nextKind);
           sp.shakeTimer = 0.16;
           const sh = this.envTextures.shadows[nextKind];
           if (sp.contactShadowSprite) {
             sp.contactShadowSprite.texture = sh.contactTexture;
             sp.contactShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
-          }
-          if (sp.castShadowSprite) {
-            sp.castShadowSprite.texture = sh.castTexture;
-            sp.castShadowSprite.pivot.set(sh.pivotX, sh.pivotY);
           }
         }
       }
@@ -3114,14 +3139,15 @@ export class WorldMap implements WalkableWorld {
       }
 
       if (sp.contactShadowSprite) {
-        sp.contactShadowSprite.x = sp.sprite.x;
-        // Contact AO stays firmly locked 1:1 to the sprite's true ground base (never skews/detaches!)
-        sp.contactShadowSprite.alpha = Math.max(0.72, Math.min(1, 0.65 + shadowState.alpha * 0.35));
-      }
-      if (sp.castShadowSprite) {
-        sp.castShadowSprite.x = sp.sprite.x;
-        // Directional cast shadow softly modulates with Time of Day & Weather without detaching from base
-        sp.castShadowSprite.alpha = shadowState.alpha;
+        const nearCam =
+          Math.abs(sp.sprite.x - cullCenterX) <= cullHalfW &&
+          Math.abs(sp.sprite.y - cullCenterY) <= cullHalfH;
+        sp.contactShadowSprite.visible = nearCam;
+        if (nearCam) {
+          sp.contactShadowSprite.x = sp.sprite.x;
+          // Contact AO stays firmly locked 1:1 to the sprite's true ground base (never skews/detaches!)
+          sp.contactShadowSprite.alpha = Math.max(0.72, Math.min(1, 0.65 + shadowState.alpha * 0.35));
+        }
       }
       if (sp.grassFringeSprite && sp.fringeBaseX !== undefined) {
         const shakeDx = sp.sprite.x - sp.baseX;
@@ -3302,23 +3328,24 @@ export class WorldMap implements WalkableWorld {
       }
 
       if (!sp.glowSprite) continue;
+      // Restrained post-multiply bloom accent (the 2D deferred lightmap now handles main light carving!)
       if (sp.def.kind === 'campfire') {
-        sp.glowSprite.alpha = Math.min(1, (0.28 + emissiveStrength * 0.72) * flicker);
+        sp.glowSprite.alpha = Math.min(0.65, (0.16 + emissiveStrength * 0.36) * flicker);
       } else if (sp.def.kind === 'blacksmithForge') {
         // Forge hearth furnace glows steadily day & night with warm flicker
-        sp.glowSprite.alpha = Math.min(1, (0.36 + emissiveStrength * 0.64) * flicker);
+        sp.glowSprite.alpha = Math.min(0.65, (0.2 + emissiveStrength * 0.32) * flicker);
       } else if (sp.def.kind === 'waystoneActive' || sp.def.kind === 'ancientShrine') {
         const pulse = 0.85 + Math.sin(timeSec * 2.2 + sp.baseX * 0.05) * 0.15;
-        sp.glowSprite.alpha = Math.min(1, (0.3 + emissiveStrength * 0.55) * pulse);
+        sp.glowSprite.alpha = Math.min(0.62, (0.16 + emissiveStrength * 0.28) * pulse);
       } else if (sp.def.kind === 'largeTent' || sp.def.kind === 'watchtower' || sp.def.kind === 'lakeDockT2') {
         // Hanging lantern glows gently even at dusk & warmly at night
-        sp.glowSprite.alpha = Math.min(1, (0.14 + emissiveStrength * 0.86) * flicker);
+        sp.glowSprite.alpha = Math.min(0.62, (0.08 + emissiveStrength * 0.42) * flicker);
       } else {
-        sp.glowSprite.alpha = emissiveStrength * flicker * 0.85;
+        sp.glowSprite.alpha = emissiveStrength * flicker * 0.42;
       }
     }
     for (const pool of this.groundGlows) {
-      pool.alpha = emissiveStrength * flicker * 0.92;
+      pool.alpha = emissiveStrength * flicker * 0.44;
     }
 
     // Optional F3 Debug Hitbox Overlay (exact visual audit of trunks, props, procedural ponds/lakes, walls & player feet)
@@ -3335,6 +3362,98 @@ export class WorldMap implements WalkableWorld {
         this.playerWallRects,
         this.walkableDockRects,
       );
+    }
+  }
+
+  /** Collects visible overworld emissive point lights for the 2D deferred lightmap pass. */
+  collectPointLights(
+    out: PointLightDesc[],
+    camLeft: number,
+    camRight: number,
+    camTop: number,
+    camBottom: number,
+    emissiveStrength: number,
+    timeSec: number,
+  ): void {
+    const pad = 160;
+    const flickA = 0.93 + Math.sin(timeSec * 8.2) * 0.045 + Math.sin(timeSec * 14.1) * 0.025;
+    for (let i = 0; i < this.spawnedProps.length; i++) {
+      const sp = this.spawnedProps[i];
+      if (sp.removed) continue;
+      const x = sp.sprite.x;
+      const y = sp.sprite.y;
+      if (x < camLeft - pad || x > camRight + pad || y < camTop - pad || y > camBottom + pad) continue;
+
+      const kind = sp.def.kind;
+      if (kind === 'campfire') {
+        const flick = 0.92 + Math.sin(timeSec * 9.1 + x * 0.03) * 0.05 + Math.sin(timeSec * 17.3) * 0.03;
+        out.push({
+          x,
+          y: y - 10,
+          radius: 118 * (0.94 + flick * 0.06),
+          color: 0xffb862,
+          intensity: (0.28 + emissiveStrength * 0.78) * flick,
+        });
+      } else if (kind === 'blacksmithForge') {
+        out.push({
+          x: x - 6,
+          y: y - 22,
+          radius: 116,
+          color: 0xff9444,
+          intensity: (0.34 + emissiveStrength * 0.68) * flickA,
+        });
+      } else if (kind === 'waystoneActive') {
+        const pulse = 0.88 + Math.sin(timeSec * 2.4 + x * 0.05) * 0.12;
+        out.push({
+          x,
+          y: y - 22,
+          radius: 96,
+          color: 0x7ad4d8,
+          intensity: (0.22 + emissiveStrength * 0.64) * pulse,
+        });
+      } else if (kind === 'ancientShrine') {
+        const pulse = 0.88 + Math.sin(timeSec * 2.0 + x * 0.05) * 0.12;
+        out.push({
+          x,
+          y: y - 24,
+          radius: 100,
+          color: 0x72ccce,
+          intensity: (0.2 + emissiveStrength * 0.56) * pulse,
+        });
+      } else if (emissiveStrength > 0.06) {
+        if (
+          kind === 'smallHouse' ||
+          kind === 'smallHouseT2' ||
+          kind === 'timberLonghouse' ||
+          kind === 'timberLonghouseT2' ||
+          kind === 'infirmary' ||
+          kind === 'infirmaryT2'
+        ) {
+          out.push({
+            x,
+            y: y - 34,
+            radius: kind.endsWith('T2') ? 132 : 114,
+            color: 0xffbe68,
+            intensity: emissiveStrength * 0.76 * flickA,
+          });
+        } else if (kind === 'campTent' || kind === 'largeTent') {
+          out.push({
+            x,
+            y: y - 24,
+            radius: kind === 'largeTent' ? 104 : 84,
+            color: 0xffb862,
+            intensity: emissiveStrength * 0.72 * flickA,
+          });
+        } else if (kind === 'watchtower' || kind === 'lakeDockT2') {
+          out.push({
+            x,
+            y: y - 48,
+            radius: 112,
+            color: 0xffc26c,
+            intensity: (0.12 + emissiveStrength * 0.8) * flickA,
+          });
+        }
+      }
     }
   }
 
@@ -3498,7 +3617,6 @@ export class WorldMap implements WalkableWorld {
     for (const sp of this.spawnedProps) {
       this.objectLayer.removeChild(sp.sprite);
       if (sp.contactShadowSprite) this.shadowLayer.removeChild(sp.contactShadowSprite);
-      if (sp.castShadowSprite) this.shadowLayer.removeChild(sp.castShadowSprite);
       if (sp.grassFringeSprite) {
         this.objectLayer.removeChild(sp.grassFringeSprite);
         sp.grassFringeSprite.destroy();

@@ -3,6 +3,7 @@ import { PALETTE } from '../engine/palette';
 
 export type TimePreset = 'dawn' | 'day' | 'dusk' | 'night';
 export type WeatherKind = 'clear' | 'overcast' | 'rain' | 'snow';
+export type DaySpeed = 1 | 4 | 16;
 
 interface WeatherParticle {
   x: number;
@@ -28,37 +29,84 @@ interface SmokePuff {
   isEmber: boolean;
 }
 
-interface LightingGrade {
-  tint: number;
-  alpha: number;
-  emissive: number;
-  shadowSkewX: number;
-  shadowScaleY: number;
-  shadowAlpha: number;
-}
-
+/** Legacy compatibility alias retained for minimal call-site churn. */
 export interface ShadowLightState {
   skewX: number;
   scaleY: number;
   alpha: number;
 }
 
-const TIME_GRADES: Record<TimePreset, LightingGrade> = {
-  dawn: { tint: 0xe6b492, alpha: 0.22, emissive: 0.45, shadowSkewX: 0.24, shadowScaleY: 1.08, shadowAlpha: 0.78 },
-  day: { tint: 0xffffff, alpha: 0.0, emissive: 0.0, shadowSkewX: 0.0, shadowScaleY: 1.0, shadowAlpha: 0.96 },
-  dusk: { tint: 0x764c68, alpha: 0.46, emissive: 0.9, shadowSkewX: 0.3, shadowScaleY: 1.12, shadowAlpha: 0.72 },
-  night: { tint: 0x162242, alpha: 0.72, emissive: 1.0, shadowSkewX: -0.2, shadowScaleY: 0.74, shadowAlpha: 0.44 },
-};
+export interface SunLightState {
+  /** Screen-pixel horizontal shadow cast offset per 1px sprite height above ground */
+  shadowDx: number;
+  /** Screen-pixel vertical shadow cast offset per 1px sprite height above ground */
+  shadowDy: number;
+  /** Unified cast-shadow buffer opacity (0..0.44); smoothly dips to 0 at sun<->moon crossover */
+  shadowAlpha: number;
+  /** Tinted shadow color (cool slate midday, plum-slate dawn/dusk, indigo night) */
+  shadowColor: number;
+  /** Softness factor 0..1 driving logical-res shadow penumbra blur */
+  penumbraSoftness: number;
+  /** 0..1 RGB sky ambient color used to clear the half-res deferred lightmap */
+  ambientRgb: [number, number, number];
+  /** Packed 24-bit hex of ambientRgb */
+  ambientHex: number;
+  /** Directional golden-hour sun-wash color (0..1 RGB) */
+  sunWashRgb: [number, number, number];
+  /** Directional golden-hour sun-wash opacity (0..0.28) */
+  sunWashAlpha: number;
+  /** +1 East/right edge at dawn, -1 West/left edge at dusk */
+  sunWashSide: number;
+  /** 0 at night, 1 at full daylight (drives cave exit arch & doorway spill) */
+  daylightFactor: number;
+  /** Drifting cloud-shadow intensity (0..0.18) */
+  cloudShadowAlpha: number;
+  /** True during moonlit hours (20:00..05:00) */
+  isNight: boolean;
+}
 
 const PRESET_HOURS: Record<TimePreset, number> = {
-  dawn: 6.5,
+  dawn: 6.25,
   day: 12.5,
-  dusk: 18.75,
+  dusk: 18.65,
   night: 23.0,
 };
 
+const HOURS_PER_SECOND = 24 / 720; // 12 real minutes per 24h day at 1x
+
+interface AmbientStop {
+  hour: number;
+  color: number;
+  emissive: number;
+  daylight: number;
+}
+
+const AMBIENT_STOPS: AmbientStop[] = [
+  { hour: 0.0, color: 0x2c3a5c, emissive: 1.0, daylight: 0.0 },
+  { hour: 4.5, color: 0x2c3a5c, emissive: 1.0, daylight: 0.0 },
+  { hour: 5.3, color: 0x5c5a7e, emissive: 0.86, daylight: 0.12 },
+  { hour: 6.3, color: 0xefb992, emissive: 0.42, daylight: 0.56 },
+  { hour: 8.2, color: 0xfcf4e4, emissive: 0.05, daylight: 0.94 },
+  { hour: 11.0, color: 0xffffff, emissive: 0.0, daylight: 1.0 },
+  { hour: 15.5, color: 0xffffff, emissive: 0.0, daylight: 1.0 },
+  { hour: 17.2, color: 0xffdfb2, emissive: 0.14, daylight: 0.86 },
+  { hour: 18.6, color: 0xa66a78, emissive: 0.72, daylight: 0.36 },
+  { hour: 19.6, color: 0x52466e, emissive: 0.92, daylight: 0.08 },
+  { hour: 21.0, color: 0x2c3a5c, emissive: 1.0, daylight: 0.0 },
+  { hour: 24.0, color: 0x2c3a5c, emissive: 1.0, daylight: 0.0 },
+];
+
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp((x - edge0) / (edge1 - edge0 || 1e-6), 0, 1);
+  return t * t * (3 - 2 * t);
 }
 
 function lerpColor(c1: number, c2: number, t: number): number {
@@ -74,17 +122,40 @@ function lerpColor(c1: number, c2: number, t: number): number {
   return (r << 16) | (g << 8) | b;
 }
 
+function hexToRgb01(hex: number): [number, number, number] {
+  return [((hex >> 16) & 0xff) / 255, ((hex >> 8) & 0xff) / 255, (hex & 0xff) / 255];
+}
+
 /**
- * Handles Day/Night color grading, emissive light strength, full-viewport 1x pixel weather
+ * Handles continuous astronomical Day/Night cycle, Sun/Moon directional shadow vectors,
+ * sky ambient lightmap colors, golden-hour directional wash, full-viewport 1x pixel weather
  * (rain with ground splashes, winter snow), and rising campfire smoke + warm embers.
  */
 export class EnvironmentSystem {
-  timeHours = 12.5; // 0..24
-  autoCycle = false;
+  timeHours = 9.5; // Crisp morning start; auto-cycles smoothly over 12 min/day
+  autoCycle = true;
+  daySpeed: DaySpeed = 1;
   weather: WeatherKind = 'clear';
   emissiveStrength = 0;
-  readonly shadowState: ShadowLightState = { skewX: 0, scaleY: 1, alpha: 0.96 };
 
+  readonly shadowState: ShadowLightState = { skewX: 0, scaleY: 1, alpha: 0.9 };
+  readonly sunState: SunLightState = {
+    shadowDx: 0.32,
+    shadowDy: -0.28,
+    shadowAlpha: 0.38,
+    shadowColor: 0x14222c,
+    penumbraSoftness: 0.35,
+    ambientRgb: [1, 1, 1],
+    ambientHex: 0xffffff,
+    sunWashRgb: [1, 0.85, 0.65],
+    sunWashAlpha: 0,
+    sunWashSide: 1,
+    daylightFactor: 1,
+    cloudShadowAlpha: 0.08,
+    isNight: false,
+  };
+
+  /** Kept as an empty display node for compatibility with existing scene graph setup. */
   readonly lightingOverlay = new Graphics();
   readonly weatherLayer = new Graphics();
   readonly rainSplashLayer = new Graphics();
@@ -100,29 +171,45 @@ export class EnvironmentSystem {
   private lastViewH = 270;
 
   constructor(lightingRoot: Container, weatherRoot: Container, worldEffectsRoot: Container) {
-    this.lightingOverlay.blendMode = 'multiply';
     lightingRoot.addChild(this.lightingOverlay);
     weatherRoot.addChild(this.weatherLayer);
     worldEffectsRoot.addChild(this.rainSplashLayer);
     worldEffectsRoot.addChild(this.smokeLayer);
     this.seedParticles(480, 270);
+    this.recomputeSunState();
   }
 
   setTimePreset(preset: TimePreset): void {
     this.autoCycle = false;
     this.timeHours = PRESET_HOURS[preset];
+    this.recomputeSunState();
+  }
+
+  setDaySpeed(speed: DaySpeed): void {
+    this.daySpeed = speed;
+  }
+
+  cycleDaySpeed(): DaySpeed {
+    this.daySpeed = this.daySpeed === 1 ? 4 : this.daySpeed === 4 ? 16 : 1;
+    this.autoCycle = true;
+    return this.daySpeed;
   }
 
   setWeather(weather: WeatherKind): void {
     this.weather = weather;
     this.splashes = [];
     this.seedParticles(this.lastViewW, this.lastViewH);
+    this.recomputeSunState();
   }
 
   getFormattedTime(): string {
     const h = Math.floor(this.timeHours) % 24;
     const m = Math.floor((this.timeHours % 1) * 60);
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
+
+  isNightPhase(): boolean {
+    return this.sunState.isNight;
   }
 
   getClosestTimePreset(): TimePreset | 'auto' {
@@ -160,35 +247,133 @@ export class EnvironmentSystem {
     }
   }
 
-  private computeLightingGrade(): LightingGrade {
-    const h = ((this.timeHours % 24) + 24) % 24;
-    const stops: Array<{ hour: number; grade: LightingGrade }> = [
-      { hour: 0, grade: TIME_GRADES.night },
-      { hour: 4.8, grade: TIME_GRADES.night },
-      { hour: 6.8, grade: TIME_GRADES.dawn },
-      { hour: 9.2, grade: TIME_GRADES.day },
-      { hour: 16.5, grade: TIME_GRADES.day },
-      { hour: 18.8, grade: TIME_GRADES.dusk },
-      { hour: 21.2, grade: TIME_GRADES.night },
-      { hour: 24, grade: TIME_GRADES.night },
-    ];
-
-    for (let i = 0; i < stops.length - 1; i++) {
-      const a = stops[i];
-      const b = stops[i + 1];
+  private sampleAmbientStop(h: number): AmbientStop {
+    for (let i = 0; i < AMBIENT_STOPS.length - 1; i++) {
+      const a = AMBIENT_STOPS[i];
+      const b = AMBIENT_STOPS[i + 1];
       if (h >= a.hour && h <= b.hour) {
         const t = (h - a.hour) / Math.max(0.001, b.hour - a.hour);
+        const s = t * t * (3 - 2 * t);
         return {
-          tint: lerpColor(a.grade.tint, b.grade.tint, t),
-          alpha: lerp(a.grade.alpha, b.grade.alpha, t),
-          emissive: lerp(a.grade.emissive, b.grade.emissive, t),
-          shadowSkewX: lerp(a.grade.shadowSkewX, b.grade.shadowSkewX, t),
-          shadowScaleY: lerp(a.grade.shadowScaleY, b.grade.shadowScaleY, t),
-          shadowAlpha: lerp(a.grade.shadowAlpha, b.grade.shadowAlpha, t),
+          hour: h,
+          color: lerpColor(a.color, b.color, s),
+          emissive: lerp(a.emissive, b.emissive, s),
+          daylight: lerp(a.daylight, b.daylight, s),
         };
       }
     }
-    return TIME_GRADES.day;
+    return AMBIENT_STOPS[5];
+  }
+
+  private recomputeSunState(): void {
+    const h = ((this.timeHours % 24) + 24) % 24;
+    const stop = this.sampleAmbientStop(h);
+
+    let ambientHex = stop.color;
+    let emissive = stop.emissive;
+    let daylight = stop.daylight;
+
+    // Continuous Sun (05:30..19:30) / Moon (20:00..05:00) arcs with zero-alpha crossover windows
+    let shadowDx = 0.32;
+    let shadowDy = 0.26;
+    let shadowAlpha = 0;
+    let shadowColor = 0x14222c;
+    let penumbraSoftness = 0.32;
+    let isNight = false;
+
+    if (h >= 5.5 && h <= 19.5) {
+      const u = (h - 5.5) / 14;
+      const elev = Math.sin(u * Math.PI);
+      const rawDirX = -Math.cos(u * Math.PI); // -1 at dawn -> 0 at noon -> +1 at dusk
+      // Blend toward gentle upper-left midday bias matching the Art Bible Highland sun
+      const dirX = lerp(rawDirX, rawDirX * 0.65 + 0.32, Math.pow(elev, 1.3));
+      const len = lerp(1.22, 0.42, Math.pow(elev, 0.65));
+      shadowDx = dirX * len;
+      shadowDy = -lerp(0.24, 0.36, elev);
+      // Smooth ramp-in (05:24..06:00) and ramp-out (19:00..19:36) so Dawn & Dusk cast dramatic full shadows
+      const riseFade = smoothstep(5.4, 6.0, h);
+      const setFade = 1 - smoothstep(19.0, 19.6, h);
+      const noonBoost = lerp(0.45, 0.5, elev);
+      shadowAlpha = noonBoost * riseFade * setFade;
+      // Blend shadow tint: warm violet-slate at dawn/dusk, cool Highland slate at midday
+      shadowColor = lerpColor(0x261c36, 0x14222c, smoothstep(0.08, 0.62, elev));
+      penumbraSoftness = lerp(0.68, 0.24, elev);
+      isNight = false;
+    } else if (h >= 20.0 || h <= 5.0) {
+      const uMoon = (h >= 20.0 ? h - 20.0 : h + 4.0) / 9.0;
+      const elevMoon = Math.sin(uMoon * Math.PI);
+      shadowDx = lerp(-0.78, 0.78, uMoon);
+      shadowDy = -lerp(0.22, 0.3, elevMoon);
+      const moonFade = smoothstep(0, 0.15, uMoon) * smoothstep(1, 0.85, uMoon);
+      shadowAlpha = 0.26 * moonFade;
+      shadowColor = 0x0b1224;
+      penumbraSoftness = 0.8;
+      isNight = true;
+    } else {
+      // Crossover dead-zones (05:00..05:30 & 19:30..20:00) — zero angle pop!
+      shadowAlpha = 0;
+      isNight = h >= 19.5;
+    }
+
+    // Golden-hour directional sun wash (East at dawn, West at dusk)
+    let sunWashRgb: [number, number, number] = [1, 0.78, 0.52];
+    let sunWashAlpha = 0;
+    let sunWashSide = 1;
+    if (h >= 5.2 && h <= 8.6) {
+      const peak = Math.sin(clamp((h - 5.2) / 3.4, 0, 1) * Math.PI);
+      sunWashRgb = [1.0, 0.76, 0.52];
+      sunWashAlpha = peak * 0.24;
+      sunWashSide = 1;
+    } else if (h >= 16.6 && h <= 19.6) {
+      const peak = Math.sin(clamp((h - 16.6) / 3.0, 0, 1) * Math.PI);
+      sunWashRgb = [1.0, 0.64, 0.42];
+      sunWashAlpha = peak * 0.26;
+      sunWashSide = -1;
+    }
+
+    // Weather modulation (ambient tint, cloud shadows, cast shadow softening, emissive floor)
+    let cloudShadowAlpha = (0.04 + daylight * 0.05) * (isNight ? 0.15 : 1);
+    if (this.weather === 'overcast') {
+      ambientHex = lerpColor(ambientHex, 0xb8c6d4, 0.28);
+      emissive = Math.max(emissive, 0.14);
+      shadowAlpha *= 0.5;
+      penumbraSoftness = Math.min(1, penumbraSoftness + 0.35);
+      sunWashAlpha *= 0.3;
+      cloudShadowAlpha = 0.12 + daylight * 0.05;
+    } else if (this.weather === 'rain') {
+      ambientHex = lerpColor(ambientHex, 0x7e92aa, 0.42);
+      emissive = Math.max(emissive, 0.32);
+      shadowAlpha *= 0.34;
+      penumbraSoftness = Math.min(1, penumbraSoftness + 0.45);
+      sunWashAlpha *= 0.15;
+      cloudShadowAlpha = 0.14 + daylight * 0.04;
+    } else if (this.weather === 'snow') {
+      ambientHex = lerpColor(ambientHex, 0xd6e2ee, 0.18);
+      shadowAlpha *= 0.65;
+      penumbraSoftness = Math.min(1, penumbraSoftness + 0.2);
+      sunWashAlpha *= 0.55;
+      cloudShadowAlpha = 0.07 + daylight * 0.04;
+    }
+
+    this.emissiveStrength = emissive;
+    this.sunState.shadowDx = shadowDx;
+    this.sunState.shadowDy = shadowDy;
+    this.sunState.shadowAlpha = clamp(shadowAlpha, 0, 0.52);
+    this.sunState.shadowColor = shadowColor;
+    this.sunState.penumbraSoftness = penumbraSoftness;
+    this.sunState.ambientHex = ambientHex;
+    this.sunState.ambientRgb = hexToRgb01(ambientHex);
+    this.sunState.sunWashRgb = sunWashRgb;
+    this.sunState.sunWashAlpha = sunWashAlpha;
+    this.sunState.sunWashSide = sunWashSide;
+    this.sunState.daylightFactor = clamp(daylight, 0, 1);
+    this.sunState.cloudShadowAlpha = clamp(cloudShadowAlpha, 0, 0.18);
+    this.sunState.isNight = isNight;
+
+    // Normalized legacy shadowState used by Contact AO alpha & dappled canopy intensity
+    this.shadowState.skewX = clamp(shadowDx * 0.28, -0.35, 0.35);
+    this.shadowState.scaleY = clamp(0.8 + shadowDy * 0.9, 0.72, 1.2);
+    this.shadowState.alpha = clamp(0.35 + (this.sunState.shadowAlpha / 0.42) * 0.65, 0.28, 1);
   }
 
   update(
@@ -207,39 +392,10 @@ export class EnvironmentSystem {
     }
 
     if (this.autoCycle) {
-      this.timeHours = (this.timeHours + dt * 0.33) % 24;
+      this.timeHours = (this.timeHours + dt * HOURS_PER_SECOND * this.daySpeed) % 24;
     }
 
-    const grade = this.computeLightingGrade();
-    let tint = grade.tint;
-    let alpha = grade.alpha;
-    let emissive = grade.emissive;
-    let shadowSkewX = grade.shadowSkewX;
-    let shadowScaleY = grade.shadowScaleY;
-    let shadowAlpha = grade.shadowAlpha;
-
-    if (this.weather === 'overcast' || this.weather === 'rain') {
-      const cloudWeight = this.weather === 'rain' ? 0.36 : 0.22;
-      tint = lerpColor(tint, 0x62748c, cloudWeight);
-      alpha = Math.min(0.78, alpha + (this.weather === 'rain' ? 0.26 : 0.14));
-      emissive = Math.max(emissive, this.weather === 'rain' ? 0.38 : 0.16);
-      shadowAlpha *= this.weather === 'rain' ? 0.56 : 0.68;
-      shadowScaleY *= this.weather === 'rain' ? 0.84 : 0.9;
-    } else if (this.weather === 'snow') {
-      tint = lerpColor(tint, 0x8ea4bc, 0.16);
-      alpha = Math.min(0.74, alpha + 0.08);
-      shadowAlpha *= 0.78;
-    }
-
-    this.emissiveStrength = emissive;
-    this.shadowState.skewX = shadowSkewX;
-    this.shadowState.scaleY = shadowScaleY;
-    this.shadowState.alpha = shadowAlpha;
-
-    this.lightingOverlay.clear();
-    if (alpha > 0.01) {
-      this.lightingOverlay.rect(0, 0, viewW, viewH).fill({ color: tint, alpha });
-    }
+    this.recomputeSunState();
 
     // Full-viewport 1x logical pixel weather streaks / snow flakes
     this.weatherLayer.clear();

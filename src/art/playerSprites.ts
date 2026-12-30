@@ -341,16 +341,8 @@ export function warpRealHeroGrid(
     body.line(ox0, oy0, ox1, oy1, PALETTE.woodLight);
   }
 
-  // Compose final 80x80 frame: grounded shadow + cohesive warped hero + translucent slash/dodge VFX!
+  // Compose final 80x80 frame: cohesive warped hero + translucent slash/dodge VFX (shadow is rendered live on GPU!)
   const final = new RgbaGrid(PLAYER_CELL_SIZE, PLAYER_CELL_SIZE);
-  final.ellipse(
-    40 + Math.round(pose.shiftX * 0.5),
-    66,
-    pose.shadowRx ?? 12,
-    4.2,
-    PALETTE.ink,
-    pose.shadowAlpha ?? 0.34,
-  );
   final.blit(body, 0, 0);
 
   if (pose.action === 'sword_1') {

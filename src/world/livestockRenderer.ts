@@ -8,6 +8,7 @@ import type { RawImageAtlas } from '../art/spriteLoader';
 import { isoDepth, tileToScreen } from '../engine/iso';
 import { PALETTE } from '../engine/palette';
 import { LIVESTOCK_DEFS, type LivestockRecord, type LivestockSpecies } from '../sim/livestock';
+import { setSpriteShadowProfile } from './lightingSystem';
 
 /**
  * Renders palette-locked Clear-Sky Highland 40 farm animals, pack donkeys, and riding horses
@@ -66,6 +67,9 @@ export class LivestockRenderer {
         this.hostLayer.addChild(spr);
         this.sprites.set(a.id, spr);
       }
+      const rxBase = a.species === 'cow' || a.species === 'horse' ? 13 : a.species === 'chicken' ? 6.5 : 10;
+      const rx = a.lifeStage === 'juvenile' ? rxBase * 0.72 : rxBase;
+      setSpriteShadowProfile(spr, { kind: 'standard', contactRx: rx, contactRy: rx * 0.46 });
       spr.anchor.set(0.5, animSet.anchorY);
 
       const pos = tileToScreen(a.tx, a.ty, 0);

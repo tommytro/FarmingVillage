@@ -2,7 +2,7 @@ import type { Application, Container } from 'pixi.js';
 import type { RawImageAtlas } from '../art/spriteLoader';
 import type { PixelCamera } from '../engine/camera';
 import type { BuildingManager } from '../sim/buildings';
-import { generateCaveBlueprint, type CaveEntranceSpec } from '../sim/caveGen';
+import { CAVE_BIOME_DEFS, generateCaveBlueprint, type CaveEntranceSpec } from '../sim/caveGen';
 import type { FarmManager } from '../sim/farming';
 import type { CaveSaveState } from '../sim/saveSchema';
 import type { StorageManager } from '../sim/storage';
@@ -10,6 +10,7 @@ import type { PrototypeHud } from '../ui/hud';
 import type { InventoryUi } from '../ui/inventoryUi';
 import { CaveScene } from '../world/caveScene';
 import type { InteriorScene } from '../world/interiorScene';
+import type { LightingSystem } from '../world/lightingSystem';
 import type { Player } from '../world/player';
 import type { BuildingDoorway, WorldMap } from '../world/worldMap';
 
@@ -30,6 +31,7 @@ export interface SceneControllerDeps {
   caveRoot: Container;
   worldGlowContainer: Container;
   weatherLayer: Container;
+  lighting: LightingSystem;
   getHud: () => PrototypeHud | null;
   getInventoryUi: () => InventoryUi;
   syncUiBlocking: () => void;
@@ -133,6 +135,7 @@ export function createSceneController(deps: SceneControllerDeps) {
     }
     deps.world.objectLayer.addChild(deps.player.sprite);
     deps.overworldRoot.addChild(deps.player.vfxLayer);
+    deps.lighting.attachToScene(deps.world.shadowLayer, 'overworld');
   };
 
   const enterBuilding = (doorway: BuildingDoorway) => {
@@ -158,6 +161,7 @@ export function createSceneController(deps: SceneControllerDeps) {
       deps.player.shadowSprite.visible = false;
       targetInterior.objectLayer.addChild(deps.player.sprite);
       targetInterior.root.addChild(deps.player.vfxLayer);
+      deps.lighting.attachToScene(targetInterior.shadowLayer, 'interior');
       deps.player.teleportTo(targetInterior.def.spawnTx, targetInterior.def.spawnTy, targetInterior.def.spawnFacing);
 
       deps.camera.setWorldBounds(targetInterior.cameraBounds);
@@ -196,6 +200,7 @@ export function createSceneController(deps: SceneControllerDeps) {
       deps.player.shadowSprite.visible = false;
       caveScene.objectLayer.addChild(deps.player.sprite);
       caveScene.root.addChild(deps.player.vfxLayer);
+      deps.lighting.attachToScene(caveScene.shadowLayer, 'cave');
       const safe = caveScene.findSafeSpawnPosition(caveScene.blueprint.spawnTx, caveScene.blueprint.spawnTy);
       deps.player.teleportTo(safe.tx, safe.ty, 'SE');
 
@@ -203,9 +208,10 @@ export function createSceneController(deps: SceneControllerDeps) {
       const pPos = deps.player.screenPos;
       deps.camera.follow(pPos.x, pPos.y - 10, 1, true);
       deps.getHud()?.setLocation(entrance.name);
+      deps.getHud()?.setBiomeLabel(CAVE_BIOME_DEFS[caveScene.blueprint.biome].name);
       deps.getInventoryUi().setInteractPrompt(null);
       deps.saveAutosave();
-      deps.getInventoryUi().showToast(`Entered ${entrance.name} — the outer world continues live above!`);
+      deps.getInventoryUi().showToast(`Entered ${entrance.name} (${CAVE_BIOME_DEFS[caveScene.blueprint.biome].name}) — outer world continues live!`);
     });
   };
 

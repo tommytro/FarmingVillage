@@ -4,8 +4,34 @@ import type { ItemId } from '../items';
 import type { WorldPoiDef } from '../worldMapState';
 import type { SeededRng } from './math';
 
-export const WORLD_GEN_VERSION = 8;
+export const WORLD_GEN_VERSION = 9;
 export type WorldSizePreset = 'standard' | 'large' | 'huge';
+export type WorldGenDensity = 'low' | 'normal' | 'high';
+
+export interface WorldGenTuning {
+  readonly caveDensity: WorldGenDensity;
+  readonly banditDensity: WorldGenDensity;
+  readonly waterAbundance: WorldGenDensity;
+  readonly wildlifeAbundance: WorldGenDensity;
+}
+
+export const DEFAULT_WORLD_GEN_TUNING: WorldGenTuning = {
+  caveDensity: 'normal',
+  banditDensity: 'normal',
+  waterAbundance: 'normal',
+  wildlifeAbundance: 'normal',
+};
+
+export function normalizeWorldGenTuning(raw?: Partial<WorldGenTuning>): WorldGenTuning {
+  const norm = (v: unknown): WorldGenDensity =>
+    v === 'low' || v === 'normal' || v === 'high' ? v : 'normal';
+  return {
+    caveDensity: norm(raw?.caveDensity),
+    banditDensity: norm(raw?.banditDensity),
+    waterAbundance: norm(raw?.waterAbundance),
+    wildlifeAbundance: norm(raw?.wildlifeAbundance),
+  };
+}
 
 export interface WorldSizePresetConfig {
   readonly id: WorldSizePreset;
@@ -386,6 +412,7 @@ export interface GeneratedWorldBlueprint {
   readonly seedHash: number;
   readonly genVersion: number;
   readonly sizePreset: WorldSizePreset;
+  readonly tuning: WorldGenTuning;
   readonly width: number;
   readonly height: number;
   readonly centerTx: number;
@@ -436,6 +463,7 @@ export interface WorldGenContext {
   readonly cx: number;
   readonly cy: number;
   readonly sizePreset: WorldSizePreset;
+  readonly tuning: WorldGenTuning;
   readonly rng: SeededRng;
   readonly baseRotation: number;
   readonly waterBodies: WaterBodySpec[];

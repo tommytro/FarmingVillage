@@ -254,18 +254,8 @@ function buildDirectionalTextures(
   const anchorY = (baseMeta.padTop + seImg.height - 2) / outH;
 
   const bakeWithShadow = (grid: RgbaGrid): Texture => {
-    if (!shadow) return grid.toTexture();
-    const out = new RgbaGrid(grid.width, grid.height);
-    out.ellipse(
-      Math.round(grid.width / 2),
-      Math.round(baseMeta.padTop + seImg.height - 2 + (shadow.offsetY ?? 0)),
-      shadow.rx,
-      shadow.ry,
-      '#1E2024',
-      shadow.alpha ?? 0.34,
-    );
-    out.blit(grid, 0, 0);
-    return out.toTexture();
+    // Shadows are now projected live from the sprite silhouette onto the unified GPU shadow buffer
+    return grid.toTexture();
   };
 
   const bakeDir = (data: Uint8ClampedArray, w: number, h: number, facingSE: boolean, mirror: boolean) => {
@@ -537,6 +527,11 @@ export function buildAllEnemyAnimSets(atlas: RawImageAtlas): Record<EnemyKind, E
     bandit_crossbowman: makeEnemySet(atlas.enemyCrossbowSE, atlas.enemyCrossbowNE, 'humanoid', 11),
     bandit_king: makeEnemySet(atlas.enemyBanditKingSE, atlas.enemyBanditKingNE, 'humanoid', 16),
     dread_warlord: makeEnemySet(atlas.enemyWarlordSE, atlas.enemyWarlordNE, 'humanoid', 18),
+    cave_broodmother: makeEnemySet(atlas.enemyBroodmotherSE, atlas.enemyBroodmotherNE, 'spider', 18, 10, 6),
+    goblin_warchief: makeEnemySet(atlas.enemyGoblinWarchiefSE, atlas.enemyGoblinWarchiefNE, 'humanoid', 15),
+    crystal_golem: makeEnemySet(atlas.enemyCrystalGolemSE, atlas.enemyCrystalGolemNE, 'humanoid', 20, 8, 6),
+    briar_captain: makeEnemySet(atlas.enemyBriarCaptainSE, atlas.enemyBriarCaptainNE, 'humanoid', 14),
+    frostpeak_champion: makeEnemySet(atlas.enemyFrostpeakChampionSE, atlas.enemyFrostpeakChampionNE, 'humanoid', 18),
     cave_slime: makeEnemySet(atlas.enemySlimeSE, atlas.enemySlimeNE, 'slime', 12, 8, 6),
     cave_goblin: makeEnemySet(atlas.enemyGoblinSE, atlas.enemyGoblinNE, 'humanoid', 10),
     cave_spider: makeEnemySet(atlas.enemySpiderSE, atlas.enemySpiderNE, 'spider', 13, 8, 5),
@@ -839,16 +834,6 @@ export function buildRollingCartFrames(
 
   return [0, 1, 2, 3].map((f) => {
     const out = new RgbaGrid(w, h + padBottom);
-    if (shadow) {
-      out.ellipse(
-        Math.round(w / 2 + (shadow.offsetX ?? 0)),
-        Math.round(h - 2 + (shadow.offsetY ?? 0)),
-        shadow.rx,
-        shadow.ry,
-        '#1E2024',
-        shadow.alpha ?? 0.3,
-      );
-    }
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         let sx = x;

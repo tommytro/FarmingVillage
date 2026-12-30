@@ -108,7 +108,16 @@ export type ItemId =
   | 'spiced_cider'
   | 'honey_feast'
   | 'frostroot_elixir'
-  | 'runic_blade';
+  | 'runic_blade'
+  | 'spiderfang_blade'
+  | 'warchief_cleaver'
+  | 'crystal_aegis_armor'
+  | 'briar_longblade'
+  | 'frostpeak_battleaxe'
+  | 'blossom_cake'
+  | 'solstice_punch'
+  | 'harvest_pie'
+  | 'frosttide_loaf';
 
 export const ITEM_DEFS: Record<ItemId, ItemDef> = {
   hand_axe: {
@@ -818,6 +827,92 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     iconPath: '/assets/icons/icon_runic_blade.png',
     description: 'Masterwork shrine-inscribed greatsword humming with pale Highland runes (28 ATK!).',
     attackPower: 28,
+  },
+  spiderfang_blade: {
+    id: 'spiderfang_blade',
+    name: 'Spiderfang Blade',
+    category: 'weapon',
+    toolKind: 'sword',
+    maxStack: 1,
+    iconPath: '/assets/icons/icon_spiderfang_blade.png',
+    description: 'Serrated fang blade taken from the Broodmother Spider (22 ATK).',
+    attackPower: 22,
+  },
+  warchief_cleaver: {
+    id: 'warchief_cleaver',
+    name: "Warchief's Cleaver",
+    category: 'weapon',
+    toolKind: 'sword',
+    maxStack: 1,
+    iconPath: '/assets/icons/icon_warchief_cleaver.png',
+    description: 'Notched heavy iron cleaver wielded by the Goblin Warchief (25 ATK).',
+    attackPower: 25,
+  },
+  crystal_aegis_armor: {
+    id: 'crystal_aegis_armor',
+    name: 'Crystal Aegis Armor',
+    category: 'armor',
+    maxStack: 1,
+    iconPath: '/assets/icons/icon_crystal_aegis_armor.png',
+    description: 'Slate breastplate inlaid with Highland crystals (+85 Max HP, 46% DEF).',
+    bonusMaxHp: 85,
+    defense: 46,
+  },
+  briar_longblade: {
+    id: 'briar_longblade',
+    name: 'Briar Longblade',
+    category: 'weapon',
+    toolKind: 'sword',
+    maxStack: 1,
+    iconPath: '/assets/icons/icon_briar_longblade.png',
+    description: 'Balanced ranger longblade carried by the Briar Captain (23 ATK).',
+    attackPower: 23,
+  },
+  frostpeak_battleaxe: {
+    id: 'frostpeak_battleaxe',
+    name: 'Frostpeak Battleaxe',
+    category: 'weapon',
+    toolKind: 'sword',
+    maxStack: 1,
+    iconPath: '/assets/icons/icon_frostpeak_battleaxe.png',
+    description: 'Twin-bladed alpine greataxe forged for the Frostpeak Champion (27 ATK).',
+    attackPower: 27,
+  },
+  blossom_cake: {
+    id: 'blossom_cake',
+    name: 'Blossom Cake',
+    category: 'consumable',
+    maxStack: 15,
+    iconPath: '/assets/icons/icon_blossom_cake.png',
+    description: 'Cream-iced Spring Blossom Fair cake drizzled with honey (+65 HP).',
+    healAmount: 65,
+  },
+  solstice_punch: {
+    id: 'solstice_punch',
+    name: 'Solstice Punch',
+    category: 'consumable',
+    maxStack: 15,
+    iconPath: '/assets/icons/icon_solstice_punch.png',
+    description: 'Chilled spiced tankard brewed for the Summer Solstice Market (+55 HP).',
+    healAmount: 55,
+  },
+  harvest_pie: {
+    id: 'harvest_pie',
+    name: 'Harvest Pie',
+    category: 'consumable',
+    maxStack: 15,
+    iconPath: '/assets/icons/icon_harvest_pie.png',
+    description: 'Golden lattice-crust pumpkin pie from the Autumn Harvest Festival (+80 HP).',
+    healAmount: 80,
+  },
+  frosttide_loaf: {
+    id: 'frosttide_loaf',
+    name: 'Frosttide Loaf',
+    category: 'consumable',
+    maxStack: 15,
+    iconPath: '/assets/icons/icon_frosttide_loaf.png',
+    description: 'Hearty braided winter loaf served at the Frosttide Market (+90 HP).',
+    healAmount: 90,
   },
 };
 

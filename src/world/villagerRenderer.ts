@@ -9,6 +9,7 @@ import { PALETTE } from '../engine/palette';
 import { isPlayerSpouseId } from '../sim/family';
 import type { RawImageAtlas } from '../art/spriteLoader';
 import type { VillagerRecord } from '../sim/villagers';
+import { setSpriteShadowProfile, type PointLightDesc } from './lightingSystem';
 
 interface VillagerVisual {
   sprite: Sprite;
@@ -94,6 +95,12 @@ export class VillagerRenderer {
         vis = { sprite: spr };
         this.visuals.set(v.id, vis);
       }
+      const rx = v.lifeStage === 'baby' ? 5 : v.lifeStage === 'child' ? 7 : v.lifeStage === 'teenager' ? 8.5 : 9.5;
+      setSpriteShadowProfile(vis.sprite, {
+        kind: 'standard',
+        contactRx: rx,
+        contactRy: rx * 0.45,
+      });
 
       const flipX = v.facing === 'SW' || v.facing === 'NW';
       // Dedicated 1x life-stage sprites + pre-mirrored directions -> strictly (1, 1), ZERO mixels!
@@ -387,6 +394,41 @@ export class VillagerRenderer {
           .ellipse(Math.round(pos.x), Math.round(pos.y), 11, 5.5)
           .stroke({ color: 0x62d4ff, width: 1.5, alpha: 0.9 });
       }
+    }
+  }
+
+  /** Collects warm hand-lantern lights & sparks for outdoor adult villagers during dusk/night. */
+  collectNightLanterns(
+    outLights: PointLightDesc[],
+    outDots: Array<{ x: number; y: number; flicker?: number }>,
+    villagers: readonly VillagerRecord[],
+    camLeft: number,
+    camRight: number,
+    camTop: number,
+    camBottom: number,
+    emissiveStrength: number,
+    timeSec: number,
+  ): void {
+    if (emissiveStrength <= 0.3) return;
+    const strength = Math.min(1, (emissiveStrength - 0.3) / 0.52);
+    for (let i = 0; i < villagers.length; i++) {
+      const v = villagers[i];
+      if (v.status === 'captive' || v.inCaveId || v.lifeStage === 'baby' || v.lifeStage === 'child') continue;
+      if (v.activity === 'trade_caravan' || v.activity === 'trade_escort') continue;
+      const vis = this.visuals.get(v.id);
+      if (!vis) continue;
+      const lx = vis.sprite.x + (v.facing === 'SW' || v.facing === 'NW' ? -8 : 8);
+      const ly = vis.sprite.y - 20;
+      if (lx < camLeft - 80 || lx > camRight + 80 || ly < camTop - 80 || ly > camBottom + 80) continue;
+      const flick = 0.92 + Math.sin(timeSec * 7.1 + i * 2.1) * 0.08;
+      outDots.push({ x: lx, y: ly, flicker: flick });
+      outLights.push({
+        x: lx,
+        y: ly + 6,
+        radius: 68,
+        color: 0xffb85e,
+        intensity: strength * 0.56 * flick,
+      });
     }
   }
 }

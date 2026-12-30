@@ -5,11 +5,12 @@ import type { ItemStack } from './inventory';
 import type { ItemId } from './items';
 import type { DiplomacySaveState } from './diplomacy';
 import type { ExplorationSaveState } from './exploration';
+import type { FestivalSaveState } from './festivals';
 import type { FishingSaveState } from './fishing';
 import type { LivestockSaveState } from './livestock';
 import type { VillagersSaveState } from './villagers';
 import type { RaidSaveState } from './raids';
-import type { WorldSizePreset } from './worldgen/types';
+import type { WorldGenTuning, WorldSizePreset } from './worldgen/types';
 
 /**
  * Pure TypeScript Versioned Save-File Schema & Migration Pipeline (`src/sim/`).
@@ -158,8 +159,12 @@ export interface WorldSaveState {
   fishing?: FishingSaveState;
   /** Recipe shrines, attuned fast-travel Waystones & active Beehive states */
   exploration?: ExplorationSaveState;
+  /** Active seasonal festival state (merchant stock, bounties, celebration) */
+  festivals?: FestivalSaveState;
   /** World map size preset (`standard` 180×180 | `large` 240×240 | `huge` 300×300) */
   worldSizePreset?: WorldSizePreset;
+  /** World-gen tuning sliders chosen when creating this world */
+  worldGenTuning?: WorldGenTuning;
   /** Whether the primary Bandit Fortress gate is swung open (legacy boolean) */
   banditGateOpen?: boolean;
   /** IDs of all swung-open Fortress Gates (supports multiple Timber & Stone Fortresses) */

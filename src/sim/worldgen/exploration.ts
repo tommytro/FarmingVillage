@@ -364,10 +364,231 @@ export function generateExplorationFeatures(ctx: WorldGenContext): void {
     discoverRadius: 13.0,
   });
 
-  // 5. Wild Orchard Glades (Apple & Pear fruit trees)
+  // 4B. Briarwood Marauder Keep (Timber Ranger Citadel w/ Briar Captain boss)
+  const briarLoc = placeInSector(baseRotation + Math.PI * 0.42, 0.36, 0.66, 0.86, 15.5, true);
+  const bHalf = 5;
+  const bMinTx = briarLoc.tx - bHalf;
+  const bMaxTx = briarLoc.tx + bHalf;
+  const bMinTy = briarLoc.ty - bHalf;
+  const bMaxTy = briarLoc.ty + bHalf;
+  const bGateId = 'briarwood-keep-gate';
+  const bGateTx = briarLoc.tx;
+  const bGateTy = bMaxTy;
+  rectPads.push({
+    minTx: bMinTx,
+    maxTx: bMaxTx,
+    minTy: bMinTy,
+    maxTy: bMaxTy,
+    fullStoneCourtyard: false,
+    gateApproachTiles: [
+      { tx: bGateTx - 1, ty: bGateTy },
+      { tx: bGateTx, ty: bGateTy },
+      { tx: bGateTx + 1, ty: bGateTy },
+      { tx: bGateTx, ty: bGateTy + 1 },
+    ],
+  });
+  fortressOutlines.push({
+    id: 'briarwood-keep',
+    style: 'timber',
+    minTx: bMinTx,
+    maxTx: bMaxTx,
+    minTy: bMinTy,
+    maxTy: bMaxTy,
+  });
+  treeExclusionBoxes.push({
+    minTx: bMinTx - 3.0,
+    maxTx: bMaxTx + 3.0,
+    minTy: bMinTy - 3.0,
+    maxTy: bMaxTy + 3.5,
+  });
+  const bSpan = (a: number, b: number): number[] => {
+    const segs = Math.max(1, Math.ceil((b - a) / 2.8));
+    const out: number[] = [];
+    for (let i = 0; i <= segs; i++) out.push(Math.round((a + ((b - a) * i) / segs) * 10) / 10);
+    return out;
+  };
+  for (const x of bSpan(bMinTx + 1.0, bMaxTx - 1.0)) {
+    structureProps.push({ id: `briarwood-nw-${x}`, kind: 'palisadeWall', tx: x, ty: bMinTy, anchorX: 0.5, anchorY: 0.804, depthBias: 8 });
+  }
+  for (const y of bSpan(bMinTy + 1.0, bMaxTy - 1.0)) {
+    structureProps.push({ id: `briarwood-sw-${y}`, kind: 'palisadeWall', tx: bMinTx, ty: y, anchorX: 0.5, anchorY: 0.804, flipX: true, depthBias: 8 });
+    structureProps.push({ id: `briarwood-ne-${y}`, kind: 'palisadeWall', tx: bMaxTx, ty: y, anchorX: 0.5, anchorY: 0.804, flipX: true, depthBias: 8 });
+  }
+  for (const x of bSpan(bMinTx + 1.0, bGateTx - 2.9)) {
+    structureProps.push({ id: `briarwood-sel-${x}`, kind: 'palisadeWall', tx: x, ty: bMaxTy, anchorX: 0.5, anchorY: 0.804, depthBias: 10 });
+  }
+  for (const x of bSpan(bGateTx + 2.9, bMaxTx - 1.0)) {
+    structureProps.push({ id: `briarwood-ser-${x}`, kind: 'palisadeWall', tx: x, ty: bMaxTy, anchorX: 0.5, anchorY: 0.804, depthBias: 10 });
+  }
+  structureProps.push({
+    id: bGateId,
+    kind: 'banditGateClosed',
+    tx: bGateTx,
+    ty: bGateTy,
+    anchorX: 0.5,
+    anchorY: 0.809,
+    depthBias: 18,
+    occluder: true,
+    occludeBox: { dx: -80, dy: -148, w: 160, h: 112 },
+  });
+  gates.push({ id: bGateId, propId: bGateId, label: 'Briarwood Keep Gate', style: 'timber', tx: bGateTx, ty: bGateTy });
+  wallRects.push(
+    { minTx: bMinTx - 0.5, maxTx: bMaxTx + 0.5, minTy: bMinTy - 0.5, maxTy: bMinTy + 0.5 },
+    { minTx: bMinTx - 0.5, maxTx: bMinTx + 0.5, minTy: bMinTy - 0.5, maxTy: bMaxTy + 0.5 },
+    { minTx: bMaxTx - 0.5, maxTx: bMaxTx + 0.5, minTy: bMinTy - 0.5, maxTy: bMaxTy + 0.5 },
+    { minTx: bMinTx - 0.5, maxTx: bGateTx - 1.45, minTy: bMaxTy - 0.5, maxTy: bMaxTy + 0.5 },
+    { minTx: bGateTx + 1.45, maxTx: bMaxTx + 0.5, minTy: bMaxTy - 0.5, maxTy: bMaxTy + 0.5 },
+    { minTx: bGateTx - 1.55, maxTx: bGateTx + 1.55, minTy: bMaxTy - 0.5, maxTy: bMaxTy + 0.5, gateId: bGateId },
+  );
+  structureProps.push({ id: 'briarwood-fire', kind: 'campfire', tx: briarLoc.tx, ty: briarLoc.ty + 1.0, anchorX: 0.5, anchorY: 0.92, depthBias: 20 });
+  enemySpawns.push(
+    { id: 'briarwood-captain', kind: 'briar_captain', tx: briarLoc.tx, ty: briarLoc.ty - 1.0 },
+    { id: 'briarwood-archer-1', kind: 'bandit_archer', tx: briarLoc.tx - 2.4, ty: briarLoc.ty - 1.4 },
+    { id: 'briarwood-archer-2', kind: 'bandit_archer', tx: briarLoc.tx + 2.4, ty: briarLoc.ty - 1.4 },
+    { id: 'briarwood-scout-1', kind: 'bandit_scout', tx: briarLoc.tx - 2.0, ty: briarLoc.ty + 1.6 },
+    { id: 'briarwood-scout-2', kind: 'bandit_scout', tx: briarLoc.tx + 2.0, ty: briarLoc.ty + 1.6 },
+  );
+  lootChests.push({
+    id: 'bandit-briarwood-vault',
+    label: 'Briarwood Ranger Vault',
+    tx: briarLoc.tx,
+    ty: bMinTy + 2.0,
+    items: [
+      ['briar_longblade', 1],
+      ['apple_sapling', 2],
+      ['pear_sapling', 2],
+      ['melon_seed', 4],
+      ['wild_honey', 4],
+      ['silver_ingot', 4],
+      ['wild_hide', 6],
+    ],
+  });
+  roads.push(...buildCurvedRoad(rng, cx, cy, bGateTx, bGateTy + 1.8, 0.75, 0.14));
+  const briarDir = compassLabelFromScreen(briarLoc.dxScr, briarLoc.dyScr);
+  pois.push({
+    id: 'poi-briarwood-keep',
+    name: `${briarDir} Briarwood Marauder Keep`,
+    description: 'Timber ranger bastion commanded by the Briar Captain boss — guards the Briar Longblade & rare orchard spoils!',
+    category: 'danger',
+    tx: briarLoc.tx,
+    ty: briarLoc.ty,
+    discoverRadius: 12.0,
+  });
+
+  // 4C. Frostpeak Raider Bastion (Alpine Stone Fortress w/ Frostpeak Champion boss)
+  const frostLoc = placeInSector(baseRotation + Math.PI * 1.65, 0.36, 0.68, 0.88, 15.5, true);
+  const fHalf = 5;
+  const fMinTx = frostLoc.tx - fHalf;
+  const fMaxTx = frostLoc.tx + fHalf;
+  const fMinTy = frostLoc.ty - fHalf;
+  const fMaxTy = frostLoc.ty + fHalf;
+  const fGateId = 'frostpeak-bastion-gate';
+  const fGateTx = frostLoc.tx;
+  const fGateTy = fMaxTy;
+  rectPads.push({
+    minTx: fMinTx,
+    maxTx: fMaxTx,
+    minTy: fMinTy,
+    maxTy: fMaxTy,
+    fullStoneCourtyard: true,
+    gateApproachTiles: [
+      { tx: fGateTx - 1, ty: fGateTy },
+      { tx: fGateTx, ty: fGateTy },
+      { tx: fGateTx + 1, ty: fGateTy },
+      { tx: fGateTx, ty: fGateTy + 1 },
+    ],
+  });
+  fortressOutlines.push({
+    id: 'frostpeak-bastion',
+    style: 'stone',
+    minTx: fMinTx,
+    maxTx: fMaxTx,
+    minTy: fMinTy,
+    maxTy: fMaxTy,
+  });
+  treeExclusionBoxes.push({
+    minTx: fMinTx - 3.0,
+    maxTx: fMaxTx + 3.0,
+    minTy: fMinTy - 3.0,
+    maxTy: fMaxTy + 3.5,
+  });
+  for (const x of span(fMinTx + 1.2, fMaxTx - 1.2)) {
+    structureProps.push({ id: `frostpeak-nw-${x}`, kind: 'stoneFortWall', tx: x, ty: fMinTy, anchorX: 0.5, anchorY: 0.795, depthBias: 8 });
+  }
+  for (const y of span(fMinTy + 1.2, fMaxTy - 1.2)) {
+    structureProps.push({ id: `frostpeak-sw-${y}`, kind: 'stoneFortWall', tx: fMinTx, ty: y, anchorX: 0.5, anchorY: 0.795, flipX: true, depthBias: 8 });
+    structureProps.push({ id: `frostpeak-ne-${y}`, kind: 'stoneFortWall', tx: fMaxTx, ty: y, anchorX: 0.5, anchorY: 0.795, flipX: true, depthBias: 8 });
+  }
+  for (const x of span(fMinTx + 1.2, fGateTx - 3.2)) {
+    structureProps.push({ id: `frostpeak-sel-${x}`, kind: 'stoneFortWall', tx: x, ty: fMaxTy, anchorX: 0.5, anchorY: 0.795, depthBias: 10 });
+  }
+  for (const x of span(fGateTx + 3.2, fMaxTx - 1.2)) {
+    structureProps.push({ id: `frostpeak-ser-${x}`, kind: 'stoneFortWall', tx: x, ty: fMaxTy, anchorX: 0.5, anchorY: 0.795, depthBias: 10 });
+  }
+  structureProps.push({
+    id: fGateId,
+    kind: 'stoneGateClosed',
+    tx: fGateTx,
+    ty: fGateTy,
+    anchorX: 0.5,
+    anchorY: 0.828,
+    depthBias: 18,
+    occluder: true,
+    occludeBox: { dx: -94, dy: -214, w: 188, h: 162 },
+  });
+  gates.push({ id: fGateId, propId: fGateId, label: 'Frostpeak Bastion Gate', style: 'stone', tx: fGateTx, ty: fGateTy });
+  wallRects.push(
+    { minTx: fMinTx - 0.5, maxTx: fMaxTx + 0.5, minTy: fMinTy - 0.5, maxTy: fMinTy + 0.5 },
+    { minTx: fMinTx - 0.5, maxTx: fMinTx + 0.5, minTy: fMinTy - 0.5, maxTy: fMaxTy + 0.5 },
+    { minTx: fMaxTx - 0.5, maxTx: fMaxTx + 0.5, minTy: fMinTy - 0.5, maxTy: fMaxTy + 0.5 },
+    { minTx: fMinTx - 0.5, maxTx: fGateTx - 1.55, minTy: fMaxTy - 0.5, maxTy: fMaxTy + 0.5 },
+    { minTx: fGateTx + 1.55, maxTx: fMaxTx + 0.5, minTy: fMaxTy - 0.5, maxTy: fMaxTy + 0.5 },
+    { minTx: fGateTx - 1.65, maxTx: fGateTx + 1.65, minTy: fMaxTy - 0.5, maxTy: fMaxTy + 0.5, gateId: fGateId },
+  );
+  structureProps.push({ id: 'frostpeak-fire', kind: 'campfire', tx: frostLoc.tx, ty: frostLoc.ty + 1.0, anchorX: 0.5, anchorY: 0.92, depthBias: 20 });
+  enemySpawns.push(
+    { id: 'frostpeak-champion', kind: 'frostpeak_champion', tx: frostLoc.tx, ty: frostLoc.ty - 1.0 },
+    { id: 'frostpeak-knight-1', kind: 'bandit_knight', tx: frostLoc.tx - 2.2, ty: frostLoc.ty + 1.6 },
+    { id: 'frostpeak-knight-2', kind: 'bandit_knight', tx: frostLoc.tx + 2.2, ty: frostLoc.ty + 1.6 },
+    { id: 'frostpeak-xbow-1', kind: 'bandit_crossbowman', tx: frostLoc.tx - 2.4, ty: frostLoc.ty - 1.4 },
+    { id: 'frostpeak-xbow-2', kind: 'bandit_crossbowman', tx: frostLoc.tx + 2.4, ty: frostLoc.ty - 1.4 },
+  );
+  lootChests.push({
+    id: 'bandit-frostpeak-vault',
+    label: 'Frostpeak Raider Vault',
+    tx: frostLoc.tx,
+    ty: fMinTy + 2.0,
+    items: [
+      ['frostpeak_battleaxe', 1],
+      ['frostroot_seed', 5],
+      ['gold_ingot', 4],
+      ['silver_ingot', 4],
+      ['highland_crystal', 3],
+      ['frostroot_elixir', 1],
+    ],
+  });
+  roads.push(...buildCurvedRoad(rng, cx, cy, fGateTx, fGateTy + 1.8, 0.8, 0.14));
+  const frostDir = compassLabelFromScreen(frostLoc.dxScr, frostLoc.dyScr);
+  pois.push({
+    id: 'poi-frostpeak-bastion',
+    name: `${frostDir} Frostpeak Raider Bastion`,
+    description: 'Alpine stone bastion held by the Frostpeak Champion boss — guards the Frostpeak Battleaxe & winter relics!',
+    category: 'danger',
+    tx: frostLoc.tx,
+    ty: frostLoc.ty,
+    discoverRadius: 12.5,
+  });
+
+  // 5. Wild Orchard Glades (Apple & Pear fruit trees, tuned by wildlifeAbundance)
   let orchardIdx = 0;
-  for (let oi = 0; oi < preset.orchardCount; oi++) {
-    const ang = baseRotation + 2.1 + (oi / preset.orchardCount) * Math.PI * 2;
+  const orchardCount =
+    ctx.tuning.wildlifeAbundance === 'low'
+      ? Math.max(1, preset.orchardCount - 1)
+      : ctx.tuning.wildlifeAbundance === 'high'
+        ? preset.orchardCount + 2
+        : preset.orchardCount;
+  for (let oi = 0; oi < orchardCount; oi++) {
+    const ang = baseRotation + 2.1 + (oi / orchardCount) * Math.PI * 2;
     const loc = placeInSector(ang, 0.4, 0.36, 0.68, 7.5, false);
     const biome = sampleBiomeAt(seedHash, cx, cy, width, loc.tx, loc.ty);
     const dir = compassLabelFromScreen(loc.dxScr, loc.dyScr);

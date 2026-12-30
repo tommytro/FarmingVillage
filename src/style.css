@@ -127,7 +127,11 @@ body {
   display: flex;
   flex-direction: column;
   gap: 7px;
-  min-width: 270px;
+  min-width: 296px;
+}
+
+.env-controls .btn-strip {
+  flex-wrap: nowrap;
 }
 
 .control-group {
@@ -203,6 +207,10 @@ body {
   color: var(--parchment-dim);
   display: flex;
   gap: 12px;
+}
+
+.status-readout > span {
+  white-space: nowrap;
 }
 
 .status-readout strong {
@@ -3224,4 +3232,141 @@ body {
   height: 100%;
   background: #72a44c;
   width: 28%;
+}
+
+/* World-Gen Tuning Sliders Bar (Save Menu) */
+.save-tuning-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.save-tuning-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 9.5px;
+  color: var(--parchment-dim);
+}
+
+.save-tuning-item label {
+  display: flex;
+  justify-content: space-between;
+  font-weight: 700;
+  color: var(--ivory);
+}
+
+.save-tuning-item input[type='range'] {
+  width: 100%;
+  accent-color: #eab444;
+  cursor: pointer;
+}
+
+/* Seasonal Festival Modal & HUD Pill */
+.hud-festival-pill {
+  align-self: flex-start;
+  font-size: 10px;
+  padding: 3px 8px;
+  border-color: #eab444;
+  color: #f6d878;
+}
+
+.festival-modal-card {
+  width: min(760px, 94vw);
+  max-height: 86vh;
+  overflow-y: auto;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.festival-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.festival-greet-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  background: rgba(30, 32, 36, 0.7);
+  border: 1px solid var(--slate-mid);
+}
+
+.festival-greeting {
+  font-size: 11px;
+  color: var(--ivory);
+  font-style: italic;
+  flex: 1;
+  min-width: 220px;
+}
+
+.festival-body-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.festival-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.festival-section-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #f6d878;
+}
+
+.festival-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.festival-item-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  background: rgba(34, 37, 42, 0.92);
+  border: 1px solid var(--slate-mid);
+}
+
+.festival-item-row.is-done {
+  opacity: 0.62;
+}
+
+.festival-item-icon {
+  width: 28px;
+  height: 28px;
+  image-rendering: pixelated;
+  flex-shrink: 0;
+}
+
+.festival-item-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.festival-item-meta strong {
+  font-size: 11px;
+  color: var(--ivory);
+}
+
+.festival-item-meta span {
+  font-size: 9.5px;
+  color: var(--parchment-dim);
 }
