@@ -37,6 +37,14 @@ export class PixelCamera {
   private readonly canvas: HTMLCanvasElement;
   private readonly onResizeCallback?: (viewW: number, viewH: number) => void;
   private bounds: CameraBounds | null = null;
+  private shakeTimer = 0;
+  private shakeDuration = 0;
+  private shakeIntensity = 0;
+  private shakeDirX = 0;
+  private shakeDirY = 0;
+  private shakeOffsetX = 0;
+  private shakeOffsetY = 0;
+  private shakePhase = 0;
 
   constructor(
     app: Application,
@@ -104,6 +112,21 @@ export class PixelCamera {
     this.applyWorldTransform();
   };
 
+  /** Triggers a subtle damped directional micro-shake snapped cleanly to physical art pixels */
+  addShake(intensityPx: number, durationSec = 0.12, dirX = 0, dirY = 0): void {
+    const capped = Math.min(4.0, Math.max(0, intensityPx));
+    if (capped <= 0 || durationSec <= 0) return;
+    if (this.shakeTimer <= 0 || capped >= this.shakeIntensity * 0.8) {
+      this.shakeIntensity = capped;
+      this.shakeDuration = durationSec;
+      this.shakeTimer = durationSec;
+      const len = Math.hypot(dirX, dirY);
+      this.shakeDirX = len > 0.001 ? dirX / len : 0;
+      this.shakeDirY = len > 0.001 ? dirY / len : 0;
+      this.shakePhase = 0;
+    }
+  }
+
   /** Smoothly tracks target in logical world coordinates, clamped safely inside forested world bounds */
   follow(targetX: number, targetY: number, dt: number, instant = false): void {
     let clampedX = targetX;
@@ -129,6 +152,29 @@ export class PixelCamera {
       this.x += (clampedX - this.x) * t;
       this.y += (clampedY - this.y) * t;
     }
+
+    if (this.shakeTimer > 0) {
+      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+      this.shakePhase += dt * 58;
+      const ratio = this.shakeDuration > 0 ? this.shakeTimer / this.shakeDuration : 0;
+      const decay = ratio * ratio;
+      const amp = this.shakeIntensity * decay;
+      const oscA = Math.sin(this.shakePhase);
+      const oscB = Math.cos(this.shakePhase * 1.43);
+      if (this.shakeDirX !== 0 || this.shakeDirY !== 0) {
+        const px = -this.shakeDirY;
+        const py = this.shakeDirX;
+        this.shakeOffsetX = (this.shakeDirX * oscA + px * oscB * 0.45) * amp;
+        this.shakeOffsetY = (this.shakeDirY * oscA + py * oscB * 0.45) * amp;
+      } else {
+        this.shakeOffsetX = oscA * amp;
+        this.shakeOffsetY = oscB * amp * 0.8;
+      }
+    } else {
+      this.shakeOffsetX = 0;
+      this.shakeOffsetY = 0;
+    }
+
     this.applyWorldTransform();
   }
 
@@ -144,8 +190,8 @@ export class PixelCamera {
   }
 
   private applyWorldTransform(): void {
-    const wx = Math.round((this.viewportWidth / 2 - this.x) * this.scale);
-    const wy = Math.round((this.viewportHeight / 2 - this.y) * this.scale);
+    const wx = Math.round((this.viewportWidth / 2 - this.x + this.shakeOffsetX) * this.scale);
+    const wy = Math.round((this.viewportHeight / 2 - this.y + this.shakeOffsetY) * this.scale);
     this.worldContainer.x = wx;
     this.worldContainer.y = wy;
     this.worldGlowContainer.x = wx;

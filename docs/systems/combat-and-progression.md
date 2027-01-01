@@ -3,8 +3,9 @@
 > Part of *FarmingVillage* docs. See [game-design.md](../game-design.md) & [architecture.md](../architecture.md).
 
 ## 1. Real-Time Action RPG Combat (`src/sim/enemies.ts`, `src/game/combatAndDeath.ts`)
-- **Controls**: **`LMB`** Attack/Use Tool, **`Spacebar`** Dodge Dash (with i-frames), **`RMB`** Parry (with melee weapon equipped).
-- **Parry & Riposte**: Timing `RMB` against incoming melee hits or arrows negates all damage, deflects arrows, triggers metallic sparks + **`PARRY!`** popup, staggers melee attackers, and primes the next counter-strike for **`1.75×` critical damage**.
+- **Controls**: **`LMB`** Attack/Use Tool (aims smoothly toward mouse cursor, falling back to WASD/facing), **`Spacebar`** Dodge Dash (with i-frames, WASD-steered), **`RMB` / `Q`** Parry (with melee weapon equipped, cursor-aimed).
+- **Fluid Locomotion, 3-Hit Combo & Impact Juice (`src/world/player.ts`, `src/art/playerRig.ts`, `src/art/playerWeapons.ts`)**: Snappy acceleration/deceleration (~80–90ms ramp, zero slipperiness), velocity-proportional 8-frame walk/run with turn/stop dust puffs, **3-hit alternating sword combo** (`Forehand Diagonal` → `Backhand Reverse` → `Two-Handed Heavy Overhead Cleave`, 0.58s chain window, unchanged DPS/damage) with tapered crescent pixel slash smears, collision-safe forward micro-step-in, subtle **hitstop freeze-frames** (24–65ms on melee/tool/parry impacts), damped pixel-snapped **micro camera shake**, and distinct visuals for all 9 weapon tiers (`rustic`, `iron`, `steel`, `silver`, `runic`, `spiderfang`, `cleaver`, `briar`, `battleaxe`) + 6 tool animations (`axe`, `pickaxe`, `hammer`, `hoe`, `watering_can`, `fishing_cast`).
+- **Parry & Riposte**: Timing `RMB` against incoming melee hits or arrows negates all damage, deflects arrows, triggers hitstop + camera shake + metallic sparks + **`PARRY!`** popup, staggers melee attackers, and primes the next counter-strike for **`1.75×` critical damage**.
 - **Enemies**:
   - Overworld wildlife: **Wild Forest Boars**, **Highland Wolves**.
   - Bandits: **Swordsmen**, ranged **Archers**, elite **Bandit Heavy Knights**, **Bandit Crossbowmen**, and greatsword **Bandit King** boss (guarding **`Highland Steel Sword`** `24 ATK`).

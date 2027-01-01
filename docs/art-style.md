@@ -126,24 +126,26 @@ Sampled and unified from `palette_h2_clear_highland.jpg`. **Color Character**: c
 ## 7. Customizable Character Paper-Doll Sprite Spec *(Confirmed)*
 
 - **Base Standing Canvas**: **`64 × 64` px** (`~26–34 × 48–52` px character, feet anchor `(32, 58)`).
-- **Runtime Animation Cell**: **`80 × 80` px** (`+8 px` margin on every side, feet anchor `(40, 66)`) so wide sword-slash arcs, overhead axe/tool swings, and forward sprint leans never clip.
+- **Runtime Animation Cell**: **`96 × 96` px** (`+16 px` margin on every side, feet anchor `(48, 74)`) so wide 3-hit sword-slash smears, overhead tool swings, two-handed cleaves, and crouched forward sprint/dodge leans never clip.
 - **Directions**: **4 isometric diagonals** (**SE, SW, NE, NW**) — authored as **SE** (front-right) + **NE** (back-right) and mirrored horizontally for SW/NW.
-- **Real-PNG Fidelity + Zero-Separation Animation Rule (`src/art/playerSprites.ts`)**: NEVER replace real concept-matched PNG character art with code-drawn `ellipse`/`capsule` shapes (which breaks art-style cohesion), and NEVER animate by shifting disjoint cut-up rectangles apart (which opens gaps at neck/shoulders/hips). Animate real processed `64×64` PNG turnarounds (`hero_se.png`, `hero_ne.png`, and future real-PNG villager turnarounds) using **continuous inverse-mapped pixel warping** (head rigid, torso smoothly sheared, thighs anchored 0px at hip seam while boots stride smoothly—verified to 1 connected silhouette with zero gaps), and graduate to full authored multi-frame PNG sprite sheets (AI-generated + pixel-processed or Aseprite hand-polished) as animations expand.
-  1. `shadow` (grounded oval contact shadow)
+- **Real-PNG Fidelity + Articulated Pixel-Layer Rig (`src/art/playerRig.ts`, `src/art/playerWeapons.ts`, `src/art/playerSprites.ts`)**: NEVER replace real concept-matched PNG character art with code-drawn `ellipse`/`capsule` shapes (which breaks art-style cohesion). Real processed `64×64` PNG turnarounds (`hero_se.png`, `hero_ne.png`) are decomposed into anatomical pixel layers (rigid head + bouncing hair crown, twisting/squashing torso with cleanly inpainted arm sockets, independently bouncing backpack, 2-bone articulated front & back arms sampled directly from the hero's real sleeve/cuff/bracer/hand pixels, 2-segment knee-bending legs), paired with 1px-outlined oriented weapons (`9` tiers) & tools (`6` kinds) and tapered crescent pixel smear ribbons.
+  1. `shadow` (live GPU silhouette shadow + grounded contact AO)
   2. `body_base` (skin tone ramp via palette LUT)
-  3. `legs_boots` (pants / skirt / boots)
-  4. `torso_outfit` (tunic / apron / armor / cloak)
-  5. `hair_headgear` (hairstyles with palette-swapped hair colors, hoods, hats, helms)
-  6. `held_item` (sword, axe, hoe, hammer, bow, shield, watering can)
+  3. `legs_boots` (pants / skirt / boots with 2-segment knee bend)
+  4. `torso_outfit` (tunic / apron / armor / cloak with twist & squash)
+  5. `hair_headgear` (rigid face + hair bounce)
+  6. `held_item` (9 distinct weapons, 6 tools, fishing rod, rowboat oar)
 - **Villager Lifecycle Sprite Variants *(Confirmed)***:
   - **Male & Female** character types required across **4 life stages**: **Baby**, **Child**, **Teenager**, and **Adult** (proportionally scaled to the `~50px` adult hero standard; Elder stage TBD).
-- **Implemented Animation States (6 States × 4 Diagonals)**:
-  - `idle`: 4-frame breathing cycle + periodic natural eye blink on SE/SW
-  - `walk`: 6-frame stride (contact / down / passing + opposite arm swing & pack bounce)
-  - `run`: 6-frame sprint with forward lean, wider stride, and footstep dust puffs
-  - `attack`: 4-frame planted melee sword slash (no forward lunge) with sweeping pixel slash-arc VFX and strike sparks
-  - `tool`: 4-frame overhead axe/tool swing with ground impact particles
-  - `dodge`: 4-frame crouched forward dash with speed streaks, dust burst, and translucent dash afterimages
+- **Implemented Player Animation States (10 States × 4 Diagonals)**:
+  - `idle`: 8-frame sinusoidal breathing cycle + secondary backpack lag + periodic natural eye blink on SE/SW
+  - `walk`: **8-frame** genuine hand-drawn, palette-locked PNG sprite strips (`hero_walk_se.png`, `hero_walk_ne.png`, mirrored for `SW`/`NW`, Contact/Down/Passing/Up × 2 steps) modeled after modern isometric RPGs (*Octopath Traveler*, *Sea of Stars*, *Ragnarok Online*)
+  - `run`: **6-frame** genuine hand-drawn, palette-locked PNG sprite strips (`hero_run_se.png`, `hero_run_ne.png`, mirrored for `SW`/`NW`, phase-locked across walk ↔ run transitions) with forward athletic lean, pumping elbows & airborne sprint reach
+  - `attack`: 3-hit alternating melee combo (`Forehand Diagonal` → `Backhand Reverse` → `Two-Handed Heavy Overhead Cleave`, 6 frames each, pure animation/feel with unchanged DPS), tapered pixel crescent smears, collision-safe micro-step-in, and cursor aiming
+  - `tool`: 6 distinct 6-frame animations (`axe`, `pickaxe`, `hammer`, `hoe`, `watering_can`, `fishing_cast`) with accurate contact frames & pouring water droplets
+  - `dodge`: **4-frame** genuine hand-drawn, palette-locked PNG sprite strips (`hero_dodge_se.png`, `hero_dodge_ne.png`, mirrored for `SW`/`NW`: Crouch Launch → Forward Dash Lunge → Extended Glide → Skid Landing) with dash afterimage trails
+  - `parry`: 4-frame braced cross-chest weapon guard rendered with the equipped weapon tier & angled pixel glint cross
+  - `fish` / `ride` / `row`: 6-frame smooth cycles with flexing rod, saddle posting bounce, and pulling/recovering oar
 
 ---
 

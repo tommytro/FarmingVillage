@@ -1,6 +1,7 @@
 import { Container, Graphics, Sprite, Text } from 'pixi.js';
 import {
   buildPlayerTextures,
+  getWeaponAccentColors,
   PLAYER_ANCHOR_X,
   PLAYER_ANCHOR_Y,
   type FacingDir,
@@ -49,11 +50,52 @@ const FACING_TILE_VECTORS: Record<FacingDir, { dx: number; dy: number }> = {
   NW: { dx: -1, dy: 0 },
 };
 
-const ACTION_DURATIONS: Record<'attack' | 'tool' | 'dodge', number[]> = {
-  attack: [0.06, 0.085, 0.08, 0.065],
-  tool: [0.09, 0.065, 0.11, 0.08],
-  dodge: [0.05, 0.09, 0.08, 0.06],
+const TOOL_DURATIONS: Record<PlayerToolAnimKind, number[]> = {
+  axe: [0.075, 0.055, 0.05, 0.075, 0.06, 0.055],
+  pickaxe: [0.08, 0.06, 0.05, 0.085, 0.06, 0.05],
+  hammer: [0.055, 0.045, 0.04, 0.065, 0.05, 0.045],
+  hoe: [0.065, 0.05, 0.065, 0.075, 0.055, 0.045],
+  watering_can: [0.05, 0.065, 0.095, 0.09, 0.055, 0.045],
+  fishing_cast: [0.065, 0.05, 0.045, 0.06, 0.055, 0.05],
 };
+
+const COMBO_DURATIONS: readonly [number[], number[], number[]] = [
+  [0.05, 0.042, 0.058, 0.05, 0.048, 0.042], // Forehand (~0.29s)
+  [0.048, 0.042, 0.058, 0.05, 0.048, 0.044], // Backhand (~0.29s)
+  [0.075, 0.052, 0.072, 0.055, 0.048, 0.043], // Heavy Overhead Cleave (~0.345s)
+];
+
+const DODGE_DURATIONS = [0.045, 0.085, 0.085, 0.065]; // 4 hand-drawn frames (~0.28s total)
+
+const TOOL_IMPACT_FRAME: Record<PlayerToolAnimKind, number> = {
+  axe: 3,
+  pickaxe: 3,
+  hammer: 3,
+  hoe: 2,
+  watering_can: 2,
+  fishing_cast: -1, // Cast session already launched immediately on input
+};
+
+const SWORD_TIER_SET = new Set<string>([
+  'rustic',
+  'iron',
+  'steel',
+  'silver',
+  'runic',
+  'spiderfang',
+  'cleaver',
+  'briar',
+  'battleaxe',
+]);
+
+const TOOL_KIND_SET = new Set<string>([
+  'axe',
+  'pickaxe',
+  'hammer',
+  'hoe',
+  'watering_can',
+  'fishing_cast',
+]);
 
 export class Player {
   /** Position in continuous isometric tile coordinates (starts in the open forest camp clearing) */
@@ -82,21 +124,36 @@ export class Player {
 
   private animTimer = 0;
   private animFrame = 0;
+  private velTx = 0;
+  private velTy = 0;
+  private prevMoveScreenX = 0;
+  private prevMoveScreenY = 0;
+  private wasSprinting = false;
   private blinkCooldown = 2.8;
   private blinkTimer = 0;
   private dodgeCooldown = 0;
   private damageFlashTimer = 0;
   private parryWindowTimer = 0;
   private parryCooldown = 0;
+  private parryFrameIdx = 0;
   private slashArcTimer = 0;
+  private slashArcCombo: 0 | 1 | 2 = 0;
+  private slashArcFacing: FacingDir = 'SE';
+  private hitstopTimer = 0;
+  private hitstopRattleX = 0;
+  private comboStep: 0 | 1 | 2 = 0;
+  private activeAttackCombo: 0 | 1 | 2 = 0;
+  private comboResetTimer = 0;
   private queuedAction: 'attack' | 'tool' | 'dodge' | null = null;
+  private queuedVisual: PlayerToolAnimKind | PlayerSwordVisualTier | undefined = undefined;
   private actionDir = { dx: 1, dy: 0 };
+  private aimResolver: ((clientX: number, clientY: number) => { x: number; y: number }) | null = null;
   onToolImpact?: () => void;
   onAttackImpact?: () => void;
 
   private readonly walkSpeed = 3.2; // tiles/sec
   private readonly runSpeed = 5.0; // tiles/sec
-  private readonly dodgeSpeed = 8.4; // tiles/sec
+  private readonly dodgeSpeed = 8.8; // tiles/sec
 
   constructor(atlas: RawImageAtlas) {
     this.textures = buildPlayerTextures(atlas);
@@ -149,6 +206,78 @@ export class Player {
     }
   }
 
+  /** Registers a screen-to-world mouse coordinate resolver for crisp cursor aiming */
+  setAimResolver(resolver: (clientX: number, clientY: number) => { x: number; y: number }): void {
+    this.aimResolver = resolver;
+  }
+
+  /** Triggers a brief tactile impact freeze-frame (hitstop) */
+  triggerHitstop(durationSec: number): void {
+    const capped = Math.min(0.08, Math.max(0, durationSec));
+    if (capped > this.hitstopTimer) this.hitstopTimer = capped;
+  }
+
+  isInHitstop(): boolean {
+    return this.hitstopTimer > 0;
+  }
+
+  get currentComboStep(): 0 | 1 | 2 {
+    return this.activeAttackCombo;
+  }
+
+  getActionDir(): { dx: number; dy: number } {
+    return this.actionDir;
+  }
+
+  private resolveAim(
+    input: InputManager | undefined,
+    preferWasd: boolean,
+  ): { dx: number; dy: number; facing: FacingDir } {
+    const axis = input ? input.getScreenMoveAxis() : { x: 0, y: 0 };
+    if (preferWasd && (axis.x !== 0 || axis.y !== 0)) {
+      const facing = this.facingFromVector(axis.x, axis.y);
+      let dtx = axis.x * 0.5 + axis.y;
+      let dty = axis.y - axis.x * 0.5;
+      const len = Math.hypot(dtx, dty) || 1;
+      return { dx: dtx / len, dy: dty / len, facing };
+    }
+
+    if (input?.hasMouse && this.aimResolver) {
+      const worldTarget = this.aimResolver(input.mouseClientX, input.mouseClientY);
+      const pos = this.screenPos;
+      const sx = worldTarget.x - pos.x;
+      const sy = worldTarget.y - (pos.y - 16);
+      if (Math.hypot(sx, sy) >= 6) {
+        const facing = this.facingFromVector(sx, sy);
+        let dtx = sx * 0.5 + sy;
+        let dty = sy - sx * 0.5;
+        const len = Math.hypot(dtx, dty) || 1;
+        return { dx: dtx / len, dy: dty / len, facing };
+      }
+    }
+
+    if (axis.x !== 0 || axis.y !== 0) {
+      const facing = this.facingFromVector(axis.x, axis.y);
+      let dtx = axis.x * 0.5 + axis.y;
+      let dty = axis.y - axis.x * 0.5;
+      const len = Math.hypot(dtx, dty) || 1;
+      return { dx: dtx / len, dy: dty / len, facing };
+    }
+
+    const f = FACING_TILE_VECTORS[this.facing];
+    return { dx: f.dx, dy: f.dy, facing: this.facing };
+  }
+
+  private facingFromVector(sx: number, sy: number): FacingDir {
+    if (sy < -0.1) {
+      return sx < 0 ? 'NW' : 'NE';
+    }
+    if (sy > 0.1) {
+      return sx < 0 ? 'SW' : 'SE';
+    }
+    return sx < 0 ? (this.facing === 'NE' || this.facing === 'NW' ? 'NW' : 'SW') : this.facing === 'NE' || this.facing === 'NW' ? 'NE' : 'SE';
+  }
+
   triggerAction(
     action: 'attack' | 'tool' | 'dodge',
     input: InputManager,
@@ -156,42 +285,51 @@ export class Player {
   ): void {
     if (action === 'dodge' && this.dodgeCooldown > 0) return;
 
-    if (action === 'tool' && visualOverride && (visualOverride === 'axe' || visualOverride === 'pickaxe' || visualOverride === 'hammer' || visualOverride === 'hoe' || visualOverride === 'watering_can')) {
-      this.activeToolKind = visualOverride;
-    } else if (action === 'attack' && visualOverride && (visualOverride === 'rustic' || visualOverride === 'iron' || visualOverride === 'steel' || visualOverride === 'silver' || visualOverride === 'runic')) {
-      this.activeSwordTier = visualOverride;
+    if (action === 'tool' && visualOverride && TOOL_KIND_SET.has(visualOverride)) {
+      this.activeToolKind = visualOverride as PlayerToolAnimKind;
+    } else if (action === 'attack' && visualOverride && SWORD_TIER_SET.has(visualOverride)) {
+      this.activeSwordTier = visualOverride as PlayerSwordVisualTier;
     }
 
-    // Buffer action cleanly if we're near the end of an active animation
+    // Buffer action cleanly if we're in the middle of an active swing/dash
     if (this.state === 'attack' || this.state === 'tool' || this.state === 'dodge') {
       this.queuedAction = action;
+      this.queuedVisual = visualOverride;
       return;
     }
 
-    this.startAction(action, input);
+    this.startAction(action, input, visualOverride);
   }
 
-  private startAction(action: 'attack' | 'tool' | 'dodge', input: InputManager): void {
-    // Allow aiming action immediately toward held directional keys
-    const axis = input.getScreenMoveAxis();
-    if (axis.x !== 0 || axis.y !== 0) {
-      this.updateFacingFromAxis(axis.x, axis.y);
-      let dtx = axis.x * 0.5 + axis.y;
-      let dty = axis.y - axis.x * 0.5;
-      const len = Math.hypot(dtx, dty) || 1;
-      this.actionDir = { dx: dtx / len, dy: dty / len };
-    } else {
-      const f = FACING_TILE_VECTORS[this.facing];
-      this.actionDir = { dx: f.dx, dy: f.dy };
+  private startAction(
+    action: 'attack' | 'tool' | 'dodge',
+    input: InputManager,
+    visualOverride?: PlayerToolAnimKind | PlayerSwordVisualTier,
+  ): void {
+    if (action === 'tool' && visualOverride && TOOL_KIND_SET.has(visualOverride)) {
+      this.activeToolKind = visualOverride as PlayerToolAnimKind;
+    } else if (action === 'attack' && visualOverride && SWORD_TIER_SET.has(visualOverride)) {
+      this.activeSwordTier = visualOverride as PlayerSwordVisualTier;
     }
+
+    // Dodge prioritizes WASD steering; attack & tool aim smoothly toward the mouse cursor!
+    const aim = this.resolveAim(input, action === 'dodge');
+    this.facing = aim.facing;
+    this.actionDir = { dx: aim.dx, dy: aim.dy };
 
     this.state = action;
     this.animFrame = 0;
     this.animTimer = 0;
+    this.velTx *= 0.25;
+    this.velTy *= 0.25;
 
-    if (action === 'dodge') {
+    if (action === 'attack') {
+      this.activeAttackCombo = this.comboStep;
+      this.comboStep = ((this.comboStep + 1) % 3) as 0 | 1 | 2;
+      this.comboResetTimer = 0.58;
+    } else if (action === 'dodge') {
       this.dodgeCooldown = 0.42;
-      this.spawnDustBurst(6, 1.3);
+      this.spawnDustBurst(7, 1.35);
       this.spawnDashGhost();
     }
   }
@@ -339,25 +477,29 @@ export class Player {
     return this.parryWindowTimer > 0;
   }
 
-  /** Initiates a crisp 0.30s melee Parry stance (`RMB` with Sword equipped) */
-  triggerParry(): boolean {
+  /** Initiates a crisp 0.30s melee Parry stance (`RMB` / `Q` with Sword equipped), aiming toward cursor */
+  triggerParry(input?: InputManager, swordTier?: PlayerSwordVisualTier): boolean {
     if (this.parryCooldown > 0 || this.state === 'dodge') return false;
+    if (swordTier) this.activeSwordTier = swordTier;
+    const aim = this.resolveAim(input, false);
+    this.facing = aim.facing;
+    this.actionDir = { dx: aim.dx, dy: aim.dy };
     this.parryWindowTimer = 0.3;
     this.parryCooldown = 0.55;
+    this.parryFrameIdx = 0;
     // Brief subtle glint burst signaling active parry timing
-    const f = FACING_TILE_VECTORS[this.facing];
-    const p = tileToScreen(this.tx + f.dx * 0.45, this.ty + f.dy * 0.45, this.z);
-    for (let i = 0; i < 6; i++) {
+    const p = tileToScreen(this.tx + this.actionDir.dx * 0.45, this.ty + this.actionDir.dy * 0.45, this.z);
+    for (let i = 0; i < 8; i++) {
       this.particles.push({
         x: p.x + (Math.random() - 0.5) * 10,
-        y: p.y - 16 + (Math.random() - 0.5) * 10,
-        vx: (Math.random() - 0.5) * 32,
-        vy: -(8 + Math.random() * 16),
-        gravity: 30,
+        y: p.y - 17 + (Math.random() - 0.5) * 10,
+        vx: (Math.random() - 0.5) * 38,
+        vy: -(10 + Math.random() * 18),
+        gravity: 34,
         age: 0,
         life: 0.22,
-        size: 1,
-        color: i % 2 === 0 ? PALETTE.ivory : PALETTE.waterLight,
+        size: i % 3 === 0 ? 2 : 1,
+        color: i % 2 === 0 ? PALETTE.ivory : PALETTE.amberBase,
       });
     }
     return true;
@@ -537,30 +679,58 @@ export class Player {
     }
   }
 
+  /** Spawns directional hit sparks right at a struck enemy position */
+  spawnHitSparks(worldX: number, worldY: number, crit = false): void {
+    const accent = getWeaponAccentColors(this.activeSwordTier);
+    const count = crit ? 14 : 8;
+    const baseAng = Math.atan2(this.actionDir.dy - this.actionDir.dx * 0.5, this.actionDir.dx + this.actionDir.dy);
+    for (let i = 0; i < count; i++) {
+      const spread = (Math.random() - 0.5) * 1.4;
+      const spd = (crit ? 68 : 46) + Math.random() * 42;
+      this.particles.push({
+        x: worldX + (Math.random() - 0.5) * 8,
+        y: worldY + (Math.random() - 0.5) * 8,
+        vx: Math.cos(baseAng + spread) * spd,
+        vy: Math.sin(baseAng + spread) * spd * 0.7 - 10,
+        gravity: 95,
+        age: 0,
+        life: (crit ? 0.34 : 0.24) + Math.random() * 0.14,
+        size: crit && i % 3 === 0 ? 2 : i % 2 === 0 ? 2 : 1,
+        color: i % 3 === 0 ? PALETTE.ivory : i % 3 === 1 ? (crit ? PALETTE.amberBase : accent.mid) : accent.trail,
+      });
+    }
+  }
+
   private spawnStrikeSparks(kind: 'slash' | 'tool'): void {
-    const f = FACING_TILE_VECTORS[this.facing];
-    const impact = tileToScreen(this.tx + f.dx * 0.65, this.ty + f.dy * 0.65, this.z);
-    const count = kind === 'slash' ? 6 : 8;
+    const impact = tileToScreen(
+      this.tx + this.actionDir.dx * 0.65,
+      this.ty + this.actionDir.dy * 0.65,
+      this.z,
+    );
+    const accent = getWeaponAccentColors(this.activeSwordTier);
+    const count = kind === 'slash' ? (this.activeAttackCombo === 2 ? 11 : 7) : 8;
     for (let i = 0; i < count; i++) {
       const col =
         kind === 'slash'
-          ? i % 2 === 0
+          ? i % 3 === 0
             ? PALETTE.ivory
-            : PALETTE.waterLight
+            : i % 3 === 1
+              ? accent.mid
+              : accent.trail
           : i % 3 === 0
             ? PALETTE.woodLight
             : i % 3 === 1
               ? PALETTE.dirtLight
               : PALETTE.amberBase;
       this.particles.push({
-        x: impact.x + (Math.random() - 0.5) * 10,
-        y: impact.y - (kind === 'slash' ? 14 : 4) + (Math.random() - 0.5) * 6,
-        vx: (Math.random() - 0.5) * 48,
-        vy: -(16 + Math.random() * 28),
-        gravity: 95,
+        x: impact.x + (Math.random() - 0.5) * 12,
+        y: impact.y - (kind === 'slash' ? 14 : 4) + (Math.random() - 0.5) * 8,
+        vx: (Math.random() - 0.5) * 58,
+        vy: -(16 + Math.random() * 32),
+        gravity: 98,
         age: 0,
-        life: 0.26 + Math.random() * 0.18,
-        size: Math.random() > 0.55 ? 2 : 1,
+        life: 0.24 + Math.random() * 0.18,
+        size: Math.random() > 0.5 ? 2 : 1,
         color: col,
       });
     }
@@ -571,10 +741,10 @@ export class Player {
     ghost.anchor.set(PLAYER_ANCHOR_X, PLAYER_ANCHOR_Y);
     ghost.x = this.sprite.x;
     ghost.y = this.sprite.y;
-    ghost.tint = 0x7cb8e8;
-    ghost.alpha = 0.48;
+    ghost.tint = 0x92c8c8;
+    ghost.alpha = 0.44;
     this.vfxLayer.addChild(ghost);
-    this.ghosts.push({ sprite: ghost, age: 0, life: 0.2 });
+    this.ghosts.push({ sprite: ghost, age: 0, life: 0.22 });
   }
 
   update(dt: number, input: InputManager, world: WalkableWorld, speedMult = 1.0): void {
@@ -582,18 +752,51 @@ export class Player {
     if (this.parryWindowTimer > 0) this.parryWindowTimer = Math.max(0, this.parryWindowTimer - dt);
     if (this.parryCooldown > 0) this.parryCooldown = Math.max(0, this.parryCooldown - dt);
     if (this.slashArcTimer > 0) this.slashArcTimer = Math.max(0, this.slashArcTimer - dt);
+    if (this.comboResetTimer > 0 && this.state !== 'attack') {
+      this.comboResetTimer = Math.max(0, this.comboResetTimer - dt);
+      if (this.comboResetTimer <= 0) this.comboStep = 0;
+    }
 
-    // 1. Handle active one-shot animations (Attack / Tool / Dodge)
+    // Impact hitstop freeze-frame with crisp 1px horizontal rattle on heavier strikes!
+    if (this.hitstopTimer > 0) {
+      this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
+      this.hitstopRattleX =
+        this.hitstopTimer > 0.008 ? (Math.sin(performance.now() * 0.22) >= 0 ? 1 : -1) : 0;
+      this.syncVisualPosition();
+      this.updateVfx(dt * 0.35);
+      return;
+    }
+    this.hitstopRattleX = 0;
+
+    // 1. Handle active one-shot animations (3-hit Attack Combo / Per-Tool / 6-frame Dodge)
     if (this.state === 'attack' || this.state === 'tool' || this.state === 'dodge') {
-      const durations = ACTION_DURATIONS[this.state];
+      const durations =
+        this.state === 'attack'
+          ? COMBO_DURATIONS[this.activeAttackCombo]
+          : this.state === 'tool'
+            ? TOOL_DURATIONS[this.activeToolKind]
+            : DODGE_DURATIONS;
       this.animTimer += dt;
 
-      // Apply forward dash velocity on Dodge only (attack stays firmly planted in place!)
+      // Apply forward dash velocity on Dodge; subtle collision-safe micro-step-in on Melee Combos!
       if (this.state === 'dodge') {
-        const dashFactor = this.animFrame === 0 ? 0.5 : this.animFrame === 1 ? 1.0 : this.animFrame === 2 ? 0.75 : 0.2;
+        const dashFactors = [0.55, 1.25, 1.15, 0.35];
+        const dashFactor = dashFactors[Math.min(this.animFrame, dashFactors.length - 1)];
         this.moveWithSlide(
           this.actionDir.dx * this.dodgeSpeed * dashFactor * dt,
           this.actionDir.dy * this.dodgeSpeed * dashFactor * dt,
+          world,
+        );
+      } else if (
+        this.state === 'attack' &&
+        !this.mounted &&
+        !this.boating &&
+        (this.animFrame === 1 || this.animFrame === 2)
+      ) {
+        const stepSpeed = this.activeAttackCombo === 2 ? 1.8 : 1.15;
+        this.moveWithSlide(
+          this.actionDir.dx * stepSpeed * dt,
+          this.actionDir.dy * stepSpeed * dt,
           world,
         );
       }
@@ -602,28 +805,35 @@ export class Player {
         this.animTimer -= durations[this.animFrame];
         this.animFrame++;
 
-        // Trigger crisp VFX & combat/tool hit callbacks on impact frames!
-        if (this.state === 'attack' && this.animFrame === 1) {
-          this.slashArcTimer = 0.14;
+        if (this.state === 'attack' && this.animFrame === 2) {
+          this.slashArcTimer = this.activeAttackCombo === 2 ? 0.19 : 0.15;
+          this.slashArcCombo = this.activeAttackCombo;
+          this.slashArcFacing = this.facing;
           this.spawnStrikeSparks('slash');
           this.onAttackImpact?.();
-        } else if (this.state === 'tool' && this.animFrame === 2) {
-          this.spawnStrikeSparks('tool');
+        } else if (
+          this.state === 'tool' &&
+          this.animFrame === TOOL_IMPACT_FRAME[this.activeToolKind]
+        ) {
+          if (this.activeToolKind !== 'watering_can') {
+            this.spawnStrikeSparks('tool');
+          }
           this.onToolImpact?.();
         } else if (this.state === 'dodge' && (this.animFrame === 1 || this.animFrame === 2)) {
           this.spawnDashGhost();
-          this.spawnDustBurst(2, 0.8);
+          this.spawnDustBurst(2, 0.85);
         }
 
         if (this.animFrame >= durations.length) {
-          // Action complete — execute buffered action if queued, otherwise return cleanly to locomotion
           const nextQueued = this.queuedAction;
+          const nextVisual = this.queuedVisual;
           this.queuedAction = null;
+          this.queuedVisual = undefined;
           this.state = 'idle';
           this.animFrame = 0;
           this.animTimer = 0;
           if (nextQueued) {
-            this.startAction(nextQueued, input);
+            this.startAction(nextQueued, input, nextVisual);
           }
         }
       }
@@ -631,10 +841,10 @@ export class Player {
       if (this.state === 'attack' || this.state === 'tool' || this.state === 'dodge') {
         const frames =
           this.state === 'tool'
-            ? this.textures.toolByKind[this.activeToolKind][this.facing]
+            ? this.textures.getToolFrames(this.activeToolKind, this.facing)
             : this.state === 'attack'
-              ? this.textures.attackByTier[this.activeSwordTier][this.facing]
-              : this.textures[this.state][this.facing];
+              ? this.textures.getAttackFrames(this.activeSwordTier, this.activeAttackCombo, this.facing)
+              : this.textures.dodge[this.facing];
         this.sprite.texture = frames[Math.min(this.animFrame, frames.length - 1)];
         this.syncVisualPosition();
         this.updateVfx(dt);
@@ -642,43 +852,78 @@ export class Player {
       }
     }
 
-    // 2. Locomotion states (Idle / Walk / Sprint)
+    // 2. Locomotion states with snappy acceleration/deceleration (~80-90ms ramp, never slippery!)
     const axis = input.getScreenMoveAxis();
-    const isMoving = axis.x !== 0 || axis.y !== 0;
+    const hasInput = axis.x !== 0 || axis.y !== 0;
+    const sprinting = hasInput && input.isSprinting();
+    const maxSpeed = (sprinting ? this.runSpeed : this.walkSpeed) * Math.max(0.5, speedMult);
 
-    if (isMoving) {
-      const sprinting = input.isSprinting();
-      const targetState: PlayerAnimState = sprinting ? 'run' : 'walk';
-      if (this.state !== targetState) {
-        this.state = targetState;
-        this.animFrame = 0;
-        this.animTimer = 0;
-      }
-
+    let targetVx = 0;
+    let targetVy = 0;
+    if (hasInput) {
       let dtx = axis.x * 0.5 + axis.y;
       let dty = axis.y - axis.x * 0.5;
       const len = Math.hypot(dtx, dty) || 1;
-      dtx /= len;
-      dty /= len;
+      targetVx = (dtx / len) * maxSpeed;
+      targetVy = (dty / len) * maxSpeed;
 
+      // Crisp turn-dust puff on sharp direction reversal while sprinting
+      const dot = axis.x * this.prevMoveScreenX + axis.y * this.prevMoveScreenY;
+      if (!this.boating && this.wasSprinting && dot < -0.4) {
+        this.spawnDustBurst(4, 1.0);
+      }
+      this.prevMoveScreenX = axis.x;
+      this.prevMoveScreenY = axis.y;
       this.updateFacingFromAxis(axis.x, axis.y);
+    } else if (!this.boating && this.wasSprinting && Math.hypot(this.velTx, this.velTy) > 2.8) {
+      // Subtle sprint-stop skid dust puff
+      this.spawnDustBurst(3, 0.85);
+    }
+    this.wasSprinting = sprinting;
 
-      const speed = (sprinting ? this.runSpeed : this.walkSpeed) * Math.max(0.5, speedMult);
-      this.moveWithSlide(dtx * speed * dt, dty * speed * dt, world);
+    const rate = hasInput ? 22 : 24;
+    const blend = 1 - Math.exp(-rate * dt);
+    this.velTx += (targetVx - this.velTx) * blend;
+    this.velTy += (targetVy - this.velTy) * blend;
+    const curSpeed = Math.hypot(this.velTx, this.velTy);
+    if (!hasInput && curSpeed < 0.08) {
+      this.velTx = 0;
+      this.velTy = 0;
+    }
 
-      const frameDur = sprinting ? 0.085 : 0.115;
+    const isMoving = curSpeed > 0.08 || hasInput;
+    if (curSpeed > 0.04) {
+      this.moveWithSlide(this.velTx * dt, this.velTy * dt, world);
+    }
+
+    if (isMoving) {
+      const targetState: PlayerAnimState = sprinting || curSpeed > this.walkSpeed * 1.15 * Math.max(0.5, speedMult) ? 'run' : 'walk';
+      const frames = targetState === 'run' ? this.textures.run[this.facing] : this.textures.walk[this.facing];
+      const wasLocomotion = this.state === 'walk' || this.state === 'run';
+      if (this.state !== targetState) {
+        if (wasLocomotion) {
+          const prevLen = this.state === 'run' ? this.textures.run[this.facing].length : this.textures.walk[this.facing].length;
+          this.animFrame = Math.floor((this.animFrame / Math.max(1, prevLen)) * frames.length) % frames.length;
+        } else {
+          this.animFrame = 0;
+          this.animTimer = 0;
+        }
+        this.state = targetState;
+      }
+
+      const speedRatio = Math.max(0.55, Math.min(1.3, curSpeed / Math.max(0.5, maxSpeed)));
+      const frameDur = (targetState === 'run' ? 0.072 : 0.095) / speedRatio;
       this.animTimer += dt;
-      if (this.animTimer >= frameDur) {
+      while (this.animTimer >= frameDur) {
         this.animTimer -= frameDur;
-        this.animFrame = (this.animFrame + 1) % 6;
-        // Kick up subtle footstep dust on contact frames during sprint (suppressed when boating!)
-        if (!this.boating && (this.animFrame === 1 || this.animFrame === 4) && (sprinting || Math.random() < 0.35)) {
-          this.spawnDustBurst(sprinting ? 2 : 1, sprinting ? 0.9 : 0.5);
+        this.animFrame = (this.animFrame + 1) % frames.length;
+        const isContact = targetState === 'run' ? this.animFrame === 0 || this.animFrame === 3 : this.animFrame === 0 || this.animFrame === 4;
+        if (!this.boating && isContact && (targetState === 'run' || Math.random() < 0.42)) {
+          this.spawnDustBurst(targetState === 'run' ? 2 : 1, targetState === 'run' ? 0.9 : 0.5);
         }
       }
 
-      const frames = sprinting ? this.textures.run[this.facing] : this.textures.walk[this.facing];
-      this.sprite.texture = frames[this.animFrame];
+      this.sprite.texture = frames[this.animFrame % frames.length];
     } else {
       if (this.state !== 'idle') {
         this.state = 'idle';
@@ -686,14 +931,13 @@ export class Player {
         this.animTimer = 0;
       }
 
-      // 4-frame organic breathing idle
+      // 8-frame sinusoidal organic breathing idle
       this.animTimer += dt;
-      if (this.animTimer >= 0.34) {
-        this.animTimer -= 0.34;
-        this.animFrame = (this.animFrame + 1) % 4;
+      if (this.animTimer >= 0.17) {
+        this.animTimer -= 0.17;
+        this.animFrame = (this.animFrame + 1) % 8;
       }
 
-      // Natural eye blink every ~3.2-4.8s
       if (this.blinkTimer > 0) {
         this.blinkTimer -= dt;
       } else {
@@ -712,24 +956,26 @@ export class Player {
     }
 
     // Override locomotion/idle sprite with specialized Parry, Fish, Ride & Row animation poses
-    const wasSprinting = this.state === 'run';
+    const movingFast = this.state === 'run';
     if (this.parryWindowTimer > 0) {
       this.state = 'parry';
-      const pf = this.parryWindowTimer > 0.16 ? 0 : 1;
-      this.sprite.texture = this.textures.parry[this.facing][pf];
+      this.parryFrameIdx =
+        this.parryWindowTimer > 0.24 ? 0 : this.parryWindowTimer > 0.15 ? 1 : this.parryWindowTimer > 0.06 ? 2 : 3;
+      const pFrames = this.textures.getParryFrames(this.activeSwordTier, this.facing);
+      this.sprite.texture = pFrames[this.parryFrameIdx];
     } else if (this.fishing) {
       this.state = 'fish';
-      const ff = Math.floor(performance.now() / 280) % 4;
+      const ff = Math.floor(performance.now() / 220) % 6;
       this.sprite.texture = this.textures.fish[this.facing][ff];
     } else if (this.mounted) {
-      const speedMs = wasSprinting ? 120 : isMoving ? 165 : 380;
+      const speedMs = movingFast ? 95 : isMoving ? 130 : 280;
       this.state = 'ride';
-      const rf = Math.floor(performance.now() / speedMs) % 4;
+      const rf = Math.floor(performance.now() / speedMs) % 6;
       this.sprite.texture = this.textures.ride[this.facing][rf];
     } else if (this.boating) {
       this.state = 'row';
-      const speedMs = isMoving ? 170 : 420;
-      const wf = Math.floor(performance.now() / speedMs) % 4;
+      const speedMs = isMoving ? 135 : 320;
+      const wf = Math.floor(performance.now() / speedMs) % 6;
       this.sprite.texture = this.textures.row[this.facing][wf];
     }
 
@@ -779,31 +1025,60 @@ export class Player {
       }
     }
 
-    // Update crisp 1x pixel dust, combat sparks, sword slash sweep & active Parry stance arc
+    // Update crisp 1x pixel dust, combat sparks, tapered crescent slash ribbon & angled parry glint!
     this.particleGraphics.clear();
 
     if (this.slashArcTimer > 0) {
-      const f = FACING_TILE_VECTORS[this.facing];
-      const c = tileToScreen(this.tx + f.dx * 0.55, this.ty + f.dy * 0.55, this.z);
-      const alpha = Math.min(1, this.slashArcTimer / 0.14);
-      this.particleGraphics
-        .ellipse(Math.round(c.x), Math.round(c.y - 14), 16, 8)
-        .stroke({ color: 0xf5f2e0, width: 2, alpha: alpha * 0.85 });
-      this.particleGraphics
-        .ellipse(Math.round(c.x), Math.round(c.y - 14), 13, 6)
-        .stroke({ color: 0x92c8c8, width: 1, alpha: alpha * 0.7 });
+      const accent = getWeaponAccentColors(this.activeSwordTier);
+      const life = this.slashArcCombo === 2 ? 0.19 : 0.15;
+      const progress = 1 - this.slashArcTimer / life;
+      const fade = Math.max(0, 1 - progress * progress);
+      const mirrorSign = this.slashArcFacing === 'SW' || this.slashArcFacing === 'NW' ? -1 : 1;
+      const pos = this.screenPos;
+      const cx = pos.x + mirrorSign * 14;
+      const cy = pos.y - (this.slashArcCombo === 2 ? 20 : 17);
+      const rx = this.slashArcCombo === 2 ? 28 : 23;
+      const ry = this.slashArcCombo === 2 ? 19 : 12;
+
+      const s0 = this.slashArcCombo === 1 ? 62 : this.slashArcCombo === 2 ? -105 : -76;
+      const s1 = this.slashArcCombo === 1 ? -68 : this.slashArcCombo === 2 ? 62 : 58;
+      const steps = 18;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const deg = s0 + (s1 - s0) * t;
+        const rad = (deg * Math.PI) / 180;
+        const px = Math.round(cx + Math.cos(rad) * rx * mirrorSign);
+        const py = Math.round(cy + Math.sin(rad) * ry);
+        const sz = t > 0.45 && t < 0.92 ? 2 : 1;
+        this.particleGraphics
+          .rect(px, py, sz, sz)
+          .fill({ color: t > 0.55 ? accent.edge : accent.mid, alpha: fade * (0.35 + t * 0.6) });
+        if (t > 0.25 && t < 0.95) {
+          const tx = Math.round(cx + Math.cos(rad) * (rx - 3) * mirrorSign);
+          const ty = Math.round(cy + Math.sin(rad) * (ry - 2));
+          this.particleGraphics
+            .rect(tx, ty, 1, 1)
+            .fill({ color: accent.trail, alpha: fade * t * 0.65 });
+        }
+      }
     }
 
     if (this.parryWindowTimer > 0) {
       const f = FACING_TILE_VECTORS[this.facing];
-      const c = tileToScreen(this.tx + f.dx * 0.42, this.ty + f.dy * 0.42, this.z);
-      const alpha = Math.min(1, this.parryWindowTimer / 0.12);
+      const c = tileToScreen(this.tx + f.dx * 0.36, this.ty + f.dy * 0.36, this.z);
+      const alpha = Math.min(1, this.parryWindowTimer / 0.14);
+      const gx = Math.round(c.x);
+      const gy = Math.round(c.y - 22);
+      // Crisp 1x angled pixel parry glint cross (no crude ellipse!)
       this.particleGraphics
-        .ellipse(Math.round(c.x), Math.round(c.y - 17), 12, 14)
-        .stroke({ color: 0xf6d878, width: 2, alpha: alpha * 0.9 });
+        .rect(gx - 6, gy, 13, 1)
+        .fill({ color: PALETTE.amberBase, alpha: alpha * 0.85 });
       this.particleGraphics
-        .ellipse(Math.round(c.x), Math.round(c.y - 17), 10, 12)
-        .stroke({ color: 0xf5f2e0, width: 1, alpha: alpha * 0.75 });
+        .rect(gx, gy - 8, 1, 17)
+        .fill({ color: PALETTE.ivory, alpha: alpha * 0.95 });
+      this.particleGraphics
+        .rect(gx - 2, gy - 2, 5, 5)
+        .fill({ color: PALETTE.ivory, alpha: alpha * 0.55 });
     }
 
     for (let i = this.particles.length - 1; i >= 0; i--) {
@@ -828,25 +1103,31 @@ export class Player {
     this.tx = tx;
     this.ty = ty;
     this.z = 0;
+    this.velTx = 0;
+    this.velTy = 0;
+    this.wasSprinting = false;
+    this.hitstopTimer = 0;
+    this.hitstopRattleX = 0;
     if (facing) this.facing = facing;
     this.state = 'idle';
     this.animFrame = 0;
     this.animTimer = 0;
+    this.comboStep = 0;
+    this.comboResetTimer = 0;
     this.queuedAction = null;
+    this.queuedVisual = undefined;
     this.sprite.texture = this.textures.idle[this.facing][0];
     this.syncVisualPosition();
   }
 
   private syncVisualPosition(): void {
     const pos = tileToScreen(this.tx, this.ty, this.z);
-    // Keep continuous logical coordinates; PixiJS snaps cleanly to exact physical display pixels
-    // so the player glides in perfect lockstep with the smooth physical-pixel camera (zero vibration!).
     const mountOffsetY = this.mounted
       ? -11 - Math.abs(Math.sin(this.mountBobPhase)) * 1.4
       : this.boating
         ? -4 + Math.sin(this.mountBobPhase) * 1.1
         : 0;
-    this.sprite.x = pos.x;
+    this.sprite.x = pos.x + this.hitstopRattleX;
     this.sprite.y = pos.y + mountOffsetY;
     this.sprite.zIndex = isoDepth(this.tx, this.ty, this.z, this.mounted || this.boating ? 21 : 20);
     setSpriteShadowProfile(this.sprite, {

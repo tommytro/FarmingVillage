@@ -1,3 +1,4 @@
+import { getSwordVisualTierForItem } from '../art/playerSprites';
 import type { PixelCamera } from '../engine/camera';
 import type { InputManager } from '../engine/input';
 import { tileToScreen } from '../engine/iso';
@@ -244,7 +245,7 @@ export function createInteractionController(deps: InteractionControllerDeps) {
         isRaining: deps.env.weather === 'rain',
       });
       if (castRes.ok) {
-        deps.player.triggerAction('tool', deps.input);
+        deps.player.triggerAction('tool', deps.input, 'fishing_cast');
         if (deps.getCurrentSeason() === 'winter') {
           deps.inventoryUi.showToast('Cast through winter ice — fish bite a little slower in Winter!');
         }
@@ -655,6 +656,7 @@ export function createInteractionController(deps: InteractionControllerDeps) {
   };
 
   const handleToolImpact = () => {
+    if (deps.player.activeToolKind === 'fishing_cast') return;
     const activeScene = deps.getActiveScene();
     const activeCave = deps.getActiveCave();
     if (activeScene === 'cave' && activeCave) {
@@ -722,7 +724,7 @@ export function createInteractionController(deps: InteractionControllerDeps) {
         isRaining: deps.env.weather === 'rain',
       });
       if (castRes.ok) {
-        deps.player.triggerAction('tool', deps.input);
+        deps.player.triggerAction('tool', deps.input, 'fishing_cast');
         if (deps.getCurrentSeason() === 'winter') {
           deps.inventoryUi.showToast('Cast through winter ice — fish bite a little slower in Winter!');
         }
@@ -766,6 +768,8 @@ export function createInteractionController(deps: InteractionControllerDeps) {
           const minePower = (sel.def.minePower ?? 1) + deps.playerStats.getSkillBonuses().bonusGatherPower;
           const res = activeCave.mineTarget(rock, minePower);
           deps.player.spawnMineBurst(res.hitWorldX, res.hitWorldY, res.shattered, res.oreKind !== 'ironOreNode');
+          deps.player.triggerHitstop(res.shattered ? 0.045 : 0.028);
+          deps.camera.addShake(res.shattered ? 2.3 : 1.2, res.shattered ? 0.14 : 0.08);
           if (res.isPermanentSeam) {
             if (res.drops.length > 0) {
               for (const drop of res.drops) {
@@ -859,7 +863,7 @@ export function createInteractionController(deps: InteractionControllerDeps) {
         isRaining: deps.env.weather === 'rain',
       });
       if (castRes.ok) {
-        deps.player.triggerAction('tool', deps.input);
+        deps.player.triggerAction('tool', deps.input, 'fishing_cast');
         if (deps.getCurrentSeason() === 'winter') {
           deps.inventoryUi.showToast('Cast through winter ice — fish bite a little slower in Winter!');
         }
@@ -906,6 +910,8 @@ export function createInteractionController(deps: InteractionControllerDeps) {
           if (rep.applied) {
             deps.world.shakeBuilding(site.id);
             deps.player.spawnBuildBurst(site.hitX, site.hitY, rep.fullyRepaired);
+            deps.player.triggerHitstop(rep.fullyRepaired ? 0.045 : 0.024);
+            deps.camera.addShake(rep.fullyRepaired ? 2.2 : 1.0, rep.fullyRepaired ? 0.14 : 0.07);
             const inst = deps.buildings.get(site.id);
             if (inst) {
               deps.world.syncBuildingVisual(inst, deps.buildings);
@@ -925,6 +931,8 @@ export function createInteractionController(deps: InteractionControllerDeps) {
         if (outcome.applied) {
           deps.world.shakeBuilding(site.id);
           deps.player.spawnBuildBurst(site.hitX, site.hitY, outcome.completed);
+          deps.player.triggerHitstop(outcome.completed ? 0.045 : 0.024);
+          deps.camera.addShake(outcome.completed ? 2.2 : 1.0, outcome.completed ? 0.14 : 0.07);
           const inst = deps.buildings.get(site.id);
           if (inst) {
             const needsTerrainRebake = deps.world.syncBuildingVisual(inst, deps.buildings);
@@ -963,6 +971,8 @@ export function createInteractionController(deps: InteractionControllerDeps) {
         const chopPower = (sel.def.chopPower ?? 1) + deps.playerStats.getSkillBonuses().bonusGatherPower;
         const res = deps.world.chopTarget(tree, chopPower);
         deps.player.spawnChopBurst(res.hitWorldX, res.hitWorldY, res.felled);
+        deps.player.triggerHitstop(res.felled ? 0.045 : 0.026);
+        deps.camera.addShake(res.felled ? 2.2 : 1.1, res.felled ? 0.14 : 0.08);
         if (res.felled) {
           for (const drop of res.drops) {
             deps.pickups.spawnDrop(drop.itemId, drop.count, res.dropTx, res.dropTy);
@@ -996,6 +1006,8 @@ export function createInteractionController(deps: InteractionControllerDeps) {
         const minePower = (sel.def.minePower ?? 1) + deps.playerStats.getSkillBonuses().bonusGatherPower;
         const res = deps.world.mineTarget(rock, minePower);
         deps.player.spawnMineBurst(res.hitWorldX, res.hitWorldY, res.shattered, res.isIron);
+        deps.player.triggerHitstop(res.shattered ? 0.045 : 0.028);
+        deps.camera.addShake(res.shattered ? 2.3 : 1.2, res.shattered ? 0.14 : 0.08);
         if (res.shattered) {
           for (const drop of res.drops) {
             deps.pickups.spawnDrop(drop.itemId, drop.count, res.dropTx, res.dropTy);
@@ -1132,7 +1144,7 @@ export function createInteractionController(deps: InteractionControllerDeps) {
         isRaining: deps.env.weather === 'rain',
       });
       if (castRes.ok) {
-        deps.player.triggerAction('tool', deps.input);
+        deps.player.triggerAction('tool', deps.input, 'fishing_cast');
         if (deps.getCurrentSeason() === 'winter') {
           deps.inventoryUi.showToast('Cast through winter ice — fish bite a little slower in Winter!');
         }
@@ -1173,10 +1185,7 @@ export function createInteractionController(deps: InteractionControllerDeps) {
     if (activeScene === 'cave') {
       if (sel?.def.toolKind === 'pickaxe') deps.player.triggerAction('tool', deps.input, 'pickaxe');
       else if (sel?.def.toolKind === 'sword') {
-        const id = sel.stack.itemId;
-        const sTier =
-          id === 'runic_blade' ? 'runic' : id === 'silver_sword' ? 'silver' : id === 'steel_sword' ? 'steel' : id === 'iron_sword' ? 'iron' : 'rustic';
-        deps.player.triggerAction('attack', deps.input, sTier);
+        deps.player.triggerAction('attack', deps.input, getSwordVisualTierForItem(sel.stack.itemId));
       }
       else if (sel?.def.category === 'armor') deps.equipArmorFromSlot?.(deps.inventory.selectedQuickbarIndex);
       else if (sel?.def.healAmount && sel.def.healAmount > 0) deps.eatItemFromSlot(deps.inventory.selectedQuickbarIndex);
@@ -1200,10 +1209,7 @@ export function createInteractionController(deps: InteractionControllerDeps) {
       } else if (deps.world.findMinableInFront(deps.player.tx, deps.player.ty, deps.player.facing)) {
         deps.inventoryUi.showToast('Equip Iron Pickaxe (Key 2) to mine rocks & iron ore!');
       }
-      const id = sel.stack.itemId;
-      const sTier =
-        id === 'runic_blade' ? 'runic' : id === 'silver_sword' ? 'silver' : id === 'steel_sword' ? 'steel' : id === 'iron_sword' ? 'iron' : 'rustic';
-      deps.player.triggerAction('attack', deps.input, sTier);
+      deps.player.triggerAction('attack', deps.input, getSwordVisualTierForItem(sel.stack.itemId));
       return;
     }
     if (sel && isCropSeedItem(sel.stack.itemId)) {

@@ -34,9 +34,15 @@ export const SPRITE_PATHS = {
   youngTree: '/assets/sprites/young_tree.png',
   fernFlowers: '/assets/sprites/fern_flowers.png',
   mushrooms: '/assets/sprites/mushrooms.png',
-  // Playable Hero Turnarounds (Palette-Locked)
+  // Playable Hero Turnarounds & Movement Sprite Strips (Palette-Locked)
   heroSE: '/assets/sprites/hero_se.png',
   heroNE: '/assets/sprites/hero_ne.png',
+  heroWalkSE: '/assets/sprites/hero_walk_se.png',
+  heroWalkNE: '/assets/sprites/hero_walk_ne.png',
+  heroRunSE: '/assets/sprites/hero_run_se.png',
+  heroRunNE: '/assets/sprites/hero_run_ne.png',
+  heroDodgeSE: '/assets/sprites/hero_dodge_se.png',
+  heroDodgeNE: '/assets/sprites/hero_dodge_ne.png',
   // Highland Villagers (Male & Female Adult Turnarounds) & Village Props (Palette-Locked Clear-Sky Highland 40)
   villagerFemaleSE: '/assets/sprites/villager_female_se.png',
   villagerFemaleNE: '/assets/sprites/villager_female_ne.png',

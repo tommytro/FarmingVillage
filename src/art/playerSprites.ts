@@ -1,16 +1,47 @@
 import { Texture } from 'pixi.js';
 import { PALETTE } from '../engine/palette.ts';
+import {
+  extractHeroLayers,
+  PLAYER_ANCHOR_X,
+  PLAYER_ANCHOR_Y,
+  PLAYER_CELL_SIZE,
+  renderHeroRigFrame,
+  type ArmPose,
+  type HeroLayers,
+  type LegPose,
+  type RigPose,
+} from './playerRig.ts';
+import {
+  getSwordVisualTierForItem,
+  getWeaponAccentColors,
+  type PlayerSwordVisualTier,
+  type PlayerToolAnimKind,
+} from './playerWeapons.ts';
 import { RgbaGrid } from './rgbaGrid.ts';
 import type { RawImageAtlas } from './spriteLoader.ts';
 
-export type FacingDir = 'SE' | 'SW' | 'NE' | 'NW';
-export type PlayerAnimState = 'idle' | 'walk' | 'run' | 'attack' | 'tool' | 'dodge' | 'parry' | 'fish' | 'ride' | 'row';
-export type PlayerToolAnimKind = 'axe' | 'pickaxe' | 'hammer' | 'hoe' | 'watering_can';
-export type PlayerSwordVisualTier = 'rustic' | 'iron' | 'steel' | 'silver' | 'runic';
+export {
+  getSwordVisualTierForItem,
+  getWeaponAccentColors,
+  PLAYER_ANCHOR_X,
+  PLAYER_ANCHOR_Y,
+  PLAYER_CELL_SIZE,
+  type PlayerSwordVisualTier,
+  type PlayerToolAnimKind,
+};
 
-export const PLAYER_CELL_SIZE = 80;
-export const PLAYER_ANCHOR_X = 40 / 80;
-export const PLAYER_ANCHOR_Y = 66 / 80;
+export type FacingDir = 'SE' | 'SW' | 'NE' | 'NW';
+export type PlayerAnimState =
+  | 'idle'
+  | 'walk'
+  | 'run'
+  | 'attack'
+  | 'tool'
+  | 'dodge'
+  | 'parry'
+  | 'fish'
+  | 'ride'
+  | 'row';
 
 export interface PlayerTextureSet {
   idle: Record<FacingDir, Texture[]>;
@@ -18,445 +49,330 @@ export interface PlayerTextureSet {
   walk: Record<FacingDir, Texture[]>;
   run: Record<FacingDir, Texture[]>;
   attack: Record<FacingDir, Texture[]>;
-  attackByTier: Record<PlayerSwordVisualTier, Record<FacingDir, Texture[]>>;
-  tool: Record<FacingDir, Texture[]>;
-  toolByKind: Record<PlayerToolAnimKind, Record<FacingDir, Texture[]>>;
   dodge: Record<FacingDir, Texture[]>;
   parry: Record<FacingDir, Texture[]>;
   fish: Record<FacingDir, Texture[]>;
   ride: Record<FacingDir, Texture[]>;
   row: Record<FacingDir, Texture[]>;
+  getAttackFrames: (tier: PlayerSwordVisualTier, comboStep: 0 | 1 | 2, facing: FacingDir) => Texture[];
+  getToolFrames: (kind: PlayerToolAnimKind, facing: FacingDir) => Texture[];
+  getParryFrames: (tier: PlayerSwordVisualTier, facing: FacingDir) => Texture[];
 }
 
-export interface WarpPose {
-  /** Whole-body vertical bob (negative = up, positive = squash down) */
-  bobY: number;
-  /** Whole-body horizontal shift */
-  shiftX: number;
-  /** Continuous forward torso shear from waist (y=44) up to shoulders (y=24) — zero tears! */
-  leanX: number;
-  /** Subtle chest squash/stretch in pixels (-1..+1) */
-  torsoSquash: number;
-  /** Left leg boot horizontal stride at y=58 (linearly interpolates to 0 at hip y=44 -> ZERO hip gap!) */
-  leftFootX: number;
-  /** Left leg boot vertical lift at y=58 (negative = lifted) */
-  leftFootY: number;
-  /** Right leg boot horizontal stride at y=58 (0 at hip y=44 -> ZERO hip gap!) */
-  rightFootX: number;
-  /** Right leg boot vertical lift at y=58 */
-  rightFootY: number;
-  /** Natural eye blink on SE/SW */
-  blink?: boolean;
-  /** Hide resting hip sword during active weapon/tool swings */
-  hideHipSword?: boolean;
-  /** Action VFX overlay */
-  action?:
-    | 'none'
-    | 'sword_0'
-    | 'sword_1'
-    | 'sword_2'
-    | 'sword_3'
-    | 'tool_0'
-    | 'tool_1'
-    | 'tool_2'
-    | 'tool_3'
-    | 'dodge_1'
-    | 'dodge_2'
-    | 'parry_0'
-    | 'parry_1'
-    | 'fish_0'
-    | 'fish_1'
-    | 'fish_2'
-    | 'fish_3'
-    | 'row_0'
-    | 'row_1';
-  /** Optional tool visual when action starts with `tool_` */
-  toolVisual?: PlayerToolAnimKind;
-  /** Optional sword tier visual when action starts with `sword_` */
-  swordVisual?: PlayerSwordVisualTier;
-  shadowRx?: number;
-  shadowAlpha?: number;
+const REST_LEGS: LegPose = { forward: 0, lift: 0, pitch: 0, restBlend: true };
+const REST_NEAR_ARM: ArmPose = { elbowDx: -2, elbowDy: 6, handDx: -2.5, handDy: 12, restBlend: true };
+const REST_FAR_ARM: ArmPose = { elbowDx: 1.5, elbowDy: 6, handDx: 2, handDy: 11.5, restBlend: true, behindTorso: true };
+
+function rp(overrides: Partial<RigPose>): RigPose {
+  return {
+    bobY: 0,
+    shiftX: 0,
+    leanX: 0,
+    torsoSquash: 0,
+    twistX: 0,
+    headLagY: 0,
+    hairBounceY: 0,
+    packX: 0,
+    packY: 0,
+    leftLeg: REST_LEGS,
+    rightLeg: REST_LEGS,
+    nearArm: REST_NEAR_ARM,
+    farArm: REST_FAR_ARM,
+    ...overrides,
+  };
 }
 
-const BASE_POSE: WarpPose = {
-  bobY: 0,
-  shiftX: 0,
-  leanX: 0,
-  torsoSquash: 0,
-  leftFootX: 0,
-  leftFootY: 0,
-  rightFootX: 0,
-  rightFootY: 0,
-  action: 'none',
-};
+function leg(forward: number, lift = 0, pitch = 0, spread = 0): LegPose {
+  return { forward, lift, pitch, spread };
+}
 
-function wp(o: Partial<WarpPose>): WarpPose {
-  return { ...BASE_POSE, ...o };
+function arm(
+  elbowDx: number,
+  elbowDy: number,
+  handDx: number,
+  handDy: number,
+  behindTorso = false,
+): ArmPose {
+  return { elbowDx, elbowDy, handDx, handDy, behindTorso };
 }
 
 /**
- * Pure zero-DOM continuous inverse-warp animator operating DIRECTLY on the real
- * concept-art PNG pixel data (`hero_se.png` & `hero_ne.png`, 64x64).
- *
- * Because every joint uses continuous inverse mapping (dx(hip) = 0 -> dx(boot) = strideX),
- * limbs NEVER detach or open transparent gaps, while preserving 100% of our exact
- * concept-art pixel fidelity (face, hair, cobalt tunic, leather backpack, boots)!
+ * Hand-crafted pose tables for stationary/action states (`idle`, `attackCombos`, `toolByKind`, `parry`, `fish`, `ride`, `row`).
+ * Movement states (`walk`, `run`, `dodge`) use genuine hand-drawn, palette-locked PNG sprite strips!
  */
-export function warpRealHeroGrid(
-  srcData: Uint8ClampedArray,
-  srcW: number,
-  srcH: number,
-  facing: 'SE' | 'NE',
-  mirror: boolean,
-  pose: WarpPose,
-): RgbaGrid {
-  const isSE = facing === 'SE';
-  const body = new RgbaGrid(PLAYER_CELL_SIZE, PLAYER_CELL_SIZE);
-  const ox = 8; // centers 64x64 inside 80x80
-  const oy = 8;
-
-  const hipY = 44; // Exact hip-to-tunic seam in hero_se.png & hero_ne.png!
-  const footY = 58; // Grounded boot bottom in 64x64
-  const neckY = 24; // Exact chin/collar seam
-  const legSplitX = isSE ? 33.5 : 31.5; // Exact gap between left & right legs per turnaround view
-
-  const sampleSrc = (sx: number, sy: number): [number, number, number, number] => {
-    const ix = Math.round(sx);
-    const iy = Math.round(sy);
-    if (ix < 0 || iy < 0 || ix >= srcW || iy >= srcH) return [0, 0, 0, 0];
-    // Mask out resting hip sword blade when swinging active sword or tool
-    if (pose.hideHipSword) {
-      if (isSE && ix >= 17 && ix <= 25 && iy >= 42 && iy <= 49) return [0, 0, 0, 0];
-      if (!isSE && ix >= 17 && ix <= 24 && iy >= 43 && iy <= 49) return [0, 0, 0, 0];
-    }
-    const i = (iy * srcW + ix) * 4;
-    return [srcData[i], srcData[i + 1], srcData[i + 2], srcData[i + 3]];
-  };
-
-  // Continuous inverse-mapped pixel warp -> mathematically impossible to tear gaps!
-  for (let dy = 0; dy < PLAYER_CELL_SIZE; dy++) {
-    for (let dx = 0; dx < PLAYER_CELL_SIZE; dx++) {
-      // Convert 80x80 dst coords to 64x64 local coords
-      const lx = dx - ox - pose.shiftX;
-      const ly = dy - oy;
-
-      let sx = lx;
-      let sy = ly;
-
-      const hipDstY = hipY + pose.bobY + pose.torsoSquash;
-      const neckDstY = neckY + pose.bobY;
-
-      if (ly <= neckDstY) {
-        // 1. HEAD: 100% RIGID (zero distortion to our hand-polished eyes, face, and messy hair!)
-        sx = lx - pose.leanX;
-        sy = ly - pose.bobY;
-      } else if (ly <= hipDstY || (ly <= 50 && lx < 25)) {
-        // 2. TORSO, BACKPACK & HANGING HIP SWORD (y<=50, x<25): continuous torso shear — never clips boots below y=50!
-        const t = Math.max(0, Math.min(1, (ly - neckDstY) / Math.max(1, hipDstY - neckDstY)));
-        sx = lx - pose.leanX * (1 - t);
-        sy = ly <= hipDstY ? neckY + t * (hipY - neckY) : ly - pose.bobY - pose.torsoSquash;
-      } else {
-        // 3. LEGS: continuous shear from 0 at hip (locked 100% into tunic hem!) down to boot stride!
-        // Evaluate which leg owns this pixel smoothly around x = legSplitX
-        const isRight = lx >= legSplitX + (pose.rightFootX + pose.leftFootX) * 0.15;
-        const footDx = isRight ? pose.rightFootX : pose.leftFootX;
-        const footDy = isRight ? pose.rightFootY : pose.leftFootY;
-        const footDstY = footY + footDy;
-
-        if (ly > footDstY + 1) continue;
-        const t = Math.max(0, Math.min(1, (ly - hipDstY) / Math.max(1, footDstY - hipDstY)));
-        // Smooth ease-in shear so thighs stay firmly anchored inside tunic & boots swing naturally
-        const shear = t * t * (3 - 2 * t);
-        sx = lx - footDx * shear;
-        sy = hipY + t * (footY - hipY);
-        // Prevent sampling pixels from the opposite leg across the split line
-        if (isRight && sx < legSplitX - 0.5) continue;
-        if (!isRight && sx > legSplitX + 0.5) continue;
-      }
-
-      const [r, g, b, a] = sampleSrc(sx, sy);
-      if (a >= 128) {
-        const idx = (dy * PLAYER_CELL_SIZE + dx) * 4;
-        body.data[idx] = r;
-        body.data[idx + 1] = g;
-        body.data[idx + 2] = b;
-        body.data[idx + 3] = 255;
-      }
-    }
-  }
-
-  // Optional natural eye blink on our exact hand-polished SE eye pixels (34, 19..20) & (38, 19..20)!
-  if (pose.blink && isSE) {
-    const bx = ox + pose.shiftX + pose.leanX;
-    const by = oy + pose.bobY;
-    body.px(bx + 34, by + 19, '#F9C792');
-    body.px(bx + 38, by + 19, '#F9C792');
-    body.px(bx + 34, by + 20, '#C48A62');
-    body.px(bx + 38, by + 20, '#C48A62');
-  }
-
-  // Attach crisp weapon/tool directly to the real sprite's hand socket during active swings!
-  const handX = ox + (isSE ? 43 : 42) + pose.shiftX + Math.round(pose.leanX * 0.5);
-  const handY = oy + (isSE ? 41 : 42) + pose.bobY;
-
-  if (pose.action && pose.action.startsWith('sword_')) {
-    const f = parseInt(pose.action.slice(6), 10);
-    const tier = pose.swordVisual ?? 'rustic';
-    const bladeMain =
-      tier === 'runic'
-        ? '#92C8C8'
-        : tier === 'silver'
-          ? PALETTE.ivory
-          : tier === 'steel'
-            ? '#ECEAD8'
-            : tier === 'iron'
-              ? PALETTE.plasterLight
-              : PALETTE.plasterBase;
-    const guardCol =
-      tier === 'runic'
-        ? '#528C94'
-        : tier === 'silver'
-          ? PALETTE.waterLight
-          : PALETTE.amberBase;
-    const drawSteelBlade = (x0: number, y0: number, x1: number, y1: number, bright: boolean) => {
-      body.line(x0, y0 - 1, x1, y1 - 1, PALETTE.ink);
-      body.line(x0, y0 + 1, x1, y1 + 1, PALETTE.ink);
-      body.line(x0 - 1, y0, x1 - 1, y1, PALETTE.ink);
-      body.line(x0 + 1, y0, x1 + 1, y1, PALETTE.ink);
-      body.line(x0, y0, x1, y1, bright ? PALETTE.ivory : bladeMain);
-      if (tier === 'runic' || tier === 'silver') {
-        body.px(Math.round((x0 + x1) * 0.5), Math.round((y0 + y1) * 0.5), tier === 'runic' ? '#F6D878' : '#92C8C8');
-      }
-      body.rect(x0 - 1, y0 - 1, 3, 3, guardCol);
-    };
-    if (f === 0) {
-      drawSteelBlade(handX - 18, handY - 2, handX - 27, handY - 12, false);
-    } else if (f === 1) {
-      drawSteelBlade(handX, handY, handX + 16, handY + (isSE ? 5 : -6), true);
-    } else if (f === 2) {
-      drawSteelBlade(handX, handY + 1, handX + 13, handY + (isSE ? 8 : 2), false);
-    } else {
-      drawSteelBlade(handX - 1, handY + 1, handX + 8, handY + 5, false);
-    }
-  } else if (pose.action && pose.action.startsWith('tool_')) {
-    const f = parseInt(pose.action.slice(5), 10);
-    const kind = pose.toolVisual ?? 'axe';
-    const drawTool = (x0: number, y0: number, x1: number, y1: number, bdx: number, bdy: number) => {
-      if (kind === 'watering_can') {
-        // Rustic tin watering can tilted to pour crisp water droplets!
-        const cx = x0 + (f === 1 || f === 2 ? 4 : 1);
-        const cy = y0 + (f === 2 ? 2 : 0);
-        body.rect(cx - 3, cy - 3, 9, 7, PALETTE.ink);
-        body.rect(cx - 2, cy - 2, 7, 5, '#6E706C');
-        body.rect(cx - 1, cy - 2, 5, 2, '#9E9C8E');
-        body.rect(cx + 5, cy - 1, 4, 2, PALETTE.ink);
-        body.rect(cx + 5, cy, 3, 1, '#9E9C8E');
-        if (f === 1 || f === 2) {
-          body.px(cx + 9, cy + 2, PALETTE.waterLight);
-          body.px(cx + 10, cy + 4, PALETTE.ivory);
-          body.px(cx + 8, cy + 5, PALETTE.waterBase);
-          if (f === 2) {
-            body.px(cx + 11, cy + 7, PALETTE.waterLight);
-            body.px(cx + 9, cy + 8, PALETTE.ivory);
-          }
-        }
-        return;
-      }
-
-      body.line(x0, y0 - 1, x1, y1 - 1, PALETTE.ink);
-      body.line(x0, y0 + 1, x1, y1 + 1, PALETTE.ink);
-      body.line(x0, y0, x1, y1, PALETTE.woodLight);
-      const hx = x1 + bdx;
-      const hy = y1 + bdy;
-      if (kind === 'pickaxe') {
-        // Curved double-pointed Highland mining pick
-        body.rect(hx - 4, hy - 2, 9, 3, PALETTE.ink);
-        body.rect(hx - 3, hy - 1, 7, 1, PALETTE.stoneMid);
-        body.px(hx - 4, hy + 1, PALETTE.ink);
-        body.px(hx + 4, hy + 1, PALETTE.plasterLight);
-        body.px(hx + 5, hy + 1, PALETTE.ivory);
-      } else if (kind === 'hammer') {
-        // Blocky timber/iron carpenter mallet head
-        body.rect(hx - 3, hy - 3, 8, 6, PALETTE.ink);
-        body.rect(hx - 2, hy - 2, 6, 4, '#6E4E38');
-        body.rect(hx - 2, hy - 2, 6, 1, '#A87B5E');
-        body.rect(hx - 2, hy - 2, 1, 4, PALETTE.stoneLight);
-        body.rect(hx + 3, hy - 2, 1, 4, PALETTE.stoneLight);
-      } else if (kind === 'hoe') {
-        // Slim flat angled garden hoe blade
-        body.rect(hx - 1, hy - 2, 5, 6, PALETTE.ink);
-        body.rect(hx, hy - 1, 3, 4, PALETTE.stoneMid);
-        body.rect(hx + 1, hy + 2, 2, 2, PALETTE.plasterLight);
-      } else {
-        // Curved bearded Highland iron axe head with crisp dark outline
-        body.rect(hx - 2, hy - 2, 6, 6, PALETTE.ink);
-        body.rect(hx - 1, hy - 1, 4, 4, PALETTE.stoneMid);
-        body.rect(hx + (bdx >= 0 ? 1 : -1), hy - 1, 2, 4, PALETTE.plasterLight);
-        body.rect(hx + (bdx >= 0 ? 2 : -1), hy - 1, 1, 4, PALETTE.ivory);
-      }
-    };
-    if (f === 0) {
-      drawTool(handX + 1, handY - 5, handX + 5, handY - 23, 2, 0);
-    } else if (f === 1) {
-      drawTool(handX, handY - 2, handX + 14, handY - 8, 1, 2);
-    } else if (f === 2) {
-      drawTool(handX, handY + 2, handX + 14, handY + (isSE ? 11 : 6), 1, 2);
-    } else {
-      drawTool(handX, handY + 1, handX + 10, handY + 6, 1, 1);
-    }
-  } else if (pose.action === 'parry_0' || pose.action === 'parry_1') {
-    // Braced defensive cross-chest sword guard
-    const lift = pose.action === 'parry_1' ? -1 : 0;
-    const gx = handX - 2;
-    const gy = handY - 2 + lift;
-    const tx = handX - 11;
-    const ty = handY - 19 + lift;
-    body.line(gx, gy - 1, tx, ty - 1, PALETTE.ink);
-    body.line(gx, gy + 1, tx, ty + 1, PALETTE.ink);
-    body.line(gx - 1, gy, tx - 1, ty, PALETTE.ink);
-    body.line(gx + 1, gy, tx + 1, ty, PALETTE.ink);
-    body.line(gx, gy, tx, ty, pose.action === 'parry_1' ? PALETTE.ivory : PALETTE.plasterLight);
-    body.rect(gx - 3, gy - 1, 6, 3, PALETTE.amberBase);
-  } else if (pose.action && pose.action.startsWith('fish_')) {
-    // Carved ash fishing rod extending out with gentle tip flex
-    const ff = parseInt(pose.action.slice(5), 10);
-    const flexY = ff === 1 ? -1 : ff === 2 ? 1.5 : ff === 3 ? 0.5 : 0;
-    const rx0 = handX - 1;
-    const ry0 = handY;
-    const rx1 = handX + 20;
-    const ry1 = handY - 16 + Math.round(flexY * 2);
-    body.line(rx0, ry0 - 1, rx1, ry1 - 1, PALETTE.ink);
-    body.line(rx0, ry0 + 1, rx1, ry1 + 1, PALETTE.ink);
-    body.line(rx0, ry0, rx1, ry1, PALETTE.woodLight);
-    body.px(rx1, ry1, PALETTE.amberBase);
-  } else if (pose.action === 'row_0' || pose.action === 'row_1') {
-    // Seated wooden oar handle sweeping rhythmically
-    const sweep = pose.action === 'row_0' ? -4 : 5;
-    const ox0 = handX - 2;
-    const oy0 = handY + 1;
-    const ox1 = handX + 10 + sweep;
-    const oy1 = handY + 10;
-    body.line(ox0, oy0 - 1, ox1, oy1 - 1, PALETTE.ink);
-    body.line(ox0, oy0 + 1, ox1, oy1 + 1, PALETTE.ink);
-    body.line(ox0, oy0, ox1, oy1, PALETTE.woodLight);
-  }
-
-  // Compose final 80x80 frame: cohesive warped hero + translucent slash/dodge VFX (shadow is rendered live on GPU!)
-  const final = new RgbaGrid(PLAYER_CELL_SIZE, PLAYER_CELL_SIZE);
-  final.blit(body, 0, 0);
-
-  if (pose.action === 'sword_1') {
-    const cx = handX + 1;
-    const cy = handY + (isSE ? -2 : -5);
-    const startDeg = isSE ? -75 : -110;
-    const endDeg = isSE ? 58 : 24;
-    for (let deg = startDeg; deg <= endDeg; deg += 3) {
-      const rad = (deg * Math.PI) / 180;
-      final.rect(Math.round(cx + Math.cos(rad) * 19), Math.round(cy + Math.sin(rad) * 12), 2, 2, PALETTE.ivory, 0.95);
-      final.rect(Math.round(cx + Math.cos(rad) * 16), Math.round(cy + Math.sin(rad) * 10), 2, 2, PALETTE.waterLight, 0.78);
-      final.px(Math.round(cx + Math.cos(rad) * 13), Math.round(cy + Math.sin(rad) * 8), PALETTE.cobaltBase, 0.55);
-    }
-  } else if (pose.action === 'sword_2') {
-    final.px(handX + 16, handY - 5, PALETTE.ivory, 0.65);
-    final.px(handX + 19, handY + 1, PALETTE.waterLight, 0.55);
-    final.px(handX + 13, handY + 9, PALETTE.waterLight, 0.45);
-  } else if (pose.action === 'tool_1') {
-    for (let t = 0; t <= 9; t++) {
-      const ax = Math.round(44 + Math.sin(t * 0.28) * 15);
-      const ay = Math.round(20 + t * 3.4);
-      final.rect(ax, ay, 2, 2, t > 5 ? PALETTE.ivory : PALETTE.plasterBase, 0.7);
-    }
-  } else if (pose.action === 'dodge_1' || pose.action === 'dodge_2') {
-    final.rect(12, 35, 9, 1, PALETTE.ivory, 0.62);
-    final.rect(9, 45, 12, 1, PALETTE.waterLight, 0.55);
-    final.rect(14, 55, 8, 1, PALETTE.ivory, 0.48);
-  }
-
-  return mirror ? final.mirrorX() : final;
-}
-
-export const REAL_HERO_POSES = {
+export const HERO_RIG_POSES = {
+  // 8-frame organic sinusoidal idle breathing (keeps exact pixel-identical resting hero legs!)
   idle: [
-    wp({}),
-    wp({ bobY: 0, torsoSquash: 1 }),
-    wp({ bobY: 1, torsoSquash: 1 }),
-    wp({ bobY: 0, torsoSquash: 0 }),
+    rp({ bobY: 0, torsoSquash: 0, headLagY: 0, packY: 0 }),
+    rp({ bobY: 0, torsoSquash: 0.4, headLagY: 0, packY: 0 }),
+    rp({ bobY: 0.6, torsoSquash: 0.8, headLagY: -0.2, packY: 0.3 }),
+    rp({ bobY: 1.0, torsoSquash: 1.0, headLagY: 0.2, packY: 0.6 }),
+    rp({ bobY: 1.0, torsoSquash: 0.9, headLagY: 0.4, packY: 0.8 }),
+    rp({ bobY: 0.6, torsoSquash: 0.5, headLagY: 0.2, packY: 0.5 }),
+    rp({ bobY: 0.1, torsoSquash: 0.2, headLagY: 0, packY: 0.2 }),
+    rp({ bobY: 0, torsoSquash: 0, headLagY: 0, packY: 0 }),
   ],
-  idleBlink: wp({ blink: true }),
+  idleBlink: rp({ blink: true }),
 
-  // 6-frame cohesive walk stride — hips 100% locked into tunic, zero gaps!
-  walk: [
-    wp({ bobY: 0, leftFootX: 3, leftFootY: -1, rightFootX: -3, rightFootY: 0 }),
-    wp({ bobY: 1, torsoSquash: 1, leftFootX: 1.5, leftFootY: 0, rightFootX: -1.5, rightFootY: 0 }),
-    wp({ bobY: -1, leftFootX: 0, leftFootY: 0, rightFootX: 0.5, rightFootY: -2 }),
-    wp({ bobY: 0, leftFootX: -3, leftFootY: 0, rightFootX: 3, rightFootY: -1 }),
-    wp({ bobY: 1, torsoSquash: 1, leftFootX: -1.5, leftFootY: 0, rightFootX: 1.5, rightFootY: 0 }),
-    wp({ bobY: -1, leftFootX: 0.5, leftFootY: -2, rightFootX: 0, rightFootY: 0 }),
-  ],
+  // 3-Hit Alternating Melee Combo (6 frames each — pure feel/animation, identical DPS!)
+  attackCombos: [
+    // Combo 0: Forehand Diagonal Slash
+    [
+      rp({
+        shiftX: -1.5, bobY: 0.4, leanX: -1.4, twistX: -1.5, packX: -0.6, hideHipSword: true,
+        leftLeg: leg(-2.8, 0, -0.1, 0.8), rightLeg: leg(2.4, 0, 0.1, -0.8),
+        nearArm: arm(-4.8, -1.6, -8.5, -5.2), farArm: arm(2.4, 4.8, 5.0, 8.2, true),
+        weaponMode: 'sword', weaponHand: 'near', weaponAngleDeg: -148, weaponBehind: true,
+      }),
+      rp({
+        shiftX: 0.5, bobY: 0.6, leanX: 0.8, twistX: 0.2, hideHipSword: true,
+        leftLeg: leg(-3.4, 0, -0.15, 0.8), rightLeg: leg(3.6, 0, 0.1, -0.8),
+        nearArm: arm(2.6, -2.8, 7.0, -4.2), farArm: arm(-1.2, 5.2, -2.4, 9.2, true),
+        weaponMode: 'sword', weaponHand: 'near', weaponAngleDeg: -56, weaponBright: true,
+        smear: { kind: 'sword', startDeg: -128, endDeg: -38, rx: 22, ry: 14, cxOff: 12, cyOff: -2, intensity: 0.72 },
+      }),
+      rp({
+        shiftX: 2.2, bobY: 1.4, torsoSquash: 0.8, leanX: 2.2, twistX: 1.6, packX: -0.8, hideHipSword: true,
+        leftLeg: leg(-4.2, 0, -0.22, 1.0), rightLeg: leg(4.8, 0, 0.08, -1.0),
+        nearArm: arm(6.2, 1.8, 12.6, 4.0), farArm: arm(-2.6, 4.8, -5.2, 8.4, true),
+        weaponMode: 'sword', weaponHand: 'near', weaponAngleDeg: 18, weaponBright: true,
+        smear: { kind: 'sword', startDeg: -72, endDeg: 54, rx: 25, ry: 15, cxOff: 14, cyOff: 2, intensity: 1.0 },
+      }),
+      rp({
+        shiftX: 2.0, bobY: 1.5, torsoSquash: 0.9, leanX: 1.8, twistX: 1.4, hideHipSword: true,
+        leftLeg: leg(-3.6, 0, -0.18, 0.8), rightLeg: leg(4.2, 0, 0.05, -0.8),
+        nearArm: arm(5.8, 4.2, 11.4, 8.4), farArm: arm(-2.0, 5.2, -4.2, 9.0, true),
+        weaponMode: 'sword', weaponHand: 'near', weaponAngleDeg: 46,
+        smear: { kind: 'sword', startDeg: -10, endDeg: 66, rx: 22, ry: 13, cxOff: 12, cyOff: 5, intensity: 0.45 },
+      }),
+      rp({
+        shiftX: 1.0, bobY: 0.8, leanX: 0.8, twistX: 0.6, hideHipSword: true,
+        leftLeg: leg(-2.2, 0, -0.05, 0.4), rightLeg: leg(2.6, 0, 0, -0.4),
+        nearArm: arm(4.0, 5.0, 8.8, 9.6), farArm: arm(-1.0, 5.6, -2.0, 10.2, true),
+        weaponMode: 'sword', weaponHand: 'near', weaponAngleDeg: 38,
+      }),
+      rp({
+        shiftX: 0.2, bobY: 0.2, leanX: 0.2, hideHipSword: true,
+        leftLeg: REST_LEGS, rightLeg: REST_LEGS,
+        nearArm: arm(1.8, 5.8, 4.6, 10.8), farArm: REST_FAR_ARM,
+        weaponMode: 'sword', weaponHand: 'near', weaponAngleDeg: 22,
+      }),
+    ],
 
-  // 6-frame energetic sprint with continuous forward torso lean!
-  run: [
-    wp({ bobY: -1, leanX: 2, leftFootX: 5, leftFootY: -2, rightFootX: -4, rightFootY: -1, shadowRx: 11 }),
-    wp({ bobY: 1, leanX: 2, torsoSquash: 1, leftFootX: 2, leftFootY: 0, rightFootX: -2, rightFootY: 0, shadowRx: 13 }),
-    wp({ bobY: -2, leanX: 1, leftFootX: -1, leftFootY: 0, rightFootX: 1, rightFootY: -3, shadowRx: 10 }),
-    wp({ bobY: -1, leanX: 2, leftFootX: -4, leftFootY: -1, rightFootX: 5, rightFootY: -2, shadowRx: 11 }),
-    wp({ bobY: 1, leanX: 2, torsoSquash: 1, leftFootX: -2, leftFootY: 0, rightFootX: 2, rightFootY: 0, shadowRx: 13 }),
-    wp({ bobY: -2, leanX: 1, leftFootX: 1, leftFootY: -3, rightFootX: -1, rightFootY: 0, shadowRx: 10 }),
-  ],
+    // Combo 1: Backhand Reverse Sweep
+    [
+      rp({
+        shiftX: -1.0, bobY: 1.2, torsoSquash: 0.7, leanX: -1.0, twistX: 1.4, hideHipSword: true,
+        leftLeg: leg(-2.8, 0, -0.1, 0.8), rightLeg: leg(3.0, 0, 0.08, -0.8),
+        nearArm: arm(4.2, 6.2, 8.4, 10.6), farArm: arm(-1.8, 4.6, -4.0, 8.4, true),
+        weaponMode: 'sword', weaponHand: 'near', weaponAngleDeg: 138,
+      }),
+      rp({
+        shiftX: 0.8, bobY: 0.8, leanX: 1.0, twistX: 0.4, hideHipSword: true,
+        leftLeg: leg(-3.4, 0, -0.15, 0.8), rightLeg: leg(3.8, 0, 0.1, -0.8),
+        nearArm: arm(5.6, 3.8, 11.8, 6.2), farArm: arm(-2.2, 4.4, -4.8, 8.2, true),
+        weaponMode: 'sword', weaponHand: 'near', weaponAngleDeg: 32, weaponBright: true,
+        smear: { kind: 'sword', startDeg: 95, endDeg: 12, rx: 23, ry: 14, cxOff: 13, cyOff: 5, intensity: 0.78 },
+      }),
+      rp({
+        shiftX: 2.2, bobY: 0.4, leanX: 2.0, twistX: -1.4, packX: -0.4, hideHipSword: true,
+        leftLeg: leg(-4.2, 0, -0.2, 1.0), rightLeg: leg(4.8, 0, 0.08, -1.0),
+        nearArm: arm(5.0, -2.2, 11.0, -5.8), farArm: arm(-2.8, 5.2, -5.8, 9.0, true),
+        weaponMode: 'sword', weaponHand: 'near', weaponAngleDeg: -34, weaponBright: true,
+        smear: { kind: 'sword', startDeg: 64, endDeg: -68, rx: 26, ry: 15, cxOff: 13, cyOff: -2, intensity: 1.0 },
+      }),
+      rp({
+        shiftX: 1.6, bobY: 0.2, leanX: 1.2, twistX: -1.5, hideHipSword: true,
+        leftLeg: leg(-3.2, 0, -0.12, 0.8), rightLeg: leg(3.6, 0, 0.05, -0.8),
+        nearArm: arm(4.8, -3.8, 9.6, -7.8), farArm: arm(-2.2, 5.6, -4.2, 9.6, true),
+        weaponMode: 'sword', weaponHand: 'near', weaponAngleDeg: -64,
+        smear: { kind: 'sword', startDeg: -10, endDeg: -86, rx: 22, ry: 13, cxOff: 12, cyOff: -5, intensity: 0.45 },
+      }),
+      rp({
+        shiftX: 0.8, bobY: 0.4, leanX: 0.6, twistX: -0.6, hideHipSword: true,
+        leftLeg: leg(-1.8, 0, 0, 0.4), rightLeg: leg(2.2, 0, 0, -0.4),
+        nearArm: arm(2.6, 2.2, 6.2, 4.8), farArm: REST_FAR_ARM,
+        weaponMode: 'sword', weaponHand: 'near', weaponAngleDeg: -18,
+      }),
+      rp({
+        shiftX: 0.2, bobY: 0.2, hideHipSword: true,
+        leftLeg: REST_LEGS, rightLeg: REST_LEGS,
+        nearArm: arm(1.6, 5.4, 4.4, 10.2), farArm: REST_FAR_ARM,
+        weaponMode: 'sword', weaponHand: 'near', weaponAngleDeg: 18,
+      }),
+    ],
 
-  // 4-frame melee sword slash (planted stance — zero forward slide)
-  attack: [
-    wp({ shiftX: -1, leanX: -1, hideHipSword: true, action: 'sword_0' }),
-    wp({ shiftX: 1, bobY: 1, leanX: 1, leftFootX: -1, rightFootX: 1, hideHipSword: true, action: 'sword_1' }),
-    wp({ shiftX: 1, bobY: 1, leanX: 1, hideHipSword: true, action: 'sword_2' }),
-    wp({ shiftX: 0, leanX: 0, hideHipSword: true, action: 'sword_3' }),
-  ],
+    // Combo 2: Two-Handed Heavy Overhead Cleave
+    [
+      rp({
+        shiftX: -1.2, bobY: -1.6, leanX: -1.2, twistX: -0.8, hairBounceY: -0.8, packY: -0.6, hideHipSword: true,
+        leftLeg: leg(-3.0, 0, -0.1, 0.8), rightLeg: leg(3.2, 0.6, 0.15, -0.8),
+        nearArm: arm(0.8, -6.2, 0.2, -12.6), farArm: arm(-1.6, -5.8, -1.8, -11.4),
+        weaponMode: 'sword', weaponHand: 'twohand', offHandGripDist: -2.2, weaponAngleDeg: -116, weaponBehind: true,
+      }),
+      rp({
+        shiftX: 0.6, bobY: -0.6, leanX: 1.0, twistX: 0.4, hideHipSword: true,
+        leftLeg: leg(-4.0, 0, -0.2, 1.0), rightLeg: leg(4.6, 0, 0.1, -1.0),
+        nearArm: arm(4.6, -5.2, 8.8, -9.8), farArm: arm(1.0, -5.2, 6.0, -9.2),
+        weaponMode: 'sword', weaponHand: 'twohand', offHandGripDist: -2.2, weaponAngleDeg: -48, weaponBright: true,
+        smear: { kind: 'sword', startDeg: -120, endDeg: -22, rx: 28, ry: 22, cxOff: 8, cyOff: -4, intensity: 0.85 },
+      }),
+      rp({
+        shiftX: 2.6, bobY: 2.2, torsoSquash: 1.3, leanX: 2.8, twistX: 1.6, headLagY: 0.8, packY: 1.4, hideHipSword: true,
+        leftLeg: leg(-5.2, 0, -0.28, 1.2), rightLeg: leg(5.8, 0, 0.08, -1.2),
+        nearArm: arm(6.8, 3.0, 12.8, 7.6), farArm: arm(3.4, 2.8, 9.6, 6.8),
+        weaponMode: 'sword', weaponHand: 'twohand', offHandGripDist: -2.2, weaponAngleDeg: 32, weaponBright: true,
+        smear: { kind: 'sword', startDeg: -98, endDeg: 58, rx: 30, ry: 23, cxOff: 12, cyOff: 2, intensity: 1.0 },
+      }),
+      rp({
+        shiftX: 2.4, bobY: 2.4, torsoSquash: 1.3, leanX: 2.6, twistX: 1.4, hideHipSword: true,
+        leftLeg: leg(-4.8, 0, -0.24, 1.2), rightLeg: leg(5.4, 0, 0.05, -1.2),
+        nearArm: arm(6.4, 4.4, 12.0, 9.8), farArm: arm(3.2, 4.0, 9.0, 9.0),
+        weaponMode: 'sword', weaponHand: 'twohand', offHandGripDist: -2.2, weaponAngleDeg: 44,
+        smear: { kind: 'sword', startDeg: -32, endDeg: 66, rx: 26, ry: 18, cxOff: 12, cyOff: 4, intensity: 0.5 },
+      }),
+      rp({
+        shiftX: 1.2, bobY: 1.0, torsoSquash: 0.6, leanX: 1.2, twistX: 0.6, hideHipSword: true,
+        leftLeg: leg(-2.8, 0, -0.1, 0.6), rightLeg: leg(3.0, 0, 0, -0.6),
+        nearArm: arm(4.2, 4.8, 8.6, 9.6), farArm: arm(1.6, 4.6, 5.4, 9.2),
+        weaponMode: 'sword', weaponHand: 'twohand', offHandGripDist: -2.2, weaponAngleDeg: 28,
+      }),
+      rp({
+        shiftX: 0.2, bobY: 0.2, hideHipSword: true,
+        leftLeg: REST_LEGS, rightLeg: REST_LEGS,
+        nearArm: arm(1.8, 5.6, 4.6, 10.6), farArm: REST_FAR_ARM,
+        weaponMode: 'sword', weaponHand: 'near', weaponAngleDeg: 18,
+      }),
+    ],
+  ] as readonly [RigPose[], RigPose[], RigPose[]],
 
-  // 4-frame overhead Highland axe tool swing
-  tool: [
-    wp({ shiftX: -1, bobY: -1, leanX: -1, hideHipSword: true, action: 'tool_0' }),
-    wp({ shiftX: 1, bobY: 0, leanX: 1, hideHipSword: true, action: 'tool_1' }),
-    wp({ shiftX: 2, bobY: 2, torsoSquash: 1, leanX: 2, leftFootX: -2, rightFootX: 2, hideHipSword: true, action: 'tool_2' }),
-    wp({ shiftX: 1, bobY: 1, leanX: 1, leftFootX: -1, rightFootX: 1, hideHipSword: true, action: 'tool_3' }),
-  ],
+  // 6 distinct 6-frame tool animations planted along the 2:1 isometric diagonal!
+  toolByKind: {
+    axe: [
+      rp({ shiftX: -1.4, bobY: -1.0, leanX: -1.4, twistX: -1.2, hideHipSword: true, leftLeg: leg(-2.6, 0, -0.1, 0.6), rightLeg: leg(2.6, 0, 0.08, -0.6), nearArm: arm(-2.6, -5.4, -4.2, -11.4), farArm: arm(-3.8, -4.8, -4.6, -10.2), weaponMode: 'tool', weaponHand: 'twohand', offHandGripDist: 3.2, weaponAngleDeg: -118, weaponFrame: 0, weaponBehind: true }),
+      rp({ shiftX: -0.6, bobY: -1.2, leanX: -0.8, twistX: -0.8, hideHipSword: true, leftLeg: leg(-3.0, 0, -0.12, 0.6), rightLeg: leg(3.0, 0, 0.1, -0.6), nearArm: arm(-0.4, -6.2, 2.2, -12.8), farArm: arm(-1.8, -5.4, 0.8, -11.4), weaponMode: 'tool', weaponHand: 'twohand', offHandGripDist: 3.2, weaponAngleDeg: -76, weaponFrame: 1, weaponBehind: true }),
+      rp({ shiftX: 1.2, bobY: 0.4, leanX: 1.2, twistX: 0.6, hideHipSword: true, leftLeg: leg(-3.6, 0, -0.18, 0.8), rightLeg: leg(4.0, 0, 0.08, -0.8), nearArm: arm(5.4, -1.6, 10.2, -2.8), farArm: arm(2.2, -1.6, 7.6, -2.2), weaponMode: 'tool', weaponHand: 'twohand', offHandGripDist: 3.2, weaponAngleDeg: -18, weaponFrame: 2, smear: { kind: 'tool', startDeg: -102, endDeg: 18, rx: 24, ry: 18, cxOff: 10, cyOff: -2, intensity: 0.85 } }),
+      rp({ shiftX: 2.2, bobY: 2.0, torsoSquash: 1.1, leanX: 2.4, twistX: 1.4, packY: 1.2, hideHipSword: true, leftLeg: leg(-4.2, 0, -0.22, 1.0), rightLeg: leg(4.8, 0, 0.06, -1.0), nearArm: arm(6.2, 3.0, 11.4, 7.0), farArm: arm(3.0, 2.8, 8.6, 6.4), weaponMode: 'tool', weaponHand: 'twohand', offHandGripDist: 3.2, weaponAngleDeg: 32, weaponFrame: 3, smear: { kind: 'tool', startDeg: -38, endDeg: 46, rx: 23, ry: 15, cxOff: 12, cyOff: 4, intensity: 0.48 } }),
+      rp({ shiftX: 1.4, bobY: 1.4, torsoSquash: 0.7, leanX: 1.4, twistX: 0.8, hideHipSword: true, leftLeg: leg(-3.0, 0, -0.12, 0.6), rightLeg: leg(3.2, 0, 0, -0.6), nearArm: arm(4.8, 3.8, 9.4, 8.0), farArm: arm(2.0, 3.6, 6.8, 7.4), weaponMode: 'tool', weaponHand: 'twohand', offHandGripDist: 3.2, weaponAngleDeg: 28, weaponFrame: 4 }),
+      rp({ shiftX: 0.4, bobY: 0.3, leanX: 0.3, hideHipSword: true, nearArm: arm(2.4, 5.2, 5.6, 9.8), farArm: REST_FAR_ARM, weaponMode: 'tool', weaponHand: 'near', weaponAngleDeg: 18, weaponFrame: 5 }),
+    ],
+    pickaxe: [
+      rp({ shiftX: -1.2, bobY: -1.4, leanX: -1.2, twistX: -0.6, hideHipSword: true, leftLeg: leg(-2.8, 0, -0.1, 0.6), rightLeg: leg(2.6, 0, 0.08, -0.6), nearArm: arm(-2.2, -6.0, -3.4, -12.6), farArm: arm(-3.2, -5.4, -4.0, -11.2), weaponMode: 'tool', weaponHand: 'twohand', offHandGripDist: 3.0, weaponAngleDeg: -108, weaponFrame: 0, weaponBehind: true }),
+      rp({ shiftX: -0.6, bobY: -1.6, leanX: -0.8, hairBounceY: -0.6, hideHipSword: true, leftLeg: leg(-3.0, 0, -0.12, 0.6), rightLeg: leg(3.0, 0, 0.1, -0.6), nearArm: arm(-0.2, -6.6, 1.4, -13.6), farArm: arm(-1.6, -5.8, 0.2, -12.0), weaponMode: 'tool', weaponHand: 'twohand', offHandGripDist: 3.0, weaponAngleDeg: -80, weaponFrame: 1, weaponBehind: true }),
+      rp({ shiftX: 1.4, bobY: 0.6, leanX: 1.6, twistX: 0.8, hideHipSword: true, leftLeg: leg(-3.8, 0, -0.18, 0.8), rightLeg: leg(4.0, 0, 0.08, -0.8), nearArm: arm(5.6, -1.4, 10.6, -1.8), farArm: arm(2.6, -1.2, 7.8, -1.4), weaponMode: 'tool', weaponHand: 'twohand', offHandGripDist: 3.0, weaponAngleDeg: -6, weaponFrame: 2, smear: { kind: 'tool', startDeg: -96, endDeg: 28, rx: 24, ry: 20, cxOff: 10, cyOff: -2, intensity: 0.88, color: PALETTE.amberBase } }),
+      rp({ shiftX: 2.2, bobY: 2.2, torsoSquash: 1.2, leanX: 2.6, twistX: 1.2, packY: 1.3, hideHipSword: true, leftLeg: leg(-4.2, 0, -0.22, 1.0), rightLeg: leg(4.8, 0, 0.06, -1.0), nearArm: arm(6.2, 3.6, 11.4, 8.2), farArm: arm(3.2, 3.2, 8.6, 7.4), weaponMode: 'tool', weaponHand: 'twohand', offHandGripDist: 3.0, weaponAngleDeg: 38, weaponFrame: 3 }),
+      rp({ shiftX: 1.4, bobY: 1.2, torsoSquash: 0.6, leanX: 1.2, hideHipSword: true, leftLeg: leg(-2.8, 0, -0.1, 0.6), rightLeg: leg(3.0, 0, 0, -0.6), nearArm: arm(5.0, 2.4, 9.6, 5.2), farArm: arm(2.2, 2.2, 7.0, 4.6), weaponMode: 'tool', weaponHand: 'twohand', offHandGripDist: 3.0, weaponAngleDeg: 18, weaponFrame: 4 }),
+      rp({ shiftX: 0.4, bobY: 0.2, hideHipSword: true, nearArm: arm(2.2, 5.2, 5.4, 9.8), farArm: REST_FAR_ARM, weaponMode: 'tool', weaponHand: 'near', weaponAngleDeg: 14, weaponFrame: 5 }),
+    ],
+    hammer: [
+      rp({ shiftX: -0.6, bobY: -0.4, leanX: -0.6, twistX: -0.6, hideHipSword: true, nearArm: arm(1.4, -3.8, 1.8, -8.4), farArm: REST_FAR_ARM, weaponMode: 'tool', weaponHand: 'near', weaponAngleDeg: -88, weaponFrame: 0 }),
+      rp({ shiftX: 0.2, bobY: -0.8, leanX: -0.2, hideHipSword: true, nearArm: arm(2.4, -4.4, 4.0, -9.2), farArm: REST_FAR_ARM, weaponMode: 'tool', weaponHand: 'near', weaponAngleDeg: -66, weaponFrame: 1 }),
+      rp({ shiftX: 1.4, bobY: 0.8, torsoSquash: 0.6, leanX: 1.2, twistX: 0.6, hideHipSword: true, leftLeg: leg(-1.8, 0, -0.05, 0.4), rightLeg: leg(2.2, 0, 0, -0.4), nearArm: arm(5.0, 0.6, 9.6, 2.4), farArm: REST_FAR_ARM, weaponMode: 'tool', weaponHand: 'near', weaponAngleDeg: 6, weaponFrame: 2, smear: { kind: 'tool', startDeg: -76, endDeg: 24, rx: 19, ry: 14, cxOff: 10, cyOff: 0, intensity: 0.65, color: PALETTE.amberBase } }),
+      rp({ shiftX: 1.6, bobY: 1.4, torsoSquash: 0.8, leanX: 1.6, twistX: 0.8, hideHipSword: true, leftLeg: leg(-2.2, 0, -0.08, 0.4), rightLeg: leg(2.4, 0, 0, -0.4), nearArm: arm(5.4, 2.8, 10.2, 6.2), farArm: REST_FAR_ARM, weaponMode: 'tool', weaponHand: 'near', weaponAngleDeg: 30, weaponFrame: 3 }),
+      rp({ shiftX: 0.8, bobY: 0.4, leanX: 0.6, hideHipSword: true, nearArm: arm(4.2, 0.4, 8.2, 1.8), farArm: REST_FAR_ARM, weaponMode: 'tool', weaponHand: 'near', weaponAngleDeg: -4, weaponFrame: 4 }),
+      rp({ shiftX: 0.2, bobY: 0.2, hideHipSword: true, nearArm: arm(2.4, 4.4, 5.8, 8.6), farArm: REST_FAR_ARM, weaponMode: 'tool', weaponHand: 'near', weaponAngleDeg: 10, weaponFrame: 5 }),
+    ],
+    hoe: [
+      rp({ shiftX: -0.8, bobY: -0.4, leanX: -0.6, twistX: -0.8, hideHipSword: true, leftLeg: leg(-2.4, 0, -0.08, 0.6), rightLeg: leg(2.6, 0, 0.06, -0.6), nearArm: arm(1.2, -4.4, 2.4, -9.2), farArm: arm(-0.8, -3.6, 0.8, -8.2), weaponMode: 'tool', weaponHand: 'twohand', offHandGripDist: 3.6, weaponAngleDeg: -68, weaponFrame: 0 }),
+      rp({ shiftX: 0.6, bobY: 0.4, leanX: 1.2, hideHipSword: true, leftLeg: leg(-3.2, 0, -0.14, 0.8), rightLeg: leg(3.6, 0, 0.08, -0.8), nearArm: arm(5.2, -1.8, 10.2, -2.4), farArm: arm(2.2, -1.2, 7.6, -1.6), weaponMode: 'tool', weaponHand: 'twohand', offHandGripDist: 3.6, weaponAngleDeg: -8, weaponFrame: 1, smear: { kind: 'tool', startDeg: -66, endDeg: 28, rx: 22, ry: 15, cxOff: 12, cyOff: 2, intensity: 0.62, color: PALETTE.dirtLight } }),
+      rp({ shiftX: 1.8, bobY: 1.8, torsoSquash: 1.0, leanX: 2.4, twistX: 0.8, hideHipSword: true, leftLeg: leg(-3.8, 0, -0.18, 0.8), rightLeg: leg(4.2, 0, 0.06, -0.8), nearArm: arm(6.2, 3.2, 11.4, 8.2), farArm: arm(3.2, 2.8, 8.8, 7.2), weaponMode: 'tool', weaponHand: 'twohand', offHandGripDist: 3.6, weaponAngleDeg: 38, weaponFrame: 2 }),
+      rp({ shiftX: 1.0, bobY: 2.0, torsoSquash: 1.0, leanX: 1.8, hideHipSword: true, leftLeg: leg(-3.4, 0, -0.14, 0.8), rightLeg: leg(3.6, 0, 0, -0.8), nearArm: arm(4.6, 4.4, 8.4, 9.6), farArm: arm(2.0, 4.2, 5.8, 8.8), weaponMode: 'tool', weaponHand: 'twohand', offHandGripDist: 3.6, weaponAngleDeg: 46, weaponFrame: 3 }),
+      rp({ shiftX: 0.6, bobY: 1.0, leanX: 0.8, hideHipSword: true, leftLeg: leg(-1.8, 0, -0.05, 0.4), rightLeg: leg(2.2, 0, 0, -0.4), nearArm: arm(3.2, 4.8, 6.8, 9.8), farArm: arm(1.2, 4.4, 4.2, 9.0), weaponMode: 'tool', weaponHand: 'twohand', offHandGripDist: 3.6, weaponAngleDeg: 30, weaponFrame: 4 }),
+      rp({ shiftX: 0.2, bobY: 0.2, hideHipSword: true, nearArm: arm(2.0, 5.4, 4.8, 10.2), farArm: REST_FAR_ARM, weaponMode: 'tool', weaponHand: 'near', weaponAngleDeg: 22, weaponFrame: 5 }),
+    ],
+    watering_can: [
+      rp({ shiftX: 0.4, bobY: 0.2, leanX: 0.6, hideHipSword: true, leftLeg: leg(-1.6, 0, 0, 0.4), rightLeg: leg(1.8, 0, 0, -0.4), nearArm: arm(3.6, 3.2, 7.6, 5.8), farArm: REST_FAR_ARM, weaponMode: 'tool', weaponHand: 'near', weaponAngleDeg: 0, weaponFrame: 0 }),
+      rp({ shiftX: 1.2, bobY: 1.0, torsoSquash: 0.5, leanX: 1.6, hideHipSword: true, leftLeg: leg(-2.4, 0, -0.08, 0.4), rightLeg: leg(2.6, 0, 0.04, -0.4), nearArm: arm(5.0, 2.8, 10.0, 5.2), farArm: REST_FAR_ARM, weaponMode: 'tool', weaponHand: 'near', weaponAngleDeg: 24, weaponFrame: 1 }),
+      rp({ shiftX: 1.4, bobY: 1.4, torsoSquash: 0.7, leanX: 2.0, hideHipSword: true, leftLeg: leg(-2.6, 0, -0.1, 0.4), rightLeg: leg(2.8, 0, 0.04, -0.4), nearArm: arm(5.4, 3.4, 10.6, 6.2), farArm: REST_FAR_ARM, weaponMode: 'tool', weaponHand: 'near', weaponAngleDeg: 34, weaponFrame: 2 }),
+      rp({ shiftX: 1.4, bobY: 1.2, torsoSquash: 0.6, leanX: 1.8, hideHipSword: true, leftLeg: leg(-2.4, 0, -0.08, 0.4), rightLeg: leg(2.6, 0, 0.04, -0.4), nearArm: arm(5.2, 3.0, 10.2, 5.6), farArm: REST_FAR_ARM, weaponMode: 'tool', weaponHand: 'near', weaponAngleDeg: 30, weaponFrame: 3 }),
+      rp({ shiftX: 0.8, bobY: 0.6, leanX: 1.0, hideHipSword: true, leftLeg: leg(-1.2, 0, 0, 0.2), rightLeg: leg(1.6, 0, 0, -0.2), nearArm: arm(4.0, 3.6, 8.2, 6.8), farArm: REST_FAR_ARM, weaponMode: 'tool', weaponHand: 'near', weaponAngleDeg: 14, weaponFrame: 4 }),
+      rp({ shiftX: 0.2, bobY: 0.2, hideHipSword: true, nearArm: arm(2.2, 4.8, 5.4, 9.2), farArm: REST_FAR_ARM, weaponMode: 'tool', weaponHand: 'near', weaponAngleDeg: 4, weaponFrame: 5 }),
+    ],
+    fishing_cast: [
+      rp({ shiftX: -1.2, bobY: -0.6, leanX: -1.4, twistX: -1.0, hideHipSword: true, leftLeg: leg(-2.0, 0, -0.06, 0.4), rightLeg: leg(2.0, 0, 0.06, -0.4), nearArm: arm(-2.4, -4.4, -5.2, -9.2), farArm: arm(1.6, 4.6, 4.0, 8.4, true), weaponMode: 'tool', weaponHand: 'near', weaponAngleDeg: -138, weaponFrame: 0 }),
+      rp({ shiftX: -0.6, bobY: -0.8, leanX: -1.0, twistX: -0.6, hideHipSword: true, leftLeg: leg(-2.2, 0, -0.08, 0.4), rightLeg: leg(2.2, 0, 0.06, -0.4), nearArm: arm(-0.4, -5.4, -1.2, -10.8), farArm: arm(1.4, 4.8, 3.8, 8.6, true), weaponMode: 'tool', weaponHand: 'near', weaponAngleDeg: -116, weaponFrame: 1 }),
+      rp({ shiftX: 1.4, bobY: 0.6, leanX: 1.6, twistX: 0.8, hideHipSword: true, leftLeg: leg(-3.0, 0, -0.14, 0.6), rightLeg: leg(3.2, 0, 0.06, -0.6), nearArm: arm(4.6, -2.0, 9.4, -3.2), farArm: arm(2.0, -1.2, 6.8, -1.8), weaponMode: 'tool', weaponHand: 'twohand', offHandGripDist: 2.5, weaponAngleDeg: -26, weaponFrame: 2 }),
+      rp({ shiftX: 1.8, bobY: 1.0, leanX: 1.8, twistX: 0.8, hideHipSword: true, leftLeg: leg(-3.2, 0, -0.16, 0.6), rightLeg: leg(3.6, 0, 0.04, -0.6), nearArm: arm(5.4, 0.8, 10.2, 2.2), farArm: arm(2.4, 1.0, 7.6, 2.4), weaponMode: 'tool', weaponHand: 'twohand', offHandGripDist: 2.5, weaponAngleDeg: -14, weaponFrame: 3 }),
+      rp({ shiftX: 0.8, bobY: 0.4, leanX: 0.8, hideHipSword: true, leftLeg: leg(-1.8, 0, 0, 0.4), rightLeg: leg(2.0, 0, 0, -0.4), nearArm: arm(4.0, 2.2, 8.2, 4.8), farArm: arm(1.6, 2.2, 5.8, 4.6), weaponMode: 'tool', weaponHand: 'twohand', offHandGripDist: 2.5, weaponAngleDeg: -28, weaponFrame: 4 }),
+      rp({ shiftX: 0.2, bobY: 0, hideHipSword: true, nearArm: arm(2.8, 3.6, 6.2, 7.2), farArm: arm(1.0, 3.8, 3.8, 7.2), weaponMode: 'tool', weaponHand: 'twohand', offHandGripDist: 2.5, weaponAngleDeg: -34, weaponFrame: 5 }),
+    ],
+  } as Record<PlayerToolAnimKind, RigPose[]>,
 
-  // 4-frame crouched dodge dash
+  // 6-frame crouched forward dodge dash along the 2:1 isometric diagonal
   dodge: [
-    wp({ shiftX: -1, bobY: 2, torsoSquash: 1, leanX: 1, leftFootX: -2, rightFootX: 2, shadowRx: 13.5 }),
-    wp({ shiftX: 3, bobY: 1, torsoSquash: 1, leanX: 3, leftFootX: -5, leftFootY: -2, rightFootX: 5, rightFootY: -2, shadowRx: 10.5, shadowAlpha: 0.24, action: 'dodge_1' }),
-    wp({ shiftX: 4, bobY: 1, torsoSquash: 1, leanX: 3, leftFootX: -4, leftFootY: -1, rightFootX: 4, rightFootY: -1, shadowRx: 11.5, shadowAlpha: 0.28, action: 'dodge_2' }),
-    wp({ shiftX: 1, bobY: 1, leanX: 1, leftFootX: -2, rightFootX: 2, shadowRx: 12.5 }),
+    rp({ shiftX: -1, bobY: 2.2, torsoSquash: 1.2, leanX: 1.2, leftLeg: leg(-3.6, 0, -0.2, 0.6), rightLeg: leg(3.8, 0, 0.1, -0.6), nearArm: arm(-2.6, 4.6, -5.2, 8.2), farArm: arm(2.2, 4.4, 5.0, 7.6, true) }),
+    rp({ shiftX: 2.5, bobY: 1.4, torsoSquash: 1.1, leanX: 3.4, hairBounceY: -0.6, packX: -1.6, leftLeg: leg(-7.6, 3.2, -0.4, 0.4), rightLeg: leg(7.2, 3.8, 0.2, -0.4), nearArm: arm(-5.4, 3.6, -9.2, 5.2), farArm: arm(2.4, 3.4, 6.2, 4.8, true), dodgeStreaks: 0.9 }),
+    rp({ shiftX: 4.0, bobY: 1.2, torsoSquash: 1.0, leanX: 3.8, hairBounceY: -0.8, packX: -2.0, leftLeg: leg(-6.8, 4.0, -0.35, 0.4), rightLeg: leg(6.8, 3.4, 0.25, -0.4), nearArm: arm(-6.0, 3.2, -10.2, 4.6), farArm: arm(2.8, 3.2, 6.8, 4.4, true), dodgeStreaks: 1.0 }),
+    rp({ shiftX: 3.2, bobY: 1.8, torsoSquash: 1.1, leanX: 2.8, packX: -1.4, leftLeg: leg(-5.2, 1.8, -0.25, 0.6), rightLeg: leg(5.4, 0.8, 0.18, -0.6), nearArm: arm(-4.6, 3.8, -7.8, 6.2), farArm: arm(2.2, 3.8, 5.2, 6.4, true), dodgeStreaks: 0.65 }),
+    rp({ shiftX: 1.6, bobY: 2.2, torsoSquash: 1.2, leanX: 1.6, packY: 0.8, leftLeg: leg(-3.8, 0, -0.15, 0.8), rightLeg: leg(4.0, 0, 0.05, -0.8), nearArm: arm(-2.0, 4.8, -3.4, 8.8), farArm: arm(1.4, 4.8, 3.2, 8.4, true), dodgeStreaks: 0.25 }),
+    rp({ shiftX: 0.4, bobY: 0.6, leanX: 0.5, leftLeg: REST_LEGS, rightLeg: REST_LEGS, nearArm: REST_NEAR_ARM, farArm: REST_FAR_ARM }),
   ],
 
-  // 2-frame braced sword parry stance
+  // 4-frame braced defensive cross-chest sword parry (keeps hero face clear!)
   parry: [
-    wp({ bobY: 1, torsoSquash: 1, leanX: -1, leftFootX: -2, rightFootX: 2, hideHipSword: true, action: 'parry_0' }),
-    wp({ bobY: 1, torsoSquash: 1, leanX: -1.5, leftFootX: -2, rightFootX: 2, hideHipSword: true, action: 'parry_1' }),
+    rp({ shiftX: -0.6, bobY: 1.2, torsoSquash: 0.8, leanX: -0.8, twistX: 0.6, hideHipSword: true, leftLeg: leg(-3.0, 0, -0.12, 0.8), rightLeg: leg(3.2, 0, 0.08, -0.8), nearArm: arm(5.0, 2.4, 9.8, 2.2), farArm: arm(1.2, 3.0, 6.2, 2.6, true), weaponMode: 'parry', weaponHand: 'near', weaponAngleDeg: -82, weaponBright: true }),
+    rp({ shiftX: -0.8, bobY: 1.4, torsoSquash: 0.9, leanX: -1.2, twistX: 0.8, hideHipSword: true, leftLeg: leg(-3.4, 0, -0.14, 0.8), rightLeg: leg(3.6, 0, 0.08, -0.8), nearArm: arm(5.4, 2.0, 10.4, 1.8), farArm: arm(1.4, 2.8, 6.8, 2.2, true), weaponMode: 'parry', weaponHand: 'near', weaponAngleDeg: -86, weaponBright: true }),
+    rp({ shiftX: -0.6, bobY: 1.3, torsoSquash: 0.8, leanX: -1.0, twistX: 0.6, hideHipSword: true, leftLeg: leg(-3.2, 0, -0.12, 0.8), rightLeg: leg(3.4, 0, 0.06, -0.8), nearArm: arm(5.2, 2.2, 10.0, 2.0), farArm: arm(1.2, 2.8, 6.4, 2.4, true), weaponMode: 'parry', weaponHand: 'near', weaponAngleDeg: -84, weaponBright: false }),
+    rp({ shiftX: -0.2, bobY: 0.8, torsoSquash: 0.5, leanX: -0.4, hideHipSword: true, leftLeg: leg(-2.0, 0, -0.04, 0.4), rightLeg: leg(2.2, 0, 0, -0.4), nearArm: arm(4.2, 3.4, 8.2, 4.8), farArm: REST_FAR_ARM, weaponMode: 'parry', weaponHand: 'near', weaponAngleDeg: -72 }),
   ],
 
-  // 4-frame planted fishing rod stance
-  fish: [
-    wp({ bobY: 0, hideHipSword: true, action: 'fish_0' }),
-    wp({ bobY: 0, torsoSquash: 1, hideHipSword: true, action: 'fish_1' }),
-    wp({ bobY: 1, torsoSquash: 1, leanX: 0.5, hideHipSword: true, action: 'fish_2' }),
-    wp({ bobY: 0, hideHipSword: true, action: 'fish_3' }),
-  ],
+  // 6-frame calm planted fishing stance with gentle rod bob & breathing
+  fish: [0, 1, 2, 3, 4, 5].map((i) => {
+    const wave = Math.sin((i / 6) * Math.PI * 2);
+    return rp({
+      bobY: wave * 0.6,
+      torsoSquash: Math.max(0, wave * 0.5),
+      leanX: wave * 0.3,
+      hideHipSword: true,
+      leftLeg: leg(-1.8, 0, 0, 0.4),
+      rightLeg: leg(1.8, 0, 0, -0.4),
+      nearArm: arm(3.0, 3.6, 6.6, 6.8 + wave * 0.5),
+      farArm: arm(0.8, 3.8, 4.0, 7.0 + wave * 0.5),
+      weaponMode: 'fish',
+      weaponHand: 'twohand',
+      offHandGripDist: 2.6,
+      weaponAngleDeg: -34 + wave * 3.2,
+      weaponFrame: i,
+    });
+  }),
 
-  // 4-frame astride-saddle riding posture
-  ride: [
-    wp({ bobY: 2, torsoSquash: 1, leftFootX: -3.5, leftFootY: -4, rightFootX: 3.5, rightFootY: -4, shadowAlpha: 0.14 }),
-    wp({ bobY: 1, torsoSquash: 1, leanX: 1, leftFootX: -3.5, leftFootY: -4, rightFootX: 3.5, rightFootY: -4, shadowAlpha: 0.14 }),
-    wp({ bobY: 2.5, torsoSquash: 1, leanX: 0.5, leftFootX: -3.5, leftFootY: -4, rightFootX: 3.5, rightFootY: -4, shadowAlpha: 0.14 }),
-    wp({ bobY: 1, torsoSquash: 1, leftFootX: -3.5, leftFootY: -4, rightFootX: 3.5, rightFootY: -4, shadowAlpha: 0.14 }),
-  ],
+  // 6-frame astride-saddle riding posture with natural posting bounce
+  ride: [0, 1, 2, 3, 4, 5].map((i) => {
+    const wave = Math.sin((i / 6) * Math.PI * 2);
+    return rp({
+      bobY: 1.8 + wave * 0.9,
+      torsoSquash: 0.9,
+      leanX: 0.9 + Math.max(0, wave * 0.5),
+      hairBounceY: -wave * 0.4,
+      packY: -wave * 0.5,
+      leftLeg: leg(2.4, 3.6, -0.25, 2.8),
+      rightLeg: leg(2.4, 3.6, -0.25, -2.8),
+      nearArm: arm(2.8, 3.8, 6.8, 6.6 + wave * 0.6),
+      farArm: arm(1.2, 4.0, 4.8, 6.8 + wave * 0.6, true),
+    });
+  }),
 
-  // 4-frame seated rowboat rowing cadence
-  row: [
-    wp({ bobY: 3, torsoSquash: 1, leanX: -1, leftFootX: -2, leftFootY: -6, rightFootX: 2, rightFootY: -6, shadowAlpha: 0.08, action: 'row_0' }),
-    wp({ bobY: 3, torsoSquash: 1, leanX: 1.5, leftFootX: -2, leftFootY: -6, rightFootX: 2, rightFootY: -6, shadowAlpha: 0.08, action: 'row_1' }),
-    wp({ bobY: 3.5, torsoSquash: 1, leanX: 0.5, leftFootX: -2, leftFootY: -6, rightFootX: 2, rightFootY: -6, shadowAlpha: 0.08, action: 'row_1' }),
-    wp({ bobY: 3, torsoSquash: 1, leanX: -0.5, leftFootX: -2, leftFootY: -6, rightFootX: 2, rightFootY: -6, shadowAlpha: 0.08, action: 'row_0' }),
-  ],
+  // 6-frame seated rowboat rowing stroke (reach -> catch -> pull -> recover)
+  row: [0, 1, 2, 3, 4, 5].map((i) => {
+    const phase = (i / 6) * Math.PI * 2;
+    const pull = Math.sin(phase);
+    return rp({
+      bobY: 2.8 + Math.cos(phase) * 0.4,
+      torsoSquash: 1.0,
+      leanX: pull * 1.8,
+      packX: -pull * 0.5,
+      hideHipSword: true,
+      leftLeg: leg(3.2, 5.2, 0.15, 1.4),
+      rightLeg: leg(3.2, 5.2, 0.15, -1.4),
+      nearArm: arm(2.6 + pull * 2.2, 4.2, 6.2 + pull * 3.8, 7.6),
+      farArm: arm(0.8 + pull * 1.8, 4.4, 4.0 + pull * 3.2, 7.8),
+      weaponMode: 'row',
+      weaponHand: 'twohand',
+      offHandGripDist: 2.8,
+      weaponAngleDeg: 38 - pull * 18,
+      weaponFrame: i,
+    });
+  }),
 };
 
 function imageToRgba(img: HTMLImageElement): Uint8ClampedArray {
@@ -470,76 +386,183 @@ function imageToRgba(img: HTMLImageElement): Uint8ClampedArray {
   return ctx.getImageData(0, 0, img.width, img.height).data;
 }
 
+/**
+ * Slices a horizontal 64x64 sprite strip PNG into crisp nearest-neighbor 96x96 PixiJS Textures
+ * centered at (ox=16, oy=16) so feet at y=58 align identically with `PLAYER_ANCHOR_Y = 74 / 96`.
+ */
+function sliceStripToCellTextures(
+  img: HTMLImageElement,
+  frameCount: number,
+  mirror: boolean,
+): Texture[] {
+  const frameW = Math.floor(img.width / frameCount);
+  const frameH = img.height;
+  const fullData = imageToRgba(img);
+  const textures: Texture[] = [];
+  const ox = Math.floor((PLAYER_CELL_SIZE - frameW) / 2);
+  const oy = Math.floor((PLAYER_CELL_SIZE - frameH) / 2);
+
+  for (let f = 0; f < frameCount; f++) {
+    const grid = new RgbaGrid(PLAYER_CELL_SIZE, PLAYER_CELL_SIZE);
+    const sxBase = f * frameW;
+    for (let y = 0; y < frameH; y++) {
+      for (let x = 0; x < frameW; x++) {
+        const si = (y * img.width + sxBase + x) * 4;
+        const a = fullData[si + 3];
+        if (a < 128) continue;
+        const dx = ox + x;
+        const dy = oy + y;
+        if (dx < 0 || dy < 0 || dx >= PLAYER_CELL_SIZE || dy >= PLAYER_CELL_SIZE) continue;
+        const di = (dy * PLAYER_CELL_SIZE + dx) * 4;
+        grid.data[di] = fullData[si];
+        grid.data[di + 1] = fullData[si + 1];
+        grid.data[di + 2] = fullData[si + 2];
+        grid.data[di + 3] = 255;
+      }
+    }
+    textures.push((mirror ? grid.mirrorX() : grid).toTexture());
+  }
+  return textures;
+}
+
 export function buildPlayerTextures(atlas: RawImageAtlas): PlayerTextureSet {
-  const seData = imageToRgba(atlas.heroSE);
-  const neData = imageToRgba(atlas.heroNE);
+  const seLayers: HeroLayers = extractHeroLayers(
+    imageToRgba(atlas.heroSE),
+    atlas.heroSE.width,
+    atlas.heroSE.height,
+    'SE',
+  );
+  const neLayers: HeroLayers = extractHeroLayers(
+    imageToRgba(atlas.heroNE),
+    atlas.heroNE.width,
+    atlas.heroNE.height,
+    'NE',
+  );
 
-  const TOOL_KINDS: readonly PlayerToolAnimKind[] = ['axe', 'pickaxe', 'hammer', 'hoe', 'watering_can'];
-  const SWORD_TIERS: readonly PlayerSwordVisualTier[] = ['rustic', 'iron', 'steel', 'silver', 'runic'];
+  const bakeDirSet = (
+    poses: RigPose[],
+    swordTier: PlayerSwordVisualTier = 'rustic',
+    toolKind: PlayerToolAnimKind = 'axe',
+  ): Record<FacingDir, Texture[]> => ({
+    SE: poses.map((p) => renderHeroRigFrame(seLayers, p, false, swordTier, toolKind).toTexture()),
+    SW: poses.map((p) => renderHeroRigFrame(seLayers, p, true, swordTier, toolKind).toTexture()),
+    NE: poses.map((p) => renderHeroRigFrame(neLayers, p, false, swordTier, toolKind).toTexture()),
+    NW: poses.map((p) => renderHeroRigFrame(neLayers, p, true, swordTier, toolKind).toTexture()),
+  });
 
-  const buildDir = (data: Uint8ClampedArray, w: number, h: number, facing: 'SE' | 'NE', mirror: boolean) => {
-    const attackByTier = Object.fromEntries(
-      SWORD_TIERS.map((tier) => [
-        tier,
-        REAL_HERO_POSES.attack.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, { ...p, swordVisual: tier }).toTexture()),
-      ]),
-    ) as Record<PlayerSwordVisualTier, Texture[]>;
-    const toolByKind = Object.fromEntries(
-      TOOL_KINDS.map((kind) => [
-        kind,
-        REAL_HERO_POSES.tool.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, { ...p, toolVisual: kind }).toTexture()),
-      ]),
-    ) as Record<PlayerToolAnimKind, Texture[]>;
-
-    return {
-      idle: REAL_HERO_POSES.idle.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
-      idleBlink: warpRealHeroGrid(data, w, h, facing, mirror, REAL_HERO_POSES.idleBlink).toTexture(),
-      walk: REAL_HERO_POSES.walk.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
-      run: REAL_HERO_POSES.run.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
-      attack: attackByTier.rustic,
-      attackByTier,
-      tool: toolByKind.axe,
-      toolByKind,
-      dodge: REAL_HERO_POSES.dodge.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
-      parry: REAL_HERO_POSES.parry.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
-      fish: REAL_HERO_POSES.fish.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
-      ride: REAL_HERO_POSES.ride.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
-      row: REAL_HERO_POSES.row.map((p) => warpRealHeroGrid(data, w, h, facing, mirror, p).toTexture()),
-    };
+  const idle = bakeDirSet(HERO_RIG_POSES.idle);
+  const idleBlink: Record<FacingDir, Texture> = {
+    SE: renderHeroRigFrame(seLayers, HERO_RIG_POSES.idleBlink, false).toTexture(),
+    SW: renderHeroRigFrame(seLayers, HERO_RIG_POSES.idleBlink, true).toTexture(),
+    NE: renderHeroRigFrame(neLayers, HERO_RIG_POSES.idleBlink, false).toTexture(),
+    NW: renderHeroRigFrame(neLayers, HERO_RIG_POSES.idleBlink, true).toTexture(),
   };
 
-  const se = buildDir(seData, atlas.heroSE.width, atlas.heroSE.height, 'SE', false);
-  const sw = buildDir(seData, atlas.heroSE.width, atlas.heroSE.height, 'SE', true);
-  const ne = buildDir(neData, atlas.heroNE.width, atlas.heroNE.height, 'NE', false);
-  const nw = buildDir(neData, atlas.heroNE.width, atlas.heroNE.height, 'NE', true);
+  // Genuine hand-drawn, palette-locked movement sprite strips (zero procedural limbs!)
+  const walk: Record<FacingDir, Texture[]> = {
+    SE: sliceStripToCellTextures(atlas.heroWalkSE, 8, false),
+    SW: sliceStripToCellTextures(atlas.heroWalkSE, 8, true),
+    NE: sliceStripToCellTextures(atlas.heroWalkNE, 8, false),
+    NW: sliceStripToCellTextures(atlas.heroWalkNE, 8, true),
+  };
+  const run: Record<FacingDir, Texture[]> = {
+    SE: sliceStripToCellTextures(atlas.heroRunSE, 6, false),
+    SW: sliceStripToCellTextures(atlas.heroRunSE, 6, true),
+    NE: sliceStripToCellTextures(atlas.heroRunNE, 6, false),
+    NW: sliceStripToCellTextures(atlas.heroRunNE, 6, true),
+  };
+  const dodge: Record<FacingDir, Texture[]> = {
+    SE: sliceStripToCellTextures(atlas.heroDodgeSE, 4, false),
+    SW: sliceStripToCellTextures(atlas.heroDodgeSE, 4, true),
+    NE: sliceStripToCellTextures(atlas.heroDodgeNE, 4, false),
+    NW: sliceStripToCellTextures(atlas.heroDodgeNE, 4, true),
+  };
 
-  const attackByTier = Object.fromEntries(
-    SWORD_TIERS.map((tier) => [
-      tier,
-      { SE: se.attackByTier[tier], SW: sw.attackByTier[tier], NE: ne.attackByTier[tier], NW: nw.attackByTier[tier] },
-    ]),
-  ) as Record<PlayerSwordVisualTier, Record<FacingDir, Texture[]>>;
+  const parry = bakeDirSet(HERO_RIG_POSES.parry, 'rustic');
+  const fish = bakeDirSet(HERO_RIG_POSES.fish);
+  const ride = bakeDirSet(HERO_RIG_POSES.ride);
+  const row = bakeDirSet(HERO_RIG_POSES.row);
 
-  const toolByKind = Object.fromEntries(
-    TOOL_KINDS.map((kind) => [
-      kind,
-      { SE: se.toolByKind[kind], SW: sw.toolByKind[kind], NE: ne.toolByKind[kind], NW: nw.toolByKind[kind] },
-    ]),
-  ) as Record<PlayerToolAnimKind, Record<FacingDir, Texture[]>>;
+  const attackCache = new Map<string, Texture[]>();
+  const toolCache = new Map<string, Texture[]>();
+  const parryCache = new Map<string, Texture[]>();
+
+  const layerFor = (facing: FacingDir): { layers: HeroLayers; mirror: boolean } =>
+    facing === 'SE'
+      ? { layers: seLayers, mirror: false }
+      : facing === 'SW'
+        ? { layers: seLayers, mirror: true }
+        : facing === 'NE'
+          ? { layers: neLayers, mirror: false }
+          : { layers: neLayers, mirror: true };
+
+  const getAttackFrames = (
+    tier: PlayerSwordVisualTier,
+    comboStep: 0 | 1 | 2,
+    facing: FacingDir,
+  ): Texture[] => {
+    const key = `${tier}:${comboStep}:${facing}`;
+    let cached = attackCache.get(key);
+    if (!cached) {
+      const { layers, mirror } = layerFor(facing);
+      cached = HERO_RIG_POSES.attackCombos[comboStep].map((p) =>
+        renderHeroRigFrame(layers, p, mirror, tier).toTexture(),
+      );
+      attackCache.set(key, cached);
+    }
+    return cached;
+  };
+
+  const getToolFrames = (kind: PlayerToolAnimKind, facing: FacingDir): Texture[] => {
+    const key = `${kind}:${facing}`;
+    let cached = toolCache.get(key);
+    if (!cached) {
+      const { layers, mirror } = layerFor(facing);
+      cached = HERO_RIG_POSES.toolByKind[kind].map((p) =>
+        renderHeroRigFrame(layers, p, mirror, 'rustic', kind).toTexture(),
+      );
+      toolCache.set(key, cached);
+    }
+    return cached;
+  };
+
+  const getParryFrames = (tier: PlayerSwordVisualTier, facing: FacingDir): Texture[] => {
+    if (tier === 'rustic') return parry[facing];
+    const key = `${tier}:${facing}`;
+    let cached = parryCache.get(key);
+    if (!cached) {
+      const { layers, mirror } = layerFor(facing);
+      cached = HERO_RIG_POSES.parry.map((p) =>
+        renderHeroRigFrame(layers, p, mirror, tier).toTexture(),
+      );
+      parryCache.set(key, cached);
+    }
+    return cached;
+  };
+
+  const defaultAttack: Record<FacingDir, Texture[]> = {
+    SE: getAttackFrames('rustic', 0, 'SE'),
+    SW: getAttackFrames('rustic', 0, 'SW'),
+    NE: getAttackFrames('rustic', 0, 'NE'),
+    NW: getAttackFrames('rustic', 0, 'NW'),
+  };
+  for (const dir of ['SE', 'SW', 'NE', 'NW'] as FacingDir[]) {
+    getToolFrames('axe', dir);
+  }
 
   return {
-    idle: { SE: se.idle, SW: sw.idle, NE: ne.idle, NW: nw.idle },
-    idleBlink: { SE: se.idleBlink, SW: sw.idleBlink, NE: ne.idleBlink, NW: nw.idleBlink },
-    walk: { SE: se.walk, SW: sw.walk, NE: ne.walk, NW: nw.walk },
-    run: { SE: se.run, SW: sw.run, NE: ne.run, NW: nw.run },
-    attack: { SE: se.attack, SW: sw.attack, NE: ne.attack, NW: nw.attack },
-    attackByTier,
-    tool: { SE: se.tool, SW: sw.tool, NE: ne.tool, NW: nw.tool },
-    toolByKind,
-    dodge: { SE: se.dodge, SW: sw.dodge, NE: ne.dodge, NW: nw.dodge },
-    parry: { SE: se.parry, SW: sw.parry, NE: ne.parry, NW: nw.parry },
-    fish: { SE: se.fish, SW: sw.fish, NE: ne.fish, NW: nw.fish },
-    ride: { SE: se.ride, SW: sw.ride, NE: ne.ride, NW: nw.ride },
-    row: { SE: se.row, SW: sw.row, NE: ne.row, NW: nw.row },
+    idle,
+    idleBlink,
+    walk,
+    run,
+    attack: defaultAttack,
+    dodge,
+    parry,
+    fish,
+    ride,
+    row,
+    getAttackFrames,
+    getToolFrames,
+    getParryFrames,
   };
 }

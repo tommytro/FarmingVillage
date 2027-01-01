@@ -1,5 +1,6 @@
 ﻿import './style.css';
 import { Application, Container, TextureSource } from 'pixi.js';
+import { getSwordVisualTierForItem } from './art/playerSprites';
 import { loadAllSpriteImages } from './art/spriteLoader';
 import { PixelCamera, type ZoomTier } from './engine/camera';
 import { InputManager } from './engine/input';
@@ -1991,6 +1992,7 @@ async function bootstrap(): Promise<void> {
   applyPlayerDamageRef = combat.applyPlayerDamage;
   const recoverDroppedPack = combat.recoverDroppedPack;
   player.onAttackImpact = combat.handlePlayerAttackImpact;
+  player.setAimResolver((cx, cy) => camera.clientToWorld(cx, cy));
 
   if ((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV) {
     (window as unknown as Record<string, unknown>).__farmingVillageDebug = {
@@ -2110,7 +2112,7 @@ async function bootstrap(): Promise<void> {
     interactions.handleUseAction();
   });
   input.onAction('dodge', () => {
-    if (activeScene !== 'overworld') return;
+    if (activeScene === 'interior') return;
     if (fishing.session) {
       const res = fishing.onReelInputPressed();
       if (res.earlyPull && res.message) inventoryUi.showToast(res.message);
@@ -2121,10 +2123,10 @@ async function bootstrap(): Promise<void> {
   });
 
   input.onAction('parry', () => {
-    if (activeScene !== 'overworld') return;
+    if (activeScene === 'interior') return;
     const sel = inventory.getSelectedEntry();
     if (sel?.def.toolKind === 'sword') {
-      player.triggerParry();
+      player.triggerParry(input, getSwordVisualTierForItem(sel.stack.itemId));
     } else {
       inventoryUi.showToast('Equip Sword (Key 3) to Parry incoming attacks with RMB!');
     }
@@ -2670,8 +2672,9 @@ async function bootstrap(): Promise<void> {
             }
           : undefined;
 
+      const combatDt = player.isInHitstop() ? 0 : dt;
       const ovStrikes = enemies.update(
-        dt,
+        combatDt,
         ovPlayerTx,
         ovPlayerTy,
         activeScene === 'overworld' && !playerStats.isDead,
@@ -2754,13 +2757,15 @@ async function bootstrap(): Promise<void> {
         }
         if (activeScene === 'overworld') {
           if (player.isParrying()) {
+            player.triggerHitstop(0.065);
+            camera.addShake(2.8, 0.16);
             if (strike.isProjectile) {
               player.triggerParrySuccessFeedback();
               inventoryUi.showToast('DEFLECTED ARROW with your Parry!');
             } else {
               enemies.applyParryStagger(strike.enemy, player.tx, player.ty);
               player.triggerParrySuccessFeedback();
-              inventoryUi.showToast('PARRIED! Strike now for a 1.75Ã— Counter-Crit!');
+              inventoryUi.showToast('PARRIED! Strike now for a 1.75× Counter-Crit!');
             }
           } else if (player.isDodgeInvulnerable()) {
             player.spawnWorldNumber(pPos.x, pPos.y - 44, 'DODGE!', 0x92c8c8);
@@ -3486,8 +3491,9 @@ async function bootstrap(): Promise<void> {
         }
       }
     } else if (activeScene === 'cave' && activeCave) {
+      const combatDt = player.isInHitstop() ? 0 : dt;
       const caveStrikes = activeCave.update(
-        dt,
+        combatDt,
         elapsedSec,
         player.tx,
         player.ty,
@@ -3501,7 +3507,9 @@ async function bootstrap(): Promise<void> {
         if (player.isParrying()) {
           activeCave.enemies.applyParryStagger(strike.enemy, player.tx, player.ty);
           player.triggerParrySuccessFeedback();
-          inventoryUi.showToast('PARRIED! Strike now for a 1.75Ã— Counter-Crit!');
+          player.triggerHitstop(0.065);
+          camera.addShake(2.8, 0.16);
+          inventoryUi.showToast('PARRIED! Strike now for a 1.75× Counter-Crit!');
         } else if (player.isDodgeInvulnerable()) {
           player.spawnWorldNumber(pPos.x, pPos.y - 44, 'DODGE!', 0x92c8c8);
         } else {

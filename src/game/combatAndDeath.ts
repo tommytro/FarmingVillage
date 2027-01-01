@@ -84,6 +84,8 @@ export function createCombatController(deps: CombatControllerDeps) {
     const res = deps.playerStats.takeDamage(amount, bypassInvuln);
     if (res.applied <= 0) return;
     deps.player.triggerDamageFeedback(res.applied);
+    deps.player.triggerHitstop(0.035);
+    deps.camera.addShake(3.0, 0.18);
 
     if (res.died) {
       if (deps.isPlacementActive()) deps.exitPlacementMode();
@@ -203,8 +205,20 @@ export function createCombatController(deps: CombatControllerDeps) {
       baseDmg,
       parryCritMult,
     );
+    if (hits.length > 0) {
+      const anyHeavy = hits.some((h) => h.wasCrit || h.killed);
+      const act = deps.player.getActionDir();
+      deps.player.triggerHitstop(anyHeavy ? 0.055 : 0.036);
+      deps.camera.addShake(
+        anyHeavy ? 2.6 : 1.5,
+        anyHeavy ? 0.15 : 0.09,
+        act.dx + act.dy,
+        (act.dy - act.dx) * 0.5,
+      );
+    }
     for (const hit of hits) {
       const ePos = tileToScreen(hit.enemy.tx, hit.enemy.ty, 0);
+      deps.player.spawnHitSparks(ePos.x, ePos.y - 16, hit.wasCrit || hit.killed);
       deps.player.spawnWorldNumber(
         ePos.x,
         ePos.y - 34,
