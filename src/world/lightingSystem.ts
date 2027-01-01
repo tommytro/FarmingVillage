@@ -468,11 +468,13 @@ export class LightingSystem {
       width: this.viewW,
       height: this.viewH,
       scaleMode: 'linear',
+      dynamic: true,
     });
     this.lightmapRT = RenderTexture.create({
       width: Math.max(1, Math.ceil(this.viewW * 0.5)),
       height: Math.max(1, Math.ceil(this.viewH * 0.5)),
       scaleMode: 'linear',
+      dynamic: true,
     });
 
     // Exact premultiplied solid white silhouette (R=G=B=1, A=srcA)
@@ -540,6 +542,8 @@ export class LightingSystem {
     this.shadowRT.resize(w, h);
     this.lightmapRT.resize(Math.max(1, Math.ceil(w * 0.5)), Math.max(1, Math.ceil(h * 0.5)));
     this.shadowBatchWrapper.filterArea = new Rectangle(0, 0, w, h);
+    this.shadowDisplaySprite.width = w;
+    this.shadowDisplaySprite.height = h;
     this.lightmapSprite.width = w;
     this.lightmapSprite.height = h;
     this.cloudShadowSprite.width = w;
@@ -805,6 +809,8 @@ export class LightingSystem {
       this.shadowDisplaySprite.visible = true;
       this.shadowDisplaySprite.x = camLeft;
       this.shadowDisplaySprite.y = camTop;
+      this.shadowDisplaySprite.width = viewW;
+      this.shadowDisplaySprite.height = viewH;
       this.shadowDisplaySprite.tint = shadowColor;
       this.shadowDisplaySprite.alpha = effectiveShadowAlpha;
     } else {
